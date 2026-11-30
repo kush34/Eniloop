@@ -1,14 +1,16 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { saveConnection } from '../../../lib/connections';
 import { config, equal, getSession, repositories } from '../../../lib/github';
 export async function POST(request: NextRequest) {
   try {
     const { origin } = config(), session = getSession(request.cookies.get('eniloo')?.value);
-    if (!session?.token || request.headers.get('origin') !== origin) return new NextResponse('Forbidden', { status: 403 });
+    if (!session?.token || !session.userId || !session.user || request.headers.get('origin') !== origin) return new NextResponse('Forbidden', { status: 403 });
     const form = await request.formData();
     if (!equal(form.get('csrf'), session.csrf)) return new NextResponse('Forbidden', { status: 403 });
     const repos = await repositories(session.token);
     const repo = repos.find(item => String(item.id) === form.get('repository'));
     if (!repo) return new NextResponse('Repository is no longer available.', { status: 403 });
+    await saveConnection(session.userId, session.user, repo, session.token, session.expires);
     session.selected = repo;
     return NextResponse.redirect(origin, 303);
   } catch { return new NextResponse('Unable to verify repository access. Try again.', { status: 502 }); }

@@ -29,3 +29,15 @@ CREATE TABLE run_events (
 );
 CREATE INDEX jobs_pending ON jobs (id) WHERE finished_at IS NULL;
 CREATE INDEX run_events_run ON run_events (run_id, id);
+
+-- One selected repository per GitHub user. Credentials are AES-256-GCM encrypted by the application.
+CREATE TABLE repository_connections (
+  github_user_id text PRIMARY KEY,
+  github_login text NOT NULL,
+  repository_id bigint NOT NULL,
+  repository_name text NOT NULL,
+  installation_id bigint NOT NULL,
+  credential text NOT NULL,
+  credential_expires_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

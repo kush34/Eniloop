@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 
 export type Repository = { id: number; name: string; installation: number };
-export type Session = { expires: number; state?: string; token?: string; user?: string; csrf?: string; selected?: Repository };
+export type Session = { expires: number; state?: string; token?: string; user?: string; userId?: string; csrf?: string; selected?: Repository };
 declare global { var enilooSessions: Map<string, Session> | undefined; }
 
 // Development-only sessions: tokens stay on the server and disappear on restart.

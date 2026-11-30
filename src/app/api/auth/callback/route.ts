@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { config, cookieOptions, deleteSession, equal, getSession, github, putSession, random } from '../../../../lib/github';
+import { getConnection, saveConnection } from '../../../../lib/connections';
+import { config, cookieOptions, deleteSession, equal, getSession, github, putSession, random, repositories } from '../../../../lib/github';
 export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
+  let stage = 'GitHub authorization';
   try {
     const { clientId, clientSecret, origin } = config();
     const oldId = request.cookies.get('eniloo')?.value, session = getSession(oldId);
@@ -12,7 +14,14 @@ export async function GET(request: NextRequest) {
     const data = await response.json();
     if (!response.ok || !data.access_token) throw new Error('Authorization failed');
     const user = await github('/user', data.access_token), id = random();
-    putSession(id, { token: data.access_token, user: user.login, csrf: random(), expires: Date.now() + Math.min(data.expires_in || 28800, 28800) * 1000 });
+    const expires = Date.now() + Math.min(data.expires_in || 28800, 28800) * 1000;
+    stage = 'Repository connection setup';
+    const saved = await getConnection(String(user.id));
+    if (saved) {
+      const accessible = (await repositories(data.access_token)).find(repo => repo.id === saved.id && repo.installation === saved.installation);
+      if (accessible) await saveConnection(String(user.id), user.login, accessible, data.access_token, expires);
+    }
+    putSession(id, { token: data.access_token, user: user.login, userId: String(user.id), csrf: random(), expires });
     const result = NextResponse.redirect(origin); result.cookies.set('eniloo', id, cookieOptions(origin)); return result;
-  } catch { return new NextResponse('GitHub authorization failed. Return home and try again.', { status: 502 }); }
+  } catch { return new NextResponse(`${stage} failed. Check server configuration and try again. See docs/SETUP.md.`, { status: 502 }); }
 }
