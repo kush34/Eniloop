@@ -7,7 +7,7 @@ CREATE TABLE runs (
   issue_number integer NOT NULL CHECK (issue_number > 0),
   issue_snapshot jsonb NOT NULL,
   base_sha text NOT NULL CHECK (base_sha ~ '^[0-9a-f]{40}$'),
-  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'inspecting', 'completed', 'failed')),
+  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'inspecting', 'completed', 'failed', 'stopped')),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -22,7 +22,7 @@ CREATE TABLE jobs (
 CREATE TABLE job_attempts (
   job_id bigint NOT NULL REFERENCES jobs(id),
   attempt integer NOT NULL CHECK (attempt > 0),
-  status text NOT NULL CHECK (status IN ('running', 'completed', 'failed', 'expired')),
+  status text NOT NULL CHECK (status IN ('running', 'completed', 'failed', 'expired', 'stopped')),
   started_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz,
   PRIMARY KEY (job_id, attempt)

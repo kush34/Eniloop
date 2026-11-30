@@ -289,6 +289,21 @@ select {
     text-transform: capitalize
 }
 
+.timeline summary {
+    cursor: pointer
+}
+
+.timeline-preview {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap
+}
+
+.timeline details[open] .timeline-preview {
+    display: none
+}
+
 aside nav {
     display: grid;
     gap: 5px

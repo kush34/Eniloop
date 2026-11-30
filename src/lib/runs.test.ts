@@ -2,7 +2,37 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import pg from 'pg';
 import { snapshotIssue } from './github.ts';
-import { enqueueRun } from './runs.ts';
+import { enqueueRun, stopRun } from './runs.ts';
+import { randomUUID } from 'node:crypto';
+
+test('stop revokes a run lease only for its owner and prevents retry', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  if (process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL) throw new Error('The test and application database must match.');
+  const pool = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  const key = randomUUID(), owner = `test-${key}`;
+  let id: string | undefined;
+  try {
+    const run = await pool.query("INSERT INTO runs (request_key,requester,repository,issue_number,issue_snapshot,base_sha,status) VALUES ($1,$2,'test/repo',1,'{}',$3,'inspecting') RETURNING id", [key, owner, 'a'.repeat(40)]);
+    id = String(run.rows[0].id);
+    const job = await pool.query("INSERT INTO jobs (run_id,attempts,lease_token,lease_until) VALUES ($1,1,$2,now()+interval '2 minutes') RETURNING id", [id, randomUUID()]);
+    await pool.query("INSERT INTO job_attempts (job_id,attempt,status) VALUES ($1,1,'running')", [job.rows[0].id]);
+    assert.equal(await stopRun('another-user', id), false);
+    assert.equal(await stopRun(owner, id), true);
+    assert.equal(await stopRun(owner, id), false);
+    const result = await pool.query('SELECT runs.status, jobs.finished_at, jobs.lease_token, job_attempts.status AS attempt_status FROM runs JOIN jobs ON jobs.run_id=runs.id JOIN job_attempts ON job_attempts.job_id=jobs.id WHERE runs.id=$1', [id]);
+    assert.equal(result.rows[0].status, 'stopped');
+    assert.equal(result.rows[0].attempt_status, 'stopped');
+    assert.equal(result.rows[0].lease_token, null);
+    assert.ok(result.rows[0].finished_at);
+  } finally {
+    if (id) {
+      await pool.query('DELETE FROM run_events WHERE run_id=$1', [id]);
+      await pool.query('DELETE FROM job_attempts WHERE job_id IN (SELECT id FROM jobs WHERE run_id=$1)', [id]);
+      await pool.query('DELETE FROM jobs WHERE run_id=$1', [id]);
+      await pool.query('DELETE FROM runs WHERE id=$1', [id]);
+    }
+    await pool.end();
+  }
+});
 
 test('pins the default branch and rejects pull requests', async () => {
   const original = globalThis.fetch;

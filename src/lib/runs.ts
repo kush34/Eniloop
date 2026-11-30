@@ -29,3 +29,19 @@ export async function getRuns(userId: string, repository: string) {
     FROM runs r WHERE r.requester=$1 AND r.repository=$2 ORDER BY r.id DESC`, [userId, repository]);
   return result.rows as { id: string; issue_number: number; status: string; created_at: Date; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
 }
+
+export async function stopRun(userId: string, runId: string) {
+  const result = await pool.query(`WITH stopped AS (
+    UPDATE jobs SET finished_at=now(), lease_token=NULL, lease_until=NULL
+    FROM runs WHERE jobs.run_id=runs.id AND runs.id=$1 AND runs.requester=$2
+      AND runs.status IN ('queued', 'inspecting') AND jobs.finished_at IS NULL
+    RETURNING jobs.id, jobs.run_id, jobs.attempts
+  ), attempts AS (
+    UPDATE job_attempts SET status='stopped', finished_at=now() FROM stopped
+    WHERE job_attempts.job_id=stopped.id AND job_attempts.attempt=stopped.attempts AND job_attempts.status='running'
+  ), logged AS (
+    INSERT INTO run_events (run_id, attempt, kind, message)
+    SELECT run_id, attempts, 'stopped', 'Stop requested by the run owner.' FROM stopped
+  ) UPDATE runs SET status='stopped', updated_at=now() FROM stopped WHERE runs.id=stopped.run_id RETURNING runs.id`, [runId, userId]);
+  return !!result.rowCount;
+}

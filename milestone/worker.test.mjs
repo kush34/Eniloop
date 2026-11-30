@@ -1,6 +1,33 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { plan, rankFiles, renewLease, sandboxSmokeTest } from './worker.mjs';
+import { generatePlan, plan, rankFiles, renewLease, sandboxSmokeTest } from './worker.mjs';
+process.env.SIE_CODE_MODEL = 'test/code-model';
+test('SIE produces a complete plan from the issue and inspected files', async () => {
+  const client = { chatCompletions: async request => {
+    assert.equal(request.model, 'test/code-model');
+    assert.match(request.messages[1].content, /login\.ts/);
+    return { choices: [{ finish_reason: 'stop', message: { content: 'Inspect login and run tests.' } }] };
+  } };
+  assert.equal(await generatePlan({ title: 'Fix login' }, [{ path: 'login.ts', content: 'code' }], client), 'Inspect login and run tests.');
+  await assert.rejects(generatePlan({}, [], { chatCompletions: async () => ({ choices: [{ finish_reason: 'length', message: { content: 'partial' } }] }) }), /complete implementation plan/);
+});
+test('planning retries a truncated response with more output tokens', async () => {
+  const limits = [];
+  const client = { chatCompletions: async request => {
+    limits.push(request.max_completion_tokens);
+    assert.ok(JSON.parse(request.messages[1].content).files[0].content.length <= 2000);
+    return { choices: [{ finish_reason: limits.length === 1 ? 'length' : 'stop', message: { content: 'Plan' } }] };
+  } };
+  assert.equal(await generatePlan({ title: 'Fix' }, [{ path: 'x', content: 'x'.repeat(5000) }], client), 'Plan');
+  assert.deepEqual(limits, [2048, 4096]);
+});
+test('lost lease triggers sandbox cancellation', async () => {
+  let stopped = false;
+  const stop = renewLease({ query: async () => ({ rowCount: 0 }) }, { id: 7, lease_token: 'token' }, 5, () => { stopped = true; });
+  await new Promise(resolve => setTimeout(resolve, 15));
+  await stop();
+  assert.equal(stopped, true);
+});
 test('sandbox smoke test disables internet and cleans up on success and failure', async () => {
   let killed = 0;
   const create = async options => {
