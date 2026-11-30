@@ -53,3 +53,19 @@ export async function repositories(token: string) {
   }
   return repos;
 }
+
+export type Issue = { number: number; title: string; body: string | null; html_url: string; state: string; pull_request?: unknown };
+export async function openIssues(repo: Repository, token: string): Promise<Issue[]> {
+  const data = await github(`/repos/${repo.name}/issues?state=open&per_page=100`, token);
+  if (!Array.isArray(data)) throw new Error('Unexpected GitHub issue response.');
+  return data.filter((issue: Issue) => !issue.pull_request);
+}
+export async function snapshotIssue(repo: Repository, number: number, token: string) {
+  const details = await github(`/repos/${repo.name}`, token);
+  if (details.id !== repo.id || typeof details.default_branch !== 'string' || !details.default_branch) throw new Error('Repository has changed or has no default branch.');
+  const issue = await github(`/repos/${repo.name}/issues/${number}`, token);
+  if (issue.number !== number || issue.pull_request || issue.state !== 'open' || typeof issue.title !== 'string') throw new Error('Issue is no longer available.');
+  const branch = await github(`/repos/${repo.name}/commits/${encodeURIComponent(details.default_branch)}`, token);
+  if (typeof branch.sha !== 'string' || !/^[0-9a-f]{40}$/.test(branch.sha)) throw new Error('Unable to pin the default branch commit.');
+  return { issue: { number: issue.number, title: issue.title, body: issue.body, html_url: issue.html_url, state: issue.state, updated_at: issue.updated_at }, sha: branch.sha };
+}
