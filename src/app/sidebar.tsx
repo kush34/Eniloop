@@ -1,0 +1,60 @@
+'use client';
+
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+
+const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Settings'];
+const modes = ['full', 'collapsed', 'hidden'] as const;
+type Mode = typeof modes[number];
+const SidebarContext = createContext<{ mode: Mode; setMode: (mode: Mode) => void }>({ mode: 'full', setMode: () => {} });
+
+export function SidebarProvider({ children }: { children: ReactNode }) {
+  const [mode, setModeState] = useState<Mode>('full');
+  useEffect(() => {
+    try { const saved = localStorage.getItem('eniloo-sidebar'); if (modes.includes(saved as Mode)) setModeState(saved as Mode); } catch {}
+  }, []);
+  function setMode(value: Mode) { setModeState(value); try { localStorage.setItem('eniloo-sidebar', value); } catch {} }
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b' && !target?.closest('input, textarea, select, dialog, [contenteditable="true"]')) {
+        event.preventDefault(); setMode(modes[(modes.indexOf(mode) + 1) % modes.length]);
+      }
+    }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [mode]);
+  return <SidebarContext.Provider value={{ mode, setMode }}><main className={`sidebar-${mode}`}>{children}</main></SidebarContext.Provider>;
+}
+
+function Icon({ name }: { name: string }) {
+  const paths: Record<string, ReactNode> = {
+    Home: <><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10M9 20v-6h6v6"/></>,
+    Loops: <path d="M8 4h8a6 6 0 0 1 0 12H8a4 4 0 0 1 0-8h7m-3-3 3 3-3 3"/>,
+    Executions: <path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/>,
+    Tickets: <><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></>,
+    Rules: <><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></>,
+    Verification: <><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Z"/><path d="m8 12 3 3 5-6"/></>,
+    Connectors: <path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-6 6v4M12 17a6 6 0 0 1-6-6"/>,
+    Settings: <><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></>,
+    Toggle: <><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></>,
+  };
+  return <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
+
+function Navigation({ activeTab, mobile = false }: { activeTab: string; mobile?: boolean }) {
+  return <nav className={mobile ? 'mobile-nav' : undefined} aria-label="Workspace">{tabs.map(name => <a key={name} href={`/?tab=${name.toLowerCase()}`} aria-current={activeTab === name ? 'page' : undefined} title={name}><Icon name={name}/><span>{name}</span></a>)}</nav>;
+}
+export function Sidebar({ activeTab }: { activeTab: string }) {
+  return <aside id="main-sidebar"><div className="logo" aria-label="EniLoo"><svg viewBox="0 0 673 306" role="img" aria-hidden="true"><path fill="currentColor" d="M132 0h104l92 95-50 51-94-95-93 99 98 109L433 0h107l133 150-130 156H429l-84-84 52-55 91 91 94-108-94-98L247 306H130L0 150z"/></svg></div><p>Workspace</p><Navigation activeTab={activeTab}/></aside>;
+}
+export function WorkspaceHeader({ activeTab }: { activeTab: string }) {
+  const { mode, setMode } = useContext(SidebarContext);
+  const next = modes[(modes.indexOf(mode) + 1) % modes.length];
+  const label = `Sidebar: ${mode}. Switch to ${next} (Ctrl+B)`;
+  return <><header><button type="button" className="sidebar-toggle" onClick={() => setMode(next)} aria-label={label} title={label} aria-controls="main-sidebar"><Icon name="Toggle"/></button>EniLoo <span> / {activeTab}</span></header><Navigation activeTab={activeTab} mobile/></>;
+}
+export function SidebarSettings() {
+  const { mode, setMode } = useContext(SidebarContext);
+  const descriptions = ['Icons and labels.', 'Icons only, leaving more room for your work.', 'No main sidebar. Use the button in the top bar to bring it back.'];
+  return <><h1>Settings</h1><p>Preferences for this browser.</p><section className="sidebar-settings"><div className="settings-heading"><h2>Main sidebar</h2><span>Ctrl+B cycles views</span></div><fieldset><legend>Main sidebar view</legend>{modes.map((value, index) => <label key={value} className="setting-option"><input type="radio" name="sidebar-mode" value={value} checked={mode === value} onChange={() => setMode(value)}/><span><strong>{value[0].toUpperCase() + value.slice(1)}</strong><small>{descriptions[index]}</small></span></label>)}</fieldset></section><p className="sidebar-narrow-note">Sidebar views are available on screens wider than 700px. On this screen, navigation stays at the top.</p></>;
+}
