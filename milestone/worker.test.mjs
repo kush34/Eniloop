@@ -1,6 +1,28 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { plan, rankFiles } from './worker.mjs';
+import { plan, rankFiles, renewLease, sandboxSmokeTest } from './worker.mjs';
+test('sandbox smoke test disables internet and cleans up on success and failure', async () => {
+  let killed = 0;
+  const create = async options => {
+    assert.equal(options.allowInternetAccess, false);
+    return { commands: { run: async () => ({ stdout: 'Sandbox is ready\n' }) }, kill: async () => { killed++; } };
+  };
+  assert.equal(await sandboxSmokeTest(create), 'Sandbox is ready');
+  await assert.rejects(sandboxSmokeTest(async () => ({ commands: { run: async () => { throw new Error('failed'); } }, kill: async () => { killed++; } })), /failed/);
+  assert.equal(killed, 2);
+});
+test('lease renewal is fenced by the job token and stops cleanly', async () => {
+  const calls = [];
+  const stop = renewLease({ query: async (...args) => { calls.push(args); return { rowCount: 1 }; } }, { id: 7, lease_token: 'token' }, 5);
+  await new Promise(resolve => setTimeout(resolve, 25));
+  await stop();
+  assert.ok(calls.length > 0);
+  assert.match(calls[0][0], /lease_token=\$2 AND lease_until > now\(\)/);
+  assert.deepEqual(calls[0][1], [7, 'token']);
+  const count = calls.length;
+  await new Promise(resolve => setTimeout(resolve, 15));
+  assert.equal(calls.length, count);
+});
 test('SIE ranks eligible paths before inspection', async () => {
   const snapshot = { title: 'Fix login' };
   const tree = [

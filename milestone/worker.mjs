@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { SIEClient } from '@superlinked/sie-sdk';
+import { Sandbox } from 'e2b';
 import { randomUUID, createDecipheriv } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
@@ -31,6 +32,28 @@ async function event(client, job, kind, message) {
   await client.query(`INSERT INTO run_events (run_id, attempt, kind, message)
     SELECT run_id, attempts, $3, $4 FROM jobs WHERE id=$1 AND lease_token=$2 AND lease_until > now()`,
   [job.id, job.lease_token, kind, message.slice(0, 16000)]);
+}
+
+export function renewLease(pool, job, intervalMs = 30000) {
+  let pending = Promise.resolve();
+  const timer = setInterval(() => {
+    pending = pending.then(async () => {
+      const result = await pool.query(`UPDATE jobs SET lease_until=now()+interval '2 minutes'
+        WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL`, [job.id, job.lease_token]);
+      if (!result.rowCount) console.error(`Lease lost for job ${job.id}.`);
+    }).catch(error => console.error(`Lease renewal failed for job ${job.id}: ${error.message}`));
+  }, intervalMs);
+  return async () => { clearInterval(timer); await pending; };
+}
+
+export async function sandboxSmokeTest(create = Sandbox.create.bind(Sandbox)) {
+  const sandbox = await create({ timeoutMs: 60000, allowInternetAccess: false });
+  try {
+    const result = await sandbox.commands.run('printf "Sandbox is ready\\n"', { timeoutMs: 15000 });
+    return result.stdout.trim();
+  } finally {
+    await sandbox.kill();
+  }
 }
 
 // Resolve credentials at execution time and verify that the requester still has access.
@@ -88,10 +111,16 @@ async function inspect(pool, job) {
       inspected.push({ path: file.path, content: bytes.toString('utf8') });
     }
     await event(pool, job, 'plan', plan(job.issue_snapshot, inspected, terms));
-    await pool.query(`WITH finished AS (UPDATE jobs SET finished_at=now(), lease_until=NULL WHERE id=$1 AND lease_token=$2 AND lease_until > now() RETURNING run_id) UPDATE runs SET status='completed', updated_at=now() WHERE id IN (SELECT run_id FROM finished)`, [job.id, job.lease_token]);
+    if (process.env.E2B_SMOKE_TEST === 'true') {
+      if (!process.env.E2B_API_KEY) throw new Error('E2B_API_KEY is required for the sandbox smoke test.');
+      await event(pool, job, 'progress', 'Starting an isolated E2B sandbox smoke test.');
+      const output = await sandboxSmokeTest();
+      await event(pool, job, 'progress', `Sandbox smoke test: ${output}`);
+    }
+    await pool.query(`WITH finished AS (UPDATE jobs SET finished_at=now(), lease_until=NULL WHERE id=$1 AND lease_token=$2 AND lease_until > now() RETURNING id, run_id, attempts), recorded AS (UPDATE job_attempts SET status='completed', finished_at=now() FROM finished WHERE job_attempts.job_id=finished.id AND job_attempts.attempt=finished.attempts) UPDATE runs SET status='completed', updated_at=now() WHERE id IN (SELECT run_id FROM finished)`, [job.id, job.lease_token]);
   } catch (error) {
     await event(pool, job, 'error', error.message || 'Inspection failed.');
-    await pool.query(`WITH released AS (UPDATE jobs SET lease_until=NULL, lease_token=NULL, finished_at=CASE WHEN attempts >= 3 THEN now() ELSE NULL END WHERE id=$1 AND lease_token=$2 AND lease_until > now() RETURNING run_id, attempts) UPDATE runs SET status=CASE WHEN released.attempts >= 3 THEN 'failed' ELSE 'queued' END, updated_at=now() FROM released WHERE runs.id=released.run_id`, [job.id, job.lease_token]);
+    await pool.query(`WITH released AS (UPDATE jobs SET lease_until=NULL, lease_token=NULL, finished_at=CASE WHEN attempts >= 3 THEN now() ELSE NULL END WHERE id=$1 AND lease_token=$2 AND lease_until > now() RETURNING id, run_id, attempts), recorded AS (UPDATE job_attempts SET status='failed', finished_at=now() FROM released WHERE job_attempts.job_id=released.id AND job_attempts.attempt=released.attempts) UPDATE runs SET status=CASE WHEN released.attempts >= 3 THEN 'failed' ELSE 'queued' END, updated_at=now() FROM released WHERE runs.id=released.run_id`, [job.id, job.lease_token]);
   }
 }
 
@@ -99,19 +128,24 @@ async function main() {
   if (!process.env.DATABASE_URL || !process.env.CREDENTIAL_ENCRYPTION_KEY) throw new Error('DATABASE_URL and CREDENTIAL_ENCRYPTION_KEY are required.');
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
   for (;;) {
-    await pool.query(`WITH expired AS (UPDATE jobs SET finished_at=now(), lease_token=NULL WHERE finished_at IS NULL AND attempts >= 3 AND lease_until < now() RETURNING run_id, attempts), logged AS (INSERT INTO run_events (run_id, attempt, kind, message) SELECT run_id, attempts, 'error', 'Worker lease expired after the final attempt.' FROM expired) UPDATE runs SET status='failed', updated_at=now() WHERE id IN (SELECT run_id FROM expired)`);
+    await pool.query(`WITH expired AS (UPDATE jobs SET finished_at=now(), lease_token=NULL WHERE finished_at IS NULL AND attempts >= 3 AND lease_until < now() RETURNING id, run_id, attempts), recorded AS (UPDATE job_attempts SET status='expired', finished_at=now() FROM expired WHERE job_attempts.job_id=expired.id AND job_attempts.attempt=expired.attempts), logged AS (INSERT INTO run_events (run_id, attempt, kind, message) SELECT run_id, attempts, 'error', 'Worker lease expired after the final attempt.' FROM expired) UPDATE runs SET status='failed', updated_at=now() WHERE id IN (SELECT run_id FROM expired)`);
     const token = randomUUID();
     const result = await pool.query(`WITH candidate AS (
       SELECT id FROM jobs WHERE finished_at IS NULL AND attempts < 3 AND (lease_until IS NULL OR lease_until < now()) ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
     ), claimed AS (
       UPDATE jobs SET lease_token=$1, lease_until=now()+interval '2 minutes', attempts=attempts+1
       WHERE id=(SELECT id FROM candidate) RETURNING *
+    ), expired_attempt AS (
+      UPDATE job_attempts SET status='expired', finished_at=now() FROM claimed WHERE job_attempts.job_id=claimed.id AND job_attempts.attempt=claimed.attempts-1 AND job_attempts.status='running'
+    ), recorded AS (
+      INSERT INTO job_attempts (job_id, attempt, status) SELECT id, attempts, 'running' FROM claimed
     ) SELECT claimed.*, runs.requester, runs.repository, runs.base_sha, runs.issue_snapshot FROM claimed JOIN runs ON runs.id=claimed.run_id`, [token]);
     if (!result.rowCount) { await new Promise(resolve => setTimeout(resolve, 2000)); continue; }
     const job = result.rows[0];
     await pool.query("UPDATE runs SET status='inspecting', updated_at=now() WHERE id=$1 AND EXISTS (SELECT 1 FROM jobs WHERE id=$2 AND lease_token=$3 AND lease_until > now())", [job.run_id, job.id, job.lease_token]);
     await event(pool, job, 'progress', 'Inspection started.');
-    await inspect(pool, job);
+    const stopRenewal = renewLease(pool, job);
+    try { await inspect(pool, job); } finally { await stopRenewal(); }
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(error => { console.error(error.message); process.exitCode = 1; });

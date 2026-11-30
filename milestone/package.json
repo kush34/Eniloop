@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@superlinked/sie-sdk": "^0.11.4",
+    "e2b": "^2.67.1",
     "pg": "^8.13.1"
   }
 }
