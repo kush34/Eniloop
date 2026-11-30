@@ -1,0 +1,31 @@
+-- Apply to a dedicated PostgreSQL database. No public API is provided yet.
+CREATE TABLE runs (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  request_key text NOT NULL UNIQUE,
+  requester text NOT NULL,
+  repository text NOT NULL CHECK (repository ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'),
+  issue_number integer NOT NULL CHECK (issue_number > 0),
+  issue_snapshot jsonb NOT NULL,
+  base_sha text NOT NULL CHECK (base_sha ~ '^[0-9a-f]{40}$'),
+  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'inspecting', 'completed', 'failed')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE jobs (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_id bigint NOT NULL UNIQUE REFERENCES runs(id),
+  attempts integer NOT NULL DEFAULT 0,
+  lease_token uuid,
+  lease_until timestamptz,
+  finished_at timestamptz
+);
+CREATE TABLE run_events (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_id bigint NOT NULL REFERENCES runs(id),
+  attempt integer NOT NULL,
+  kind text NOT NULL,
+  message text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX jobs_pending ON jobs (id) WHERE finished_at IS NULL;
+CREATE INDEX run_events_run ON run_events (run_id, id);

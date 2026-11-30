@@ -1,0 +1,13 @@
+{
+  "name": "eniloo-milestone-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "worker": "node worker.mjs",
+    "test": "node --test *.test.mjs",
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}
