@@ -1,12 +1,29 @@
 import pg from 'pg';
+import { SIEClient } from '@superlinked/sie-sdk';
 import { randomUUID, createDecipheriv } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 // This worker reads metadata only. It never clones, executes or modifies repository code.
-export function plan(snapshot, tree) {
+// Rank eligible paths before fetching bounded content; ranks are leads, not proof.
+export async function rankFiles(snapshot, tree, client) {
+  const files = tree.filter(item => item.type === 'blob' && item.sha && Number.isFinite(item.size) && item.size <= 50000 && /\.(js|jsx|ts|tsx|mjs|cjs|py|go|rs|java|html|css|md|json|sql)$/i.test(item.path));
+  if (files.length > 500) throw new Error('Repository has more than 500 eligible files; SIE ranking limit exceeded.');
+  if (!files.length) return [];
+  const result = await client.score(process.env.SIE_MODEL || 'Qwen/Qwen3-Reranker-0.6B',
+    { text: `${snapshot.title || ''}\n${snapshot.body || ''}`.slice(0, 4000) },
+    files.map((file, i) => ({ id: String(i), text: file.path })));
+  if (!Array.isArray(result.scores) || result.scores.length !== files.length || new Set(result.scores.map(entry => entry.itemId)).size !== files.length || result.scores.some(entry => !/^(0|[1-9]\d*)$/.test(entry.itemId) || !files[Number(entry.itemId)] || !Number.isFinite(entry.score) || !Number.isInteger(entry.rank))) throw new Error('SIE returned invalid ranking results.');
+  return [...result.scores].sort((a, b) => a.rank - b.rank).slice(0, 5).map(entry => files[Number(entry.itemId)]);
+}
+
+export function plan(snapshot, inspected, terms) {
   const title = typeof snapshot.title === 'string' ? snapshot.title.slice(0, 300) : '(untitled issue)';
-  const files = tree.filter(item => item.type === 'blob').map(item => item.path);
-  return `Inspection plan for issue: ${title}\nReview the pinned issue and ${files.length} listed files. Identify affected files and acceptance criteria before proposing changes. No code or checks were run.`;
+  const details = inspected.map(file => {
+    const lines = file.content.split(/\r?\n/).map((line, index) => ({ line: line.trim(), number: index + 1 }))
+      .filter(({ line }) => line && terms.some(term => line.toLowerCase().includes(term))).slice(0, 3);
+    return `- ${file.path}${lines.length ? `: matching lines ${lines.map(({ number }) => number).join(', ')}` : ': no issue terms found in contents'}`;
+  });
+  return `Inspection plan for issue: ${title}\n${details.length ? `Review these SIE-ranked paths at the pinned commit:\n${details.join('\n')}` : 'No matching text files were found; identify relevant files manually.'}\nCompare the issue requirements with the listed files, identify acceptance criteria, and propose changes. Ranked paths and matching lines are leads, not confirmed affected code. No code or checks were run.`;
 }
 
 async function event(client, job, kind, message) {
@@ -52,7 +69,25 @@ async function inspect(pool, job) {
     if (!response.ok) throw new Error(`GitHub tree request failed (HTTP ${response.status}). Check repository access and the pinned commit.`);
     const data = await response.json();
     if (!Array.isArray(data.tree) || data.truncated) throw new Error('GitHub returned an incomplete repository tree; inspection stopped.');
-    await event(pool, job, 'plan', plan(job.issue_snapshot, data.tree));
+    if (!process.env.SIE_BASE_URL) throw new Error('SIE_BASE_URL is required for file ranking.');
+    await event(pool, job, 'progress', 'Ranking eligible file, test, and documentation paths with SIE.');
+    const files = await rankFiles(job.issue_snapshot, data.tree, new SIEClient(process.env.SIE_BASE_URL, { apiKey: process.env.SIE_API_KEY, timeoutMs: 30000, waitForCapacity: false }));
+    const terms = [...new Set(`${job.issue_snapshot.title || ''} ${job.issue_snapshot.body || ''}`.toLowerCase().match(/[a-z][a-z0-9_-]{2,}/g) || [])];
+    await event(pool, job, 'progress', `Inspecting ${files.length} SIE-ranked text files (up to 50 KB each).`);
+    const inspected = [];
+    for (const file of files) {
+      const blob = await fetch(`https://api.github.com/repos/${job.repository}/git/blobs/${file.sha}`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' },
+        signal: AbortSignal.timeout(15000)
+      });
+      if (!blob.ok) throw new Error(`GitHub blob request failed (HTTP ${blob.status}) for ${file.path}.`);
+      const content = await blob.json();
+      if (content.encoding !== 'base64' || typeof content.content !== 'string' || content.size > 50000) throw new Error(`Unable to inspect ${file.path}: unsupported or oversized content.`);
+      const bytes = Buffer.from(content.content, 'base64');
+      if (bytes.length > 50000 || bytes.includes(0)) continue;
+      inspected.push({ path: file.path, content: bytes.toString('utf8') });
+    }
+    await event(pool, job, 'plan', plan(job.issue_snapshot, inspected, terms));
     await pool.query(`WITH finished AS (UPDATE jobs SET finished_at=now(), lease_until=NULL WHERE id=$1 AND lease_token=$2 AND lease_until > now() RETURNING run_id) UPDATE runs SET status='completed', updated_at=now() WHERE id IN (SELECT run_id FROM finished)`, [job.id, job.lease_token]);
   } catch (error) {
     await event(pool, job, 'error', error.message || 'Inspection failed.');

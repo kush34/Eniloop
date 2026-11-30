@@ -2,9 +2,9 @@
   "name": "eniloo",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/start.mjs dev",
     "build": "next build",
-    "start": "next start",
+    "start": "node scripts/start.mjs start",
     "test": "node --experimental-strip-types --test src/lib/*.test.ts"
   },
   "dependencies": {

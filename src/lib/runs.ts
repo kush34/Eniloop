@@ -21,3 +21,11 @@ export async function enqueueRun(userId: string, repo: Repository, issue: { numb
     throw error;
   } finally { client.release(); }
 }
+
+export async function getRuns(userId: string, repository: string) {
+  const result = await pool.query(`SELECT r.id::text, r.issue_number, r.status, r.created_at,
+    COALESCE((SELECT json_agg(json_build_object('id', e.id::text, 'attempt', e.attempt, 'kind', e.kind, 'message', e.message, 'created_at', e.created_at) ORDER BY e.id)
+      FROM run_events e WHERE e.run_id=r.id), '[]'::json) AS events
+    FROM runs r WHERE r.requester=$1 AND r.repository=$2 ORDER BY r.id DESC`, [userId, repository]);
+  return result.rows as { id: string; issue_number: number; status: string; created_at: Date; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
+}

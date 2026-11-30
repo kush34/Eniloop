@@ -15,6 +15,7 @@ export async function POST(request: NextRequest) {
     if (!saved || String(saved.id) !== form.get('repository')) return new NextResponse('Repository connection changed. Return home and try again.', { status: 409 });
     const repo = (await repositories(session.token)).find(item => item.id === saved.id && item.installation === saved.installation && item.name === saved.name);
     if (!repo) return new NextResponse('Repository is no longer accessible.', { status: 403 });
+    if (!process.env.SIE_BASE_URL) return new NextResponse('SIE_BASE_URL is not configured. Set it to a trusted SIE server and restart the app before starting a run.', { status: 503 });
     const { issue, sha } = await snapshotIssue(repo, Number(issueValue), session.token);
     const id = await enqueueRun(session.userId, repo, issue, sha, requestKey);
     return NextResponse.redirect(`${origin}/?queued=${encodeURIComponent(id)}`, 303);

@@ -1,11 +1,22 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { plan } from './worker.mjs';
-test('plan treats issue text as data and counts files', () => {
-  const output = plan({ title: 'Fix login' }, [{ type: 'blob', path: 'a' }, { type: 'tree', path: 'b' }]);
-  assert.match(output, /Fix login/);
-  assert.match(output, /1 listed files/);
-  assert.match(output, /No code or checks were run/);
+import { plan, rankFiles } from './worker.mjs';
+test('SIE ranks eligible paths before inspection', async () => {
+  const snapshot = { title: 'Fix login' };
+  const tree = [
+    { type: 'blob', path: 'src/login.ts', sha: 'a', size: 100 },
+    { type: 'blob', path: 'docs/auth.md', sha: 'b', size: 100 },
+    { type: 'blob', path: 'large.ts', sha: 'c', size: 50001 }
+  ];
+  const client = { score: async (_model, query, items) => {
+    assert.match(query.text, /Fix login/);
+    assert.equal(items.length, 2);
+    return { scores: [{ itemId: '1', rank: 0, score: 2 }, { itemId: '0', rank: 1, score: 1 }] };
+  } };
+  const files = await rankFiles(snapshot, tree, client);
+  assert.deepEqual(files.map(file => file.path), ['docs/auth.md', 'src/login.ts']);
+  assert.match(plan(snapshot, [{ path: files[0].path, content: 'login' }], ['login']), /matching lines 1/);
+  await assert.rejects(rankFiles(snapshot, tree, { score: async () => ({ scores: [] }) }), /invalid ranking/);
 });
 
 test('worker checks identity and repository access before using credential', async () => {

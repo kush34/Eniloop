@@ -8,6 +8,7 @@
     "start": "node server.mjs"
   },
   "dependencies": {
+    "@superlinked/sie-sdk": "^0.11.4",
     "pg": "^8.13.1"
   }
 }
