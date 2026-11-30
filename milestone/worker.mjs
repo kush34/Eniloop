@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { checkout, WORKSPACE } from './checkout.mjs';
 import { runAgent } from './agent.mjs';
 import { checkModels } from './check-models.mjs';
+import { publish } from './publish.mjs';
 
 // Rank eligible paths before fetching bounded content; ranks are leads, not proof.
 export async function rankFiles(snapshot, tree, client) {
@@ -140,10 +141,17 @@ async function inspect(pool, job, sandboxState) {
     await event(pool, job, 'progress', 'Running the SIE coding agent in the sandbox.');
     const summary = await runAgent(sie, sandboxState.sandbox, job.issue_snapshot, message => event(pool, job, 'progress', message));
     await event(pool, job, 'agent', summary);
-    await sandboxState.sandbox.commands.run('git add -A && git -c diff.external= -c core.pager=cat diff --cached --binary ' + job.base_sha + ' > /tmp/eniloo.patch && test "$(wc -c < /tmp/eniloo.patch)" -le 16000', { cwd: WORKSPACE, timeoutMs: 30000 });
+    await sandboxState.sandbox.commands.run('git add -A && git -c core.pager=cat diff --no-ext-diff --cached --binary ' + job.base_sha + ' > /tmp/eniloo.patch && test "$(wc -c < /tmp/eniloo.patch)" -le 16000', { cwd: WORKSPACE, timeoutMs: 30000 });
     const diff = await sandboxState.sandbox.files.read('/tmp/eniloo.patch');
     if (!diff.trim()) throw new Error('The agent produced no changes.');
     await event(pool, job, 'diff', diff);
+    await event(pool, job, 'progress', 'Publishing a branch and opening a pull request.');
+    const pr = await publish(job, token, diff, async () => {
+      if (sandboxState.lost) throw new Error('Job lease lost.');
+      const result = await pool.query('SELECT 1 FROM jobs WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL', [job.id, job.lease_token]);
+      if (!result.rowCount) throw new Error('Job lease lost.');
+    });
+    await event(pool, job, 'pull_request', pr);
     await pool.query(`WITH finished AS (UPDATE jobs SET finished_at=now(), lease_until=NULL WHERE id=$1 AND lease_token=$2 AND lease_until > now() RETURNING id, run_id, attempts), recorded AS (UPDATE job_attempts SET status='completed', finished_at=now() FROM finished WHERE job_attempts.job_id=finished.id AND job_attempts.attempt=finished.attempts) UPDATE runs SET status='completed', updated_at=now() WHERE id IN (SELECT run_id FROM finished)`, [job.id, job.lease_token]);
   } catch (error) {
     await event(pool, job, 'error', error.message || 'Execution failed.').catch(() => {});
@@ -167,7 +175,7 @@ async function main() {
       UPDATE job_attempts SET status='expired', finished_at=now() FROM claimed WHERE job_attempts.job_id=claimed.id AND job_attempts.attempt=claimed.attempts-1 AND job_attempts.status='running'
     ), recorded AS (
       INSERT INTO job_attempts (job_id, attempt, status) SELECT id, attempts, 'running' FROM claimed
-    ) SELECT claimed.*, runs.requester, runs.repository, runs.base_sha, runs.issue_snapshot FROM claimed JOIN runs ON runs.id=claimed.run_id`, [token]);
+    ) SELECT claimed.*, runs.requester, runs.repository, runs.base_sha, runs.issue_number, runs.issue_snapshot FROM claimed JOIN runs ON runs.id=claimed.run_id`, [token]);
     if (!result.rowCount) { await new Promise(resolve => setTimeout(resolve, 2000)); continue; }
     const job = result.rows[0];
     const sandboxState = { sandbox: null, lost: false };

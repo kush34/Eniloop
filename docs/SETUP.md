@@ -2,7 +2,7 @@
 
 The Next.js app in `src/` provides a GitHub App sign-in and a persisted repository selection. The HTML prototype remains in `prototype/`.
 
-1. Register a GitHub App. Set its callback URL to `http://localhost:3000/api/auth/callback` and grant repository Contents and Issues read-only permissions. Install the app on the repositories to connect; organization installations may need administrator approval.
+1. Register a GitHub App. Set its callback URL to `http://localhost:3000/api/auth/callback` and grant repository **Contents: read and write**, **Pull requests: read and write**, and **Issues: read-only** permissions (Metadata read-only is automatic). Install the app on the repositories to connect; existing installations must accept changed permissions and organization installations may need administrator approval. The signed-in user also needs permission to push branches and create pull requests.
 2. Run `npm install` and `npm install --prefix milestone`. Fill in the untracked `.env` file (or copy `.env.sample` to `.env`) with:
 
    ```dotenv
@@ -24,7 +24,7 @@ For an existing database, stop the worker and apply `psql "$DATABASE_URL" -f mil
 
 For an existing database, also apply `psql "$DATABASE_URL" -f milestone/migrate-stop-runs.sql` before starting the app and worker. Set `SIE_CODE_MODEL` to a generation model served by your SIE server with tool calling enabled. The example model must be deployed on that server.
 
-Set `E2B_API_KEY` in `.env` to run the coding agent. Each attempt creates an offline sandbox, checks out the pinned commit, runs agent commands, records a diff, and destroys the sandbox. Sandbox creation may incur E2B charges. The sandbox cannot download dependencies; it must already contain the tools needed by the repository. The worker currently does not push changes or create a pull request.
+Set `E2B_API_KEY` in `.env` to run the coding agent. Each attempt creates an offline sandbox, checks out the pinned commit, runs agent commands, records a diff, publishes a branch and opens a pull request, and destroys the sandbox. Sandbox creation may incur E2B charges. The sandbox cannot download dependencies; it must already contain the tools needed by the repository. Branch protections or repository policy may prevent publication.
 
 Use **Stop run** on an active execution to prevent retries and revoke its lease. The worker checks for a revoked lease every two seconds and shuts down an active sandbox; an in-flight model request may take longer to return.
 4. Start a trusted SIE server at the configured URL with the ranking model and a generation model available (see the [SIE quickstart](https://github.com/superlinked/sie#quickstart)). Run `npm run dev` and visit `http://localhost:3000`. Startup fails if SIE cannot be reached or either model is unavailable or lacks the required capabilities. Sign in, install or configure the app if necessary, refresh, and select a repository. Execution pages refresh automatically every 10 seconds while visible.

@@ -1,6 +1,6 @@
 # Worker foundation
 
-The worker leases jobs, generates a plan with SIE, and runs its coding agent in an offline E2B checkout of the pinned commit. It records commands, output and a diff in the execution timeline. It does not yet push changes or create pull requests. The worker host needs Git and outbound GitHub access; set `E2B_API_KEY` and configure SIE with a tool-capable code model. The sandbox needs Git and the tools required by the repository; it cannot download dependencies from the internet. Bundles are limited to 100 MB and diffs to 16,000 bytes; runs exceeding these limits fail.
+The worker leases jobs, generates a plan with SIE, and runs its coding agent in an offline E2B checkout of the pinned commit. It records the result and diff, pushes a run-specific branch, and opens a pull request. The worker host needs Git and outbound GitHub access; set `E2B_API_KEY` and configure SIE with a tool-capable code model. The sandbox needs Git and the tools required by the repository; it cannot download dependencies from the internet. Bundles are limited to 100 MB and diffs to 16,000 bytes; runs exceeding these limits fail.
 
 For development only, use a dedicated PostgreSQL database, apply `schema.sql` with `psql`, run `npm install` here, and start `DATABASE_URL=... CREDENTIAL_ENCRYPTION_KEY=... npm run worker` with the same database and encryption key as the Next.js app. The worker checks the saved user credential and repository access before inspection. Never expose the database directly to users: operational controls are not implemented.
 

@@ -18,7 +18,9 @@ test('agent executes sandbox commands and returns the model result', async () =>
     return { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Fixed; tests passed.' } }] };
   } };
   const sandbox = { commands: { run: async (cmd, opts) => { assert.equal(cmd, 'npm test'); assert.equal(opts.cwd, WORKSPACE); return { exitCode: 0, stdout: 'passed' }; } } };
-  assert.equal(await runAgent(client, sandbox, { title: 'Fix' }), 'Fixed; tests passed.');
+  const notices = [];
+  assert.equal(await runAgent(client, sandbox, { title: 'Fix' }, message => notices.push(message)), 'Fixed; tests passed.');
+  assert.deepEqual(notices, []);
 });
 
 test('agent rejects malformed tool calls before execution', async () => {

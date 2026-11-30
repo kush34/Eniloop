@@ -20,7 +20,7 @@ export async function runAgent(client, sandbox, issue, onProgress = async () => 
         if (oldestOutput) oldestOutput.content = `${oldestOutput.content.slice(0, 200)}\n[Earlier output shortened to fit the model context.]`;
         else if (messages.length > 4) messages.splice(2, 2);
         else throw new Error('The issue and most recent agent activity exceed the model context limit.');
-        await onProgress('Reduced earlier agent context to fit the model; command output remains in the timeline, subject to its size limit.');
+        await onProgress('Reduced earlier agent context to fit the model.');
       }
     }
     const choice = response.choices?.[0];
@@ -35,7 +35,6 @@ export async function runAgent(client, sandbox, issue, onProgress = async () => 
     let args;
     try { args = JSON.parse(calls[0].function.arguments); } catch { throw new Error('SIE agent returned invalid tool arguments.'); }
     if (!args || typeof args.command !== 'string' || !args.command.trim() || args.command.length > 10000 || Object.keys(args).some(key => key !== 'command')) throw new Error('SIE agent returned invalid shell arguments.');
-    await onProgress(`Running sandbox command: ${args.command.slice(0, 1000)}`);
     let output;
     try {
       const result = await sandbox.commands.run(args.command, { cwd: WORKSPACE, timeoutMs: 60000 });
@@ -44,7 +43,6 @@ export async function runAgent(client, sandbox, issue, onProgress = async () => 
       output = `Command failed: ${error.message}\n${error.stdout || ''}\n${error.stderr || ''}`;
     }
     messages.push({ role: 'tool', tool_call_id: calls[0].id, content: output.length > 6000 ? `${output.slice(0, 6000)}\n[Output truncated; use a narrower command to inspect more.]` : output });
-    await onProgress(output.slice(0, 8000));
   }
   throw new Error('SIE agent exceeded the 60-turn limit.');
 }
