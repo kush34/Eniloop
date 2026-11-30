@@ -18,7 +18,7 @@ export async function POST(request: NextRequest) {
     if (!process.env.SIE_BASE_URL) return new NextResponse('SIE_BASE_URL is not configured. Set it to a trusted SIE server and restart the app before starting a run.', { status: 503 });
     const { issue, sha } = await snapshotIssue(repo, Number(issueValue), session.token);
     const id = await enqueueRun(session.userId, repo, issue, sha, requestKey);
-    return NextResponse.redirect(`${origin}/?queued=${encodeURIComponent(id)}`, 303);
+    return NextResponse.redirect(`${origin}/?tab=executions&queued=${encodeURIComponent(id)}`, 303);
   } catch {
     return new NextResponse('Unable to queue the run. Check repository access and try again.', { status: 502 });
   }

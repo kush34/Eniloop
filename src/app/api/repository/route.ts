@@ -12,6 +12,6 @@ export async function POST(request: NextRequest) {
     if (!repo) return new NextResponse('Repository is no longer available.', { status: 403 });
     await saveConnection(session.userId, session.user, repo, session.token, session.expires);
     session.selected = repo;
-    return NextResponse.redirect(origin, 303);
+    return NextResponse.redirect(`${origin}/?tab=connectors`, 303);
   } catch { return new NextResponse('Unable to verify repository access. Try again.', { status: 502 }); }
 }
