@@ -6,9 +6,9 @@ export async function GET(request: NextRequest) {
   try {
     const { clientId, origin } = config();
     await verifyConnectionSetup();
-    deleteSession(request.cookies.get('eniloo')?.value);
+    await deleteSession(request.cookies.get('eniloo')?.value);
     const id = random(), state = random();
-    putSession(id, { state, expires: Date.now() + 600000 });
+    await putSession(id, { state, expires: Date.now() + 600000 });
     const url = new URL('https://github.com/login/oauth/authorize');
     url.search = new URLSearchParams({ client_id: clientId, redirect_uri: `${origin}/api/auth/callback`, state }).toString();
     const response = NextResponse.redirect(url);

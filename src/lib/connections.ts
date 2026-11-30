@@ -12,10 +12,10 @@ export async function verifyConnectionSetup() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is missing. See docs/SETUP.md.');
   key();
   try {
-    const result = await pool.query("SELECT to_regclass('public.repository_connections') AS table_name");
-    if (!result.rows[0].table_name) throw new Error('missing table');
+    const result = await pool.query("SELECT to_regclass('public.repository_connections') AS table_name, to_regclass('public.auth_sessions') AS sessions_table");
+    if (!result.rows[0].table_name || !result.rows[0].sessions_table) throw new Error('missing table');
   } catch {
-    throw new Error('Cannot access the repository connections table. Check PostgreSQL and apply the schema; see docs/SETUP.md.');
+    throw new Error('Cannot access the repository connections or auth sessions table. Check PostgreSQL and apply the schema; see docs/SETUP.md.');
   }
 }
 export function encryptCredential(token: string) {

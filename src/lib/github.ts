@@ -1,25 +1,29 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import pg from 'pg';
+import { encryptCredential, decryptCredential } from './connections.ts';
 
 export type Repository = { id: number; name: string; installation: number };
 export type Session = { expires: number; state?: string; token?: string; user?: string; userId?: string; csrf?: string; selected?: Repository };
-declare global { var enilooSessions: Map<string, Session> | undefined; }
-
-// Development-only sessions: tokens stay on the server and disappear on restart.
-const sessions = globalThis.enilooSessions ||= new Map();
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const sessionKey = (id: string) => createHash('sha256').update(id).digest('hex');
 export const random = () => randomBytes(32).toString('hex');
 export function equal(a: unknown, b: unknown) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
   const x = Buffer.from(a), y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 }
-export function getSession(id: string | undefined) {
-  const session = id ? sessions.get(id) : undefined;
-  if (session && session.expires > Date.now()) return session;
-  if (id) sessions.delete(id);
-  return null;
+export async function getSession(id: string | undefined): Promise<Session | null> {
+  if (!id) return null;
+  const result = await pool.query('SELECT data FROM auth_sessions WHERE id = $1 AND expires_at > now()', [sessionKey(id)]);
+  return result.rows[0] ? JSON.parse(decryptCredential(result.rows[0].data)) as Session : null;
 }
-export const putSession = (id: string, session: Session) => sessions.set(id, session);
-export const deleteSession = (id: string | undefined) => id ? sessions.delete(id) : false;
+export async function putSession(id: string, session: Session) {
+  await pool.query('DELETE FROM auth_sessions WHERE expires_at <= now()');
+  await pool.query('INSERT INTO auth_sessions (id, data, expires_at) VALUES ($1, $2, to_timestamp($3 / 1000.0)) ON CONFLICT (id) DO UPDATE SET data = $2, expires_at = to_timestamp($3 / 1000.0)', [sessionKey(id), encryptCredential(JSON.stringify(session)), session.expires]);
+}
+export async function deleteSession(id: string | undefined) {
+  if (id) await pool.query('DELETE FROM auth_sessions WHERE id = $1', [sessionKey(id)]);
+}
 export function config() {
   const { GITHUB_CLIENT_ID: clientId, GITHUB_CLIENT_SECRET: clientSecret, GITHUB_APP_SLUG: appSlug, BASE_URL: origin } = process.env;
   if (!clientId || !clientSecret || !appSlug || !origin) throw new Error('GitHub App configuration is missing. See the setup instructions.');

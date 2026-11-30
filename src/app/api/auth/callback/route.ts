@@ -6,10 +6,10 @@ export async function GET(request: NextRequest) {
   let stage = 'GitHub authorization';
   try {
     const { clientId, clientSecret, origin } = config();
-    const oldId = request.cookies.get('eniloo')?.value, session = getSession(oldId);
+    const oldId = request.cookies.get('eniloo')?.value, session = await getSession(oldId);
     const state = request.nextUrl.searchParams.get('state'), code = request.nextUrl.searchParams.get('code');
     if (!session?.state || !equal(state, session.state) || !code) return new NextResponse('Authorization failed or expired. Return home and try again.', { status: 400 });
-    deleteSession(oldId);
+    await deleteSession(oldId);
     const response = await fetch('https://github.com/login/oauth/access_token', { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: `${origin}/api/auth/callback`, state }), signal: AbortSignal.timeout(15000) });
     const data = await response.json();
     if (!response.ok || !data.access_token) throw new Error('Authorization failed');
@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
       const accessible = (await repositories(data.access_token)).find(repo => repo.id === saved.id && repo.installation === saved.installation);
       if (accessible) await saveConnection(String(user.id), user.login, accessible, data.access_token, expires);
     }
-    putSession(id, { token: data.access_token, user: user.login, userId: String(user.id), csrf: random(), expires });
+    await putSession(id, { token: data.access_token, user: user.login, userId: String(user.id), csrf: random(), expires });
     const result = NextResponse.redirect(origin); result.cookies.set('eniloo', id, cookieOptions(origin)); return result;
   } catch { return new NextResponse(`${stage} failed. Check server configuration and try again. See docs/SETUP.md.`, { status: 502 }); }
 }

@@ -5,7 +5,7 @@ import { enqueueRun } from '../../../lib/runs';
 
 export async function POST(request: NextRequest) {
   try {
-    const { origin } = config(), session = getSession(request.cookies.get('eniloo')?.value);
+    const { origin } = config(), session = await getSession(request.cookies.get('eniloo')?.value);
     if (!session?.token || !session.userId || request.headers.get('origin') !== origin) return new NextResponse('Forbidden', { status: 403 });
     const form = await request.formData();
     if (!equal(form.get('csrf'), session.csrf)) return new NextResponse('Forbidden', { status: 403 });

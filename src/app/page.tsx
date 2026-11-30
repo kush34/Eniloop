@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 export default async function Home({ searchParams }: { searchParams: Promise<{ queued?: string }> }) {
   let app: ReturnType<typeof config> | undefined, error: string | undefined, repos: Repository[] = [], session: Session | null = null;
   try {
-    app = config(); session = getSession((await cookies()).get('eniloo')?.value);
+    app = config(); session = await getSession((await cookies()).get('eniloo')?.value);
     if (session?.token && session.userId) {
       repos = await repositories(session.token);
       session.selected = await getConnection(session.userId);

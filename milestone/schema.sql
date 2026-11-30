@@ -41,3 +41,10 @@ CREATE TABLE repository_connections (
   credential_expires_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Encrypted server-side OAuth and login sessions.
+CREATE TABLE auth_sessions (
+  id text PRIMARY KEY,
+  data text NOT NULL,
+  expires_at timestamptz NOT NULL
+);
