@@ -62,5 +62,24 @@ export function SnoozeSettings() {
   const presets = useStored<Presets>(settingsKey, defaults);
   const [error, setError] = useState('');
   function update(value: Presets) { try { save(settingsKey, value); setError(''); } catch { setError('Unable to save preferences in this browser.'); } }
-  return <section className="sidebar-settings snooze-settings"><div className="settings-heading"><h2>Snooze defaults</h2></div><p>Times use your device’s local time and apply in this browser.</p><label>Evening <input type="time" value={presets.evening} onChange={e => { if (e.target.value) update({ ...presets, evening: e.target.value }); }}/></label><label>Morning <input type="time" value={presets.morning} onChange={e => { if (e.target.value) update({ ...presets, morning: e.target.value }); }}/></label><label>Hours from now <input type="number" min="1" max="168" value={presets.hours} onChange={e => { const hours = Number(e.target.value); if (Number.isInteger(hours) && hours >= 1 && hours <= 168) update({ ...presets, hours }); }}/></label>{error && <p role="alert">{error}</p>}</section>;
+  return <section className="settings-section snooze-settings">
+    <div className="settings-heading"><h2>Snooze defaults</h2></div>
+    <p className="settings-details">Times use your device’s local time and apply in this browser.</p>
+    <label className="settings-row">
+      <span>Evening</span>
+      <input type="time" value={presets.evening} onChange={event => { if (event.target.value) update({ ...presets, evening: event.target.value }); }}/>
+    </label>
+    <label className="settings-row">
+      <span>Morning</span>
+      <input type="time" value={presets.morning} onChange={event => { if (event.target.value) update({ ...presets, morning: event.target.value }); }}/>
+    </label>
+    <label className="settings-row">
+      <span>Hours from now</span>
+      <input type="number" min="1" max="168" value={presets.hours} onChange={event => {
+        const hours = Number(event.target.value);
+        if (Number.isInteger(hours) && hours >= 1 && hours <= 168) update({ ...presets, hours });
+      }}/>
+    </label>
+    {error && <p className="settings-details" role="alert">{error}</p>}
+  </section>;
 }
