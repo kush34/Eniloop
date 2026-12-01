@@ -73,3 +73,8 @@ export async function snapshotIssue(repo: Repository, number: number, token: str
   if (typeof branch.sha !== 'string' || !/^[0-9a-f]{40}$/.test(branch.sha)) throw new Error('Unable to pin the default branch commit.');
   return { issue: { number: issue.number, title: issue.title, body: issue.body, html_url: issue.html_url, state: issue.state, updated_at: issue.updated_at }, sha: branch.sha };
 }
+
+export async function canReviewRepository(repo: Repository, token: string) {
+  const details = await github(`/repos/${repo.name}`, token);
+  return details.id === repo.id && (details.permissions?.admin === true || details.permissions?.maintain === true);
+}

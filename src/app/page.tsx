@@ -7,6 +7,7 @@ import { getRuns } from '../lib/runs';
 import { cookies } from 'next/headers';
 import { StopRun } from './stop-run';
 import { RunPoller } from './run-poller';
+import { RulesSkeleton, RulesView } from './rules-view';
 import { config, getSession, repositories, openIssues, random, type Issue, type Session, type Repository } from '../lib/github';
 export const dynamic = 'force-dynamic';
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Settings'];
@@ -18,6 +19,12 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ q
   // Home loads its own data inside Suspense so a skeleton shows while it does.
   // The header stays outside Suspense: hydrating it later, after the saved sidebar view has loaded, causes a mismatch.
   if (activeTab === 'Home') return <SidebarProvider initialMode={initialMode}><Sidebar activeTab={activeTab}/><section className="content home-content"><WorkspaceHeader activeTab={activeTab}/><Suspense key={run ?? 'new'} fallback={<HomeSkeleton/>}><HomeView runId={run} queued={queued} startError={startError} issue={issue}/></Suspense></section></SidebarProvider>;
+  if (activeTab === 'Rules') return <SidebarProvider initialMode={initialMode}>
+    <Sidebar activeTab={activeTab}/>
+    <section className="content"><WorkspaceHeader activeTab={activeTab}/>
+      <Suspense fallback={<RulesSkeleton/>}><RulesView/></Suspense>
+    </section>
+  </SidebarProvider>;
   const execution = activeTab === 'Executions';
   const connectors = activeTab === 'Connectors';
   let app: ReturnType<typeof config> | undefined, error: string | undefined, repos: Repository[] = [], session: Session | null = null;
