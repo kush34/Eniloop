@@ -1,0 +1,146 @@
+import { Sandbox } from 'e2b';
+import { SIEClient } from '@superlinked/sie-sdk';
+import { checkout, WORKSPACE } from './checkout.mjs';
+import { runAgent } from './agent.mjs';
+import { publish } from './publish.mjs';
+import { executeWorkflow, outputExcerpt, replayRegression } from './workflow-runner.mjs';
+import { validateWorkflow } from './workflows.mjs';
+
+export async function runWorkflow(pool, job, state, token, log) {
+  const { _eniloo_workflow: workflow, _eniloo_model: model, ...issue } = job.issue_snapshot;
+  const errors = validateWorkflow(workflow);
+  if (errors.length) throw new Error(errors.join(' '));
+  const checkpoint = job.workflow_checkpoint;
+  const deadline = Date.now() + workflow.minutes * 60000;
+  const remaining = () => Math.max(1, deadline - Date.now());
+  const assertActive = async () => {
+    if (Date.now() >= deadline) throw new Error('Workflow time limit reached.');
+    if (state.lost) throw new Error('Job lease lost.');
+    const result = await pool.query('SELECT 1 FROM jobs WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL', [job.id, job.lease_token]);
+    if (!result.rowCount) throw new Error('Job lease lost.');
+  };
+  const event = async (kind, message) => {
+    await assertActive();
+    await log(kind, message.replaceAll('\0', ''));
+  };
+
+  let workspace;
+  async function createSandbox(sha) {
+    await assertActive();
+    const sandbox = await Sandbox.create({ timeoutMs: remaining(), allowInternetAccess: false });
+    state.sandbox = sandbox;
+    try {
+      await assertActive();
+      await checkout(sandbox, job.repository, sha, token);
+      await assertActive();
+      return sandbox;
+    } catch (error) {
+      await sandbox.kill().catch(() => {});
+      throw error;
+    }
+  }
+
+  async function getWorkspace() {
+    if (workspace) return workspace;
+    workspace = await createSandbox(job.base_sha);
+    if (checkpoint?.patch) {
+      await workspace.files.write('/tmp/eniloo-resume.patch', checkpoint.patch);
+      await workspace.commands.run('git apply --binary /tmp/eniloo-resume.patch && rm /tmp/eniloo-resume.patch', {
+        cwd: WORKSPACE, timeoutMs: Math.min(30000, remaining())
+      });
+    }
+    return workspace;
+  }
+
+  async function snapshot() {
+    if (!workspace) return checkpoint?.patch ?? '';
+    await workspace.commands.run(
+      `git add -A && git -c core.pager=cat diff --no-ext-diff --cached --binary ${job.base_sha} > /tmp/eniloo.patch && test "$(wc -c < /tmp/eniloo.patch)" -le 16000`,
+      { cwd: WORKSPACE, timeoutMs: Math.min(30000, remaining()) }
+    );
+    const patch = await workspace.files.read('/tmp/eniloo.patch');
+    if (Buffer.byteLength(patch) > 16000 || patch.includes('\0')) throw new Error('Invalid or oversized workflow patch.');
+    return patch;
+  }
+
+  async function check(sandbox, command, label) {
+    await assertActive();
+    let result;
+    try {
+      result = await sandbox.commands.run(`set -e\n${command}`, { cwd: WORKSPACE, timeoutMs: Math.min(120000, remaining()) });
+    } catch (error) {
+      if (typeof error.exitCode !== 'number') throw new Error(`${label} could not finish.`);
+      result = error;
+    }
+    const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+    await event('check', `${label} · exit ${result.exitCode}\n${command}\n\n${outputExcerpt(output, 10000)}`);
+    return { exitCode: result.exitCode, output };
+  }
+
+  const timer = setTimeout(() => {
+    void Promise.allSettled([...new Set([workspace, state.sandbox].filter(Boolean))].map(sandbox => sandbox.kill()));
+  }, remaining());
+
+  try {
+    return await executeWorkflow(workflow, checkpoint, {
+      assertActive,
+      event,
+      async agent(step, upstream) {
+        if (!process.env.SIE_BASE_URL) throw new Error('SIE_BASE_URL is required.');
+        const client = new SIEClient(process.env.SIE_BASE_URL, {
+          apiKey: process.env.SIE_API_KEY, timeoutMs: Math.min(120000, remaining()), waitForCapacity: false
+        });
+        const sandbox = await getWorkspace();
+        if (upstream.length) {
+          await event('handoff', `Inputs for ${step.name} · ${upstream.length} earlier results\n\n${JSON.stringify(upstream, null, 2)}`);
+        }
+        const summary = await runAgent(client, sandbox, issue, message => event('progress', message), model, step, upstream);
+        await event('agent', summary);
+        return summary;
+      },
+      async check(step) {
+        return check(await getWorkspace(), step.config, step.name);
+      },
+      async replay(step) {
+        const result = await replayRegression(step.config, async (sha, command) => {
+          const sandbox = await createSandbox(sha);
+          try { return await check(sandbox, command, `${step.name} · ${sha}`); }
+          finally {
+            await sandbox.kill().catch(() => {});
+            state.sandbox = workspace ?? null;
+          }
+        });
+        await event('replay', result.passed ? 'Expected failure reproduced and fix verified.' : 'Replay did not verify the expected failure and fix.');
+        return result;
+      },
+      async pause(step, resume) {
+        const patch = await snapshot();
+        if (patch && workspace) await event('diff', patch);
+        await assertActive();
+        const result = await pool.query(`WITH paused AS (
+          UPDATE jobs SET workflow_checkpoint=$3::jsonb, max_attempts=max_attempts+1, lease_token=NULL, lease_until=NULL
+          WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL RETURNING id, run_id, attempts
+        ), attempt AS (
+          UPDATE job_attempts SET status='paused', finished_at=now() FROM paused
+          WHERE job_attempts.job_id=paused.id AND job_attempts.attempt=paused.attempts
+        ), logged AS (
+          INSERT INTO run_events (run_id, attempt, kind, message)
+          SELECT run_id, attempts, 'approval', $4 FROM paused
+        ) UPDATE runs SET status='awaiting_approval', updated_at=now()
+          FROM paused WHERE runs.id=paused.run_id RETURNING runs.id`,
+        [job.id, job.lease_token, JSON.stringify({ ...resume, patch }), `${step.name}\n${step.config}`]);
+        if (!result.rowCount) throw new Error('Job lease lost.');
+      },
+      async publish() {
+        const patch = await snapshot();
+        if (!patch.trim()) throw new Error('The workflow produced no changes to publish.');
+        await event('diff', patch);
+        const url = await publish({ ...job, draft: true }, token, patch, assertActive);
+        await event('pull_request', url);
+      }
+    });
+  } finally {
+    clearTimeout(timer);
+    if (workspace) await workspace.kill().catch(() => {});
+  }
+}

@@ -64,12 +64,60 @@ export async function openIssues(repo: Repository, token: string): Promise<Issue
   if (!Array.isArray(data)) throw new Error('Unexpected GitHub issue response.');
   return data.filter((issue: Issue) => !issue.pull_request);
 }
-export async function snapshotIssue(repo: Repository, number: number, token: string) {
+export async function snapshotIssue(repo: Repository, number: number, token: string, allowClosed = false) {
   const details = await github(`/repos/${repo.name}`, token);
   if (details.id !== repo.id || typeof details.default_branch !== 'string' || !details.default_branch) throw new Error('Repository has changed or has no default branch.');
   const issue = await github(`/repos/${repo.name}/issues/${number}`, token);
-  if (issue.number !== number || issue.pull_request || issue.state !== 'open' || typeof issue.title !== 'string') throw new Error('Issue is no longer available.');
+  if (issue.number !== number || issue.pull_request || (issue.state !== 'open' && !(allowClosed && issue.state === 'closed')) || typeof issue.title !== 'string') throw new Error('Issue is no longer available.');
   const branch = await github(`/repos/${repo.name}/commits/${encodeURIComponent(details.default_branch)}`, token);
   if (typeof branch.sha !== 'string' || !/^[0-9a-f]{40}$/.test(branch.sha)) throw new Error('Unable to pin the default branch commit.');
   return { issue: { number: issue.number, title: issue.title, body: issue.body, html_url: issue.html_url, state: issue.state, updated_at: issue.updated_at }, sha: branch.sha };
+}
+
+export async function canReviewRepository(repo: Repository, token: string) {
+  const details = await github(`/repos/${repo.name}`, token);
+  return details.id === repo.id && (details.permissions?.admin === true || details.permissions?.maintain === true);
+}
+
+type ReviewMessage = { body?: string | null; path?: string; line?: number | null; pull_request_url?: string; issue_url?: string };
+
+export async function reviewFeedback(repo: Repository, notes: string, token: string) {
+  const link = notes.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[^\s<>)\]]+/i)?.[0];
+  if (!link) return;
+  const url = new URL(link.replace(/[.,;]+$/, ''));
+  const match = url.pathname.match(/^\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d{0,17})(?:\/[\w-]+)*\/?$/);
+  if (!match || match[1].toLowerCase() !== repo.name.toLowerCase()) throw new Error('Use a pull request link from the connected repository.');
+
+  const repositoryPath = `/repos/${repo.name}`;
+  const pull = `${repositoryPath}/pulls/${match[2]}`;
+  const issue = `${repositoryPath}/issues/${match[2]}`;
+  const [, anchor, id] = /^#(pullrequestreview-|discussion_r|issuecomment-)([1-9]\d{0,17})$/.exec(url.hash) ?? [];
+  let messages: ReviewMessage[];
+  if (anchor === 'pullrequestreview-') {
+    const review = `${pull}/reviews/${id}`;
+    const [summary, comments] = await Promise.all([github(review, token), github(`${review}/comments?per_page=30`, token)]);
+    messages = [summary, ...comments];
+  } else if (anchor === 'discussion_r' || anchor === 'issuecomment-') {
+    const inline = anchor === 'discussion_r';
+    const comment: ReviewMessage = await github(`${repositoryPath}/${inline ? 'pulls' : 'issues'}/comments/${id}`, token);
+    const parent = inline ? comment.pull_request_url : comment.issue_url;
+    if (parent?.toLowerCase() !== `https://api.github.com${inline ? pull : issue}`.toLowerCase()) throw new Error('The comment belongs to a different pull request.');
+    messages = [comment];
+  } else {
+    const [reviews, inline, discussion]: ReviewMessage[][] = await Promise.all([
+      github(`${pull}/reviews?per_page=100`, token),
+      github(`${pull}/comments?sort=created&direction=desc&per_page=30`, token),
+      github(`${issue}/comments?per_page=30`, token)
+    ]);
+    messages = [...reviews.filter(review => review.body?.trim()).slice(-3), ...inline.slice(0, 3), ...discussion.slice(-2)];
+  }
+
+  const excerpts = messages.flatMap(message => {
+    const body = message.body?.replaceAll('\0', '').trim().slice(0, 800).toWellFormed();
+    if (!body) return [];
+    const path = message.path?.replaceAll('\0', '').slice(0, 300).toWellFormed();
+    return [{ body, ...(path ? { path, line: message.line ?? undefined } : {}) }];
+  }).slice(0, 8);
+  if (!excerpts.length) throw new Error('The linked pull request has no readable review text.');
+  return { url: url.href, excerpts };
 }
