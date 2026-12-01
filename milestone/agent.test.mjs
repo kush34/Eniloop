@@ -51,3 +51,15 @@ test('agent uses the model selected for the run', async () => {
   await runAgent(client, {}, { title: 'Test' }, async () => {}, 'test/selected');
   assert.equal(used, 'test/selected');
 });
+
+test('agent receives bounded workflow results as data alongside the issue', async () => {
+  const issue = { title: 'Fix broken check' };
+  const upstream = [{ stepId: 'verify', type: 'check', exitCode: 1, passed: false, excerpt: 'Example log text' }];
+  const client = { chatCompletions: async ({ messages }) => {
+    assert.equal(messages[1].role, 'user');
+    assert.deepEqual(JSON.parse(messages[1].content), { issue, upstream });
+    assert.doesNotMatch(messages[0].content, /Example log text/);
+    return { choices: [{ finish_reason: 'stop', message: { content: 'Check triaged.' } }] };
+  } };
+  await runAgent(client, {}, issue, async () => {}, 'test/model', { name: 'Triage', config: 'Review verification.' }, upstream);
+});

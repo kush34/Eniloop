@@ -63,6 +63,42 @@ export function WorkspaceHeader({ activeTab }: { activeTab: string }) {
 }
 export function SidebarSettings() {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);
-  const descriptions = ['Icons and labels.', 'Icons only, leaving more room for your work.', 'No main sidebar. Use the button in the top bar to bring it back.'];
-  return <><h1>Settings</h1><p>Preferences for this browser.</p><section className="theme-settings"><div className="settings-heading"><h2>Theme</h2></div><fieldset><legend>Color theme</legend>{(['light', 'dark'] as const).map(value => <label key={value} className="setting-option"><input type="radio" name="theme" value={value} checked={theme === value} onChange={() => setTheme(value)}/><span><strong>{value[0].toUpperCase() + value.slice(1)}</strong></span></label>)}</fieldset></section><section className="sidebar-settings"><div className="settings-heading"><h2>Main sidebar</h2><span>Ctrl+B cycles views</span></div><fieldset><legend>Main sidebar view</legend>{modes.map((value, index) => <label key={value} className="setting-option"><input type="radio" name="sidebar-mode" value={value} checked={mode === value} onChange={() => setMode(value)}/><span><strong>{value[0].toUpperCase() + value.slice(1)}</strong><small>{descriptions[index]}</small></span></label>)}</fieldset></section><SnoozeSettings/><NotificationSettings/><p>Composer component by <a href="https://www.rareui.com/" target="_blank" rel="noreferrer">Rare UI</a>.</p><p className="sidebar-narrow-note">Sidebar views are available on screens wider than 700px. On this screen, navigation stays at the top.</p></>;
+  const descriptions = {
+    full: 'Icons and labels.',
+    collapsed: 'Icons only, leaving more room for your work.',
+    hidden: 'Use the top-bar button to bring the sidebar back.',
+  };
+  return <div className="settings-panel">
+    <h1>Settings</h1>
+    <p>Preferences for this browser.</p>
+    <section className="settings-section">
+      <div className="settings-row">
+        <h2 id="theme-setting">Theme</h2>
+        <label className="theme-switch">
+          <span aria-hidden="true">Dark</span>
+          <input type="checkbox" role="switch" className="setting-switch" aria-labelledby="light-theme-label theme-setting" checked={theme === 'light'} onChange={event => setTheme(event.target.checked ? 'light' : 'dark')}/>
+          <span id="light-theme-label">Light</span>
+        </label>
+      </div>
+    </section>
+    <section className="settings-section sidebar-settings">
+      <div className="settings-row">
+        <div>
+          <h2 id="sidebar-setting">Main sidebar</h2>
+          <small>Ctrl+B cycles views</small>
+        </div>
+        <div className="sidebar-mode-options" role="radiogroup" aria-labelledby="sidebar-setting" aria-describedby="sidebar-mode-description">
+          {modes.map(value => <label key={value}>
+            <input type="radio" name="sidebar-mode" value={value} checked={mode === value} onChange={() => setMode(value)}/>
+            <span>{value[0].toUpperCase() + value.slice(1)}</span>
+          </label>)}
+        </div>
+      </div>
+      <p id="sidebar-mode-description" className="settings-details">{descriptions[mode]}</p>
+    </section>
+    <SnoozeSettings/>
+    <NotificationSettings/>
+    <p>Composer and toast by <a href="https://www.rareui.com/" target="_blank" rel="noreferrer">Rare UI</a>.</p>
+    <p className="sidebar-narrow-note">Sidebar views are available on screens wider than 700px. On this screen, navigation stays at the top.</p>
+  </div>;
 }
