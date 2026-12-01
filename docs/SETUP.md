@@ -24,6 +24,8 @@ For an existing database, stop the worker and apply `psql "$DATABASE_URL" -f mil
 
 For an existing database, also apply `psql "$DATABASE_URL" -f milestone/migrate-stop-runs.sql` before starting the app and worker. Set `SIE_CODE_MODEL` to a generation model served by your SIE server with tool calling enabled. The example model must be deployed on that server.
 
+For Rules on an existing database, apply `psql "$DATABASE_URL" -f milestone/migrate-rules.sql`. The Rules tab initially shows an empty state. Repository maintainers can add rules manually and change their saved enablement. New manual rules start disabled. Recording replay-backed approvals and applying rules during executions require the rule replay and worker integration.
+
 Set `E2B_API_KEY` in `.env` to run the coding agent. Each attempt creates an offline sandbox, checks out the pinned commit, runs agent commands, records a diff, publishes a branch and opens a pull request, and destroys the sandbox. Sandbox creation may incur E2B charges. The sandbox cannot download dependencies; it must already contain the tools needed by the repository. Branch protections or repository policy may prevent publication.
 
 Use **Stop run** on an active execution to prevent retries and revoke its lease. The worker checks for a revoked lease every two seconds and shuts down an active sandbox; an in-flight model request may take longer to return.

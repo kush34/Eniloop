@@ -59,6 +59,33 @@ CREATE TABLE auth_sessions (
   expires_at timestamptz NOT NULL
 );
 
+CREATE TABLE approved_rules (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  repository_id bigint NOT NULL CHECK (repository_id > 0),
+  rule_key text NOT NULL CHECK (btrim(rule_key) <> ''),
+  version integer NOT NULL CHECK (version > 0),
+  title text NOT NULL CHECK (btrim(title) <> ''),
+  instructions text NOT NULL CHECK (btrim(instructions) <> ''),
+  trigger text NOT NULL CHECK (btrim(trigger) <> ''),
+  source_run_id bigint REFERENCES runs(id),
+  replay_summary text CHECK (btrim(replay_summary) <> ''),
+  approved_by text NOT NULL CHECK (btrim(approved_by) <> ''),
+  approved_at timestamptz NOT NULL,
+  enabled boolean NOT NULL DEFAULT false,
+  activation_revision integer NOT NULL DEFAULT 0 CHECK (activation_revision >= 0),
+  CONSTRAINT rule_replay_pair CHECK ((source_run_id IS NULL) = (replay_summary IS NULL)),
+  UNIQUE (repository_id, rule_key, version)
+);
+
+CREATE TABLE rule_activation_events (
+  rule_id uuid NOT NULL REFERENCES approved_rules(id),
+  revision integer NOT NULL CHECK (revision > 0),
+  actor text NOT NULL,
+  enabled boolean NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (rule_id, revision)
+);
+
 -- Immutable versions of each user's reusable workflow definitions.
 CREATE TABLE workflow_versions (
   owner text NOT NULL,
