@@ -7,6 +7,7 @@ import { getRuns } from '../lib/runs';
 import { cookies } from 'next/headers';
 import { StopRun } from './stop-run';
 import { RunPoller } from './run-poller';
+import { RulesSkeleton, RulesView } from './rules-view';
 import { Loops } from './loops';
 import { workflowId } from '../lib/workflows';
 import { threadState } from '../lib/threads';
@@ -21,6 +22,12 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ q
   // Home loads its own data inside Suspense so a skeleton shows while it does.
   // The header stays outside Suspense: hydrating it later, after the saved sidebar view has loaded, causes a mismatch.
   if (activeTab === 'Home') return <SidebarProvider initialMode={initialMode}><Sidebar activeTab={activeTab}/><section className="content home-content"><WorkspaceHeader activeTab={activeTab}/><Suspense key={run ?? 'new'} fallback={<HomeSkeleton/>}><HomeView runId={run} queued={queued} startError={startError} issue={issue}/></Suspense></section></SidebarProvider>;
+  if (activeTab === 'Rules') return <SidebarProvider initialMode={initialMode}>
+    <Sidebar activeTab={activeTab}/>
+    <section className="content"><WorkspaceHeader activeTab={activeTab}/>
+      <Suspense fallback={<RulesSkeleton/>}><RulesView/></Suspense>
+    </section>
+  </SidebarProvider>;
   if (activeTab === 'Loops') return <SidebarProvider initialMode={initialMode}><Sidebar activeTab={activeTab}/>
     <section className="content loops-content"><WorkspaceHeader activeTab={activeTab}/><Loops id={workflow} version={version}/></section>
   </SidebarProvider>;
