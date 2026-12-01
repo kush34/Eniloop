@@ -1,0 +1,66 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+
+type Disposition = { settled?: boolean; until?: number };
+type Presets = { evening: string; morning: string; hours: number };
+const defaults: Presets = { evening: '18:00', morning: '09:00', hours: 1 };
+const settingsKey = 'eniloo-snooze-presets';
+const stateKey = 'eniloo-thread-dispositions';
+function read<T>(key: string, fallback: T): T { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; } }
+function save(key: string, value: unknown) { localStorage.setItem(key, JSON.stringify(value)); window.dispatchEvent(new Event('thread-preferences')); }
+function useStored<T>(key: string, fallback: T) {
+  const [value, setValue] = useState<T>(fallback);
+  useEffect(() => {
+    const update = () => setValue(read(key, fallback));
+    update(); window.addEventListener('thread-preferences', update); window.addEventListener('storage', update);
+    return () => { window.removeEventListener('thread-preferences', update); window.removeEventListener('storage', update); };
+  }, [key]);
+  return value;
+}
+export function useDispositions() {
+  const values = useStored<Record<string, Disposition>>(stateKey, {});
+  const [now, setNow] = useState(0);
+  useEffect(() => { setNow(Date.now()); const timer = window.setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(timer); }, []);
+  return { values, now };
+}
+function nextTime(value: string) {
+  const [hours, minutes] = value.split(':').map(Number);
+  const date = new Date(); date.setHours(hours, minutes, 0, 0);
+  if (date.getTime() <= Date.now()) date.setDate(date.getDate() + 1);
+  return date.getTime();
+}
+export function ThreadActions({ id, naturallySettled, compact = false }: { id: string; naturallySettled: boolean; compact?: boolean }) {
+  const { values, now } = useDispositions();
+  const presets = useStored<Presets>(settingsKey, defaults);
+  const disposition = values[id];
+  const [custom, setCustom] = useState('');
+  const [error, setError] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  function update(value: Disposition) { try { save(stateKey, { ...read<Record<string, Disposition>>(stateKey, {}), [id]: value }); setError(''); } catch { setError('Unable to save thread state in this browser.'); } }
+  function snooze(until: number) { if (!Number.isFinite(until) || until <= Date.now()) { setError('Choose a future date and time.'); return; } update({ until }); dialog.current?.close(); }
+  const snoozed = !!disposition?.until && disposition.until > now;
+  if (compact) return <div className="thread-card-actions">
+    {snoozed ? <button type="button" title="Wake thread" aria-label="Wake thread" onClick={() => update({})}>◷</button> : <button type="button" title="Snooze thread" aria-label="Snooze thread" onClick={() => dialog.current?.showModal()}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button>}
+    <button type="button" title={(disposition?.settled ?? naturallySettled) ? 'Reopen thread' : 'Settle thread'} onClick={() => update((disposition?.settled ?? naturallySettled) ? { settled: false } : { settled: true })}><span aria-hidden="true">✓</span> {(disposition?.settled ?? naturallySettled) ? 'Reopen' : 'Settle'}</button>
+    <dialog ref={dialog} className="thread-snooze-dialog" onClick={event => event.stopPropagation()}><div className="snooze-dialog-heading"><strong>Snooze thread</strong><button type="button" aria-label="Close" onClick={() => dialog.current?.close()}>×</button></div><div className="snooze-dialog-options">
+      <button type="button" onClick={() => snooze(Date.now() + presets.hours * 3600000)}>For {presets.hours} {presets.hours === 1 ? 'hour' : 'hours'}</button><button type="button" onClick={() => snooze(nextTime(presets.evening))}>Next {presets.evening}</button><button type="button" onClick={() => snooze(nextTime(presets.morning))}>Next {presets.morning}</button>
+      <label>Choose date and time<input type="datetime-local" value={custom} onChange={event => setCustom(event.target.value)}/></label><button type="button" onClick={() => snooze(new Date(custom).getTime())}>Snooze until selected time</button>{error && <p role="alert">{error}</p>}
+    </div></dialog>{error && <span role="alert" className="thread-card-error">{error}</span>}
+  </div>;
+  return <div className="thread-disposition">
+    <div className="thread-action-buttons"><button type="button" className="secondary" onClick={() => update((disposition?.settled ?? naturallySettled) ? { settled: false } : { settled: true })}>{(disposition?.settled ?? naturallySettled) ? 'Reopen thread' : 'Settle thread'}</button>
+    {snoozed ? <button type="button" className="secondary" onClick={() => update({})}>Wake thread</button> : <details><summary className="button secondary">Snooze</summary><div className="snooze-menu">
+      <button type="button" onClick={() => snooze(Date.now() + presets.hours * 3600000)}>For {presets.hours} {presets.hours === 1 ? 'hour' : 'hours'}</button>
+      <button type="button" onClick={() => snooze(nextTime(presets.evening))}>Next {presets.evening}</button><button type="button" onClick={() => snooze(nextTime(presets.morning))}>Next {presets.morning}</button>
+      <label>Choose date and time <input type="datetime-local" value={custom} onChange={event => setCustom(event.target.value)}/></label><button type="button" onClick={() => snooze(new Date(custom).getTime())}>Snooze until selected time</button>
+    </div></details>}</div>
+    {snoozed && <p>Snoozed until {new Date(disposition.until!).toLocaleString()}</p>}{error && <p role="alert">{error}</p>}
+  </div>;
+}
+export function SnoozeSettings() {
+  const presets = useStored<Presets>(settingsKey, defaults);
+  const [error, setError] = useState('');
+  function update(value: Presets) { try { save(settingsKey, value); setError(''); } catch { setError('Unable to save preferences in this browser.'); } }
+  return <section className="sidebar-settings snooze-settings"><div className="settings-heading"><h2>Snooze defaults</h2></div><p>Times use your device’s local time and apply in this browser.</p><label>Evening <input type="time" value={presets.evening} onChange={e => { if (e.target.value) update({ ...presets, evening: e.target.value }); }}/></label><label>Morning <input type="time" value={presets.morning} onChange={e => { if (e.target.value) update({ ...presets, morning: e.target.value }); }}/></label><label>Hours from now <input type="number" min="1" max="168" value={presets.hours} onChange={e => { const hours = Number(e.target.value); if (Number.isInteger(hours) && hours >= 1 && hours <= 168) update({ ...presets, hours }); }}/></label>{error && <p role="alert">{error}</p>}</section>;
+}
