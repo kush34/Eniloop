@@ -498,6 +498,10 @@ select:focus-visible {
 }
 
 @media(max-width:700px) {
+    .content {
+        min-width: 0
+    }
+
     .mobile-nav {
         overflow-x: auto
     }
@@ -561,70 +565,139 @@ aside nav a,
     display: none
 }
 
-.sidebar-settings {
+.settings-panel {
     max-width: 720px;
+    margin-inline: auto;
+}
+
+.settings-section {
     border: 1px solid var(--border);
     border-radius: 8px;
-    margin-top: 28px;
-    overflow: hidden
+    margin-top: 24px;
+}
+
+.settings-heading,
+.settings-row {
+    padding: 14px 20px;
 }
 
 .settings-heading {
+    background: var(--secondary);
+    border-radius: 7px 7px 0 0;
+}
+
+.settings-section h2 {
+    font-size: 16px;
+    margin: 0;
+}
+
+.settings-details {
+    margin: 10px 20px;
+    font-size: 13px;
+    color: var(--secondary-foreground);
+}
+
+.settings-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    padding: 16px 20px;
-    background: var(--secondary)
-}
-
-.settings-heading h2 {
-    font-size: 16px;
-    margin: 0
-}
-
-.settings-heading span,
-.setting-option small {
-    font-size: 12px;
-    color: var(--secondary-foreground)
-}
-
-.sidebar-settings fieldset {
-    border: 0;
+    gap: 12px;
+    min-height: 56px;
     margin: 0;
-    padding: 0 20px
 }
 
-.sidebar-settings legend {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%)
+.settings-row + .settings-row {
+    border-top: 1px solid var(--border);
 }
 
-.setting-option {
+.settings-row small {
+    color: var(--secondary-foreground);
+}
+
+.theme-switch {
     display: flex;
-    align-items: flex-start;
-    gap: 14px;
+    align-items: center;
+    gap: 8px;
     margin: 0;
-    padding: 16px 0;
-    border-bottom: 1px solid var(--border);
-    cursor: pointer
 }
 
-.setting-option:last-child {
-    border-bottom: 0
+.setting-switch {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    width: 42px;
+    height: 24px;
+    padding: 3px;
+    margin: 0;
+    border: 1px solid var(--input-border);
+    border-radius: 999px;
+    background: var(--input-background);
+    color: var(--foreground);
+    cursor: pointer;
 }
 
-.setting-option input {
-    accent-color: var(--primary);
-    margin-top: 4px
+.setting-switch::before {
+    content: "";
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: currentColor;
 }
 
-.setting-option strong,
-.setting-option small {
-    display: block
+.setting-switch:checked {
+    justify-content: flex-end;
+    background: var(--primary);
+    color: var(--on-primary);
+    border-color: var(--primary);
+}
+
+.sidebar-mode-options {
+    display: flex;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--secondary);
+}
+
+.sidebar-mode-options label {
+    position: relative;
+    margin: 0;
+    cursor: pointer;
+}
+
+.sidebar-mode-options input {
+    position: absolute;
+    opacity: 0;
+}
+
+.sidebar-mode-options span {
+    display: block;
+    padding: 7px 10px;
+    border-radius: 5px;
+    color: var(--secondary-foreground);
+    font-size: 13px;
+}
+
+.sidebar-mode-options input:checked + span {
+    background: var(--primary);
+    color: var(--on-primary);
+}
+
+.settings-section input:focus-visible,
+.sidebar-mode-options input:focus-visible + span {
+    outline: 2px solid var(--primary-foreground);
+    outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+    .setting-switch {
+        appearance: auto;
+    }
+
+    .sidebar-mode-options input:checked + span {
+        outline: 1px solid Highlight;
+    }
 }
 
 .sidebar-narrow-note {
@@ -672,10 +745,6 @@ aside nav a,
     outline: 2px solid var(--primary-foreground);
     outline-offset: -2px
 }
-.theme-settings { max-width: 720px; border: 1px solid var(--border); border-radius: 8px; margin-top: 28px; overflow: hidden; }
-.theme-settings fieldset { border: 0; margin: 0; padding: 0 20px; }
-.theme-settings legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-
 /* Home: thread list beside a composer or one thread (layout from prototype/index.html) */
 /* dvh, not vh: on mobile browsers vh includes the area under the address bar and hides the panel footer. */
 main:has(> .home-content) { min-height: 100dvh; }
@@ -788,16 +857,92 @@ button:disabled { opacity: .65; cursor: progress; }
 .thread-action-buttons summary { cursor: pointer; list-style: none; }
 .snooze-menu { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; display: grid; gap: 8px; width: 250px; padding: 12px; background: var(--background); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px #0003; }
 .snooze-menu button { text-align: left; }
-.snooze-menu label, .snooze-settings label { display: grid; gap: 5px; }
-.snooze-settings { padding-bottom: 20px; }
-.snooze-settings > p, .snooze-settings > label { margin: 14px 20px; }
-.snooze-settings input { max-width: 180px; }
+.snooze-menu label { display: grid; gap: 5px; }
+.snooze-settings input {
+    width: 112px;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--input-border);
+    border-radius: 6px;
+    background: var(--input-background);
+    color: var(--foreground);
+    font: inherit;
+}
 html.sidebar-pending body { visibility: hidden; }
-.notification-settings { padding-bottom: 8px; }
-.notification-settings > p { margin: 14px 20px; color: var(--secondary-foreground); }
-.notification-settings > label { padding: 12px 20px; }
-.completion-toast { position: fixed; right: 24px; bottom: 24px; z-index: 20; display: flex; align-items: center; gap: 20px; max-width: min(420px, calc(100vw - 32px)); padding: 14px 16px; background: var(--secondary); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: 0 4px 16px #0003; }
-.completion-toast button { margin: 0; padding: 2px 6px; background: transparent; color: inherit; border: 0; font-size: 20px; }
+.rare-toast {
+    position: relative;
+    width: 100%;
+    filter: drop-shadow(0 2px 5px #0003);
+}
+
+.rare-toast-card {
+    position: relative;
+    display: flex;
+    align-items: center;
+    background: var(--secondary);
+    color: var(--foreground-strong);
+}
+
+.rare-toast-outline {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    stroke: var(--border-strong);
+}
+
+.rare-toast-content {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+[data-sonner-toast][data-expanded="false"][data-front="false"] .rare-toast-content {
+    opacity: 0;
+}
+
+.rare-toast-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    background: var(--success);
+    color: var(--background);
+}
+
+.rare-toast-close {
+    position: absolute;
+    top: -4px;
+    left: -4px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 50%;
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+}
+
+@media (hover: hover) {
+    .rare-toast-close {
+        opacity: 0;
+    }
+
+    .rare-toast:hover .rare-toast-close,
+    .rare-toast-close:focus-visible {
+        opacity: 1;
+    }
+}
+
+.rare-toast-close:hover {
+    background: var(--secondary-hover);
+    color: var(--foreground-strong);
+}
+
 .home-prompt { margin-top: 26px; }
 .home-prompt > label { display: block; margin-bottom: 10px; }
 .home-prompt [data-slot="prompt-box"] { width: 100%; background: var(--secondary); color: var(--foreground); border-color: var(--border-strong); }
