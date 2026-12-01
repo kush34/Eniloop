@@ -22,7 +22,7 @@ const startErrors: Record<string, string> = {
   config: 'Runs are not configured on this server. Set SIE_BASE_URL and SIE_CODE_MODEL, then restart the app.',
   failed: 'Unable to queue the run. Check repository access and try again.',
 };
-const eventLabels: Record<string, string> = { progress: 'Progress', plan: 'Plan', agent: 'Agent', diff: 'Changes', pull_request: 'Pull request', error: 'Error', stopped: 'Stopped' };
+const eventLabels: Record<string, string> = { progress: 'Progress', plan: 'Plan', step: 'Workflow step', handoff: 'Step inputs', check: 'Verification', replay: 'Replay verdict', approval: 'Approval requested', approved: 'Approved', rejected: 'Rejected', agent: 'Agent', diff: 'Changes', pull_request: 'Pull request', error: 'Error', stopped: 'Stopped' };
 
 function Layout({ panel, children }: { panel: ReactNode; children: ReactNode }) {
   return <div className="home-layout">{panel}<div className="home-main">{children}</div></div>;
@@ -43,7 +43,7 @@ function Message({ event }: { event: Run['events'][number] }) {
   return <article className={`message${event.kind === 'error' ? ' message-error' : ''}`}>
     <h2>{eventLabels[event.kind] ?? event.kind} <span>· Attempt {event.attempt} · {new Date(event.created_at).toLocaleString()}</span></h2>
     {event.kind === 'pull_request' && isPullRequestUrl(event.message) ? <p><a href={event.message} target="_blank" rel="noreferrer">Open pull request ↗</a></p>
-      : long ? <details><summary>{event.kind === 'diff' ? 'Show changes' : 'Show full message'}</summary><p className={event.kind === 'diff' ? 'message-code' : undefined}>{event.message}</p></details>
+      : long ? <details><summary>{event.kind === 'diff' ? 'Show changes' : 'Show full message'}</summary><p className={['diff', 'handoff'].includes(event.kind) ? 'message-code' : undefined}>{event.message}</p></details>
         : <p>{event.message}</p>}
   </article>;
 }
@@ -88,7 +88,7 @@ export async function HomeView({ runId, queued, startError, issue }: Props) {
   const current = runs.find(run => run.id === runId);
   const notifications = <CompletionNotifications scope={`${session.userId}:${selected.id}`} runs={runs.map(run => ({ id: run.id, status: run.status, title: run.title || `Issue #${run.issue_number}` }))}/>;
   const panel = <ThreadPanel threads={threads} repository={selected.name} activeId={current?.id} scope={`${session.userId}:${selected.id}`} message={runsFailed ? 'Unable to load threads.' : undefined}>
-    {runsFailed ? <p className="thread-live"><a href={here}>Retry</a></p> : threads.some(thread => thread.group === 'working') && <p className="thread-live"><RunPoller/></p>}
+    {runsFailed ? <p className="thread-live"><a href={here}>Retry</a></p> : runs.some(run => ['queued', 'inspecting', 'awaiting_approval'].includes(run.status)) && <p className="thread-live"><RunPoller/></p>}
   </ThreadPanel>;
 
   if (runId) return <Layout panel={panel}>{notifications}
