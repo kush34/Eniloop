@@ -7,7 +7,7 @@ CREATE TABLE runs (
   issue_number integer NOT NULL CHECK (issue_number > 0),
   issue_snapshot jsonb NOT NULL,
   base_sha text NOT NULL CHECK (base_sha ~ '^[0-9a-f]{40}$'),
-  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'inspecting', 'completed', 'failed', 'stopped')),
+  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'inspecting', 'awaiting_approval', 'completed', 'failed', 'stopped')),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -15,6 +15,8 @@ CREATE TABLE jobs (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   run_id bigint NOT NULL UNIQUE REFERENCES runs(id),
   attempts integer NOT NULL DEFAULT 0,
+  max_attempts integer NOT NULL DEFAULT 3,
+  workflow_checkpoint jsonb,
   lease_token uuid,
   lease_until timestamptz,
   finished_at timestamptz
@@ -22,7 +24,7 @@ CREATE TABLE jobs (
 CREATE TABLE job_attempts (
   job_id bigint NOT NULL REFERENCES jobs(id),
   attempt integer NOT NULL CHECK (attempt > 0),
-  status text NOT NULL CHECK (status IN ('running', 'completed', 'failed', 'expired', 'stopped')),
+  status text NOT NULL CHECK (status IN ('running', 'completed', 'paused', 'failed', 'expired', 'stopped')),
   started_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz,
   PRIMARY KEY (job_id, attempt)
@@ -55,4 +57,13 @@ CREATE TABLE auth_sessions (
   id text PRIMARY KEY,
   data text NOT NULL,
   expires_at timestamptz NOT NULL
+);
+
+-- Immutable versions of each user's reusable workflow definitions.
+CREATE TABLE workflow_versions (
+  owner text NOT NULL,
+  id uuid NOT NULL,
+  version integer NOT NULL CHECK (version > 0),
+  definition jsonb NOT NULL,
+  PRIMARY KEY (owner, id, version)
 );
