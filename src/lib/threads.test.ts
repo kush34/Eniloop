@@ -1,0 +1,29 @@
+import { test } from 'node:test';
+import { strict as assert } from 'node:assert';
+import { isPullRequestUrl, matchesThread, threadAge, threadState } from './threads.ts';
+
+test('groups runs into attention, working and settled threads', () => {
+  const state = (status: string, kinds: string[] = []) => threadState({ status, events: kinds.map(kind => ({ kind })) });
+  assert.deepEqual(state('failed'), { label: 'Failed', tone: 'danger', group: 'attention' });
+  assert.equal(state('queued').group, 'working');
+  assert.equal(state('inspecting').label, 'Running');
+  assert.deepEqual(state('completed', ['plan', 'pull_request']), { label: 'PR opened', tone: 'success', group: 'settled' });
+  assert.equal(state('completed', ['plan']).label, 'Completed');
+  assert.equal(state('stopped').group, 'settled');
+});
+
+test('formats thread age', () => {
+  const now = Date.parse('2026-01-02T00:00:00Z'), ago = (seconds: number) => threadAge(new Date(now - seconds * 1000), now);
+  assert.deepEqual([ago(30), ago(60), ago(3599), ago(3600), ago(86399), ago(86400 * 3)], ['now', '1m', '59m', '1h', '23h', '3d']);
+});
+
+test('searches threads by title, issue, run and status', () => {
+  const thread = { id: '12', issue: 42, title: 'Fix empty state', label: 'Failed', tone: 'danger' as const, group: 'attention' as const, age: '1h' };
+  for (const query of ['', ' EMPTY ', '#42', 'run #12', 'failed']) assert.equal(matchesThread(thread, query), true, query);
+  assert.equal(matchesThread(thread, 'pagination'), false);
+});
+
+test('links only GitHub pull request URLs', () => {
+  assert.equal(isPullRequestUrl('https://github.com/owner/repo/pull/3'), true);
+  for (const value of ['javascript:alert(1)', 'https://github.com.evil.test/a/b/pull/3', 'https://github.com/a/b/pull/3?x=1']) assert.equal(isPullRequestUrl(value), false, value);
+});
