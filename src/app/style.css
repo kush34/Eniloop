@@ -452,8 +452,17 @@ select:focus-visible {
 }
 
 .connector-card h2 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     font-size: 16px;
     margin: 0
+}
+
+.connector-icon {
+    width: 24px;
+    height: 24px;
+    flex: none
 }
 
 .connector-card p {
