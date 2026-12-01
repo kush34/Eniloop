@@ -7,6 +7,7 @@ import { checkout, WORKSPACE } from './checkout.mjs';
 import { runAgent } from './agent.mjs';
 import { checkModels } from './check-models.mjs';
 import { publish } from './publish.mjs';
+import { runWorkflow } from './run-workflow.mjs';
 
 // Rank eligible paths before fetching bounded content; ranks are leads, not proof.
 export async function rankFiles(snapshot, tree, client) {
@@ -79,9 +80,14 @@ export async function sandboxSmokeTest(create = Sandbox.create.bind(Sandbox)) {
 
 // Resolve credentials at execution time and verify that the requester still has access.
 export async function credential(pool, job) {
-  const result = await pool.query(`SELECT * FROM repository_connections WHERE github_user_id=$1 AND repository_name=$2 AND credential_expires_at > now()`, [job.requester, job.repository]);
+  const pinnedRepo = job.issue_snapshot?._eniloo_repository_id;
+  // The credential belongs to the requester. A pinned workflow can outlive the selected repository.
+  const result = await pool.query(`SELECT * FROM repository_connections WHERE github_user_id=$1 AND credential_expires_at > now()
+    AND ($3::boolean OR repository_name=$2)`, [job.requester, job.repository, !!pinnedRepo]);
   const connection = result.rows[0];
   if (!connection) throw new Error('Repository connection is missing or expired. Sign in and reconnect.');
+  const switched = pinnedRepo && connection.repository_name !== job.repository;
+  if (pinnedRepo && !switched && String(pinnedRepo) !== String(connection.repository_id)) throw new Error('Repository identity changed since this workflow was queued.');
   const key = process.env.CREDENTIAL_ENCRYPTION_KEY;
   if (!key || !/^[0-9a-f]{64}$/i.test(key)) throw new Error('CREDENTIAL_ENCRYPTION_KEY must be 32 bytes encoded as hex.');
   const bytes = Buffer.from(connection.credential, 'base64');
@@ -91,20 +97,45 @@ export async function credential(pool, job) {
   const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' };
   const user = await fetch('https://api.github.com/user', { headers, signal: AbortSignal.timeout(15000) });
   if (!user.ok || String((await user.json()).id) !== job.requester) throw new Error('GitHub user authorization is no longer valid.');
-  for (let page = 1; page <= 100; page++) {
-    const response = await fetch(`https://api.github.com/user/installations/${connection.installation_id}/repositories?per_page=100&page=${page}`, { headers, signal: AbortSignal.timeout(15000) });
-    if (!response.ok) throw new Error('Unable to verify GitHub repository access.');
-    const data = await response.json();
-    if (!Array.isArray(data.repositories)) throw new Error('Unexpected GitHub response.');
-    if (data.repositories.some(repo => String(repo.id) === String(connection.repository_id) && repo.full_name === job.repository)) return token;
-    if (data.repositories.length < 100) break;
+  async function* list(path, key) {
+    for (let page = 1; page <= 100; page++) {
+      const response = await fetch(`https://api.github.com${path}?per_page=100&page=${page}`, { headers, signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error('Unable to verify GitHub repository access.');
+      const data = (await response.json())[key];
+      if (!Array.isArray(data)) throw new Error('Unexpected GitHub response.');
+      yield* data;
+      if (data.length < 100) return;
+    }
+  }
+  const installations = switched ? list('/user/installations', 'installations') : [{ id: connection.installation_id }];
+  const repositoryId = String(pinnedRepo ?? connection.repository_id);
+  for await (const { id } of installations) {
+    if (!/^\d+$/.test(String(id))) throw new Error('Unexpected GitHub installation ID.');
+    for await (const repo of list(`/user/installations/${id}/repositories`, 'repositories')) {
+      if (String(repo.id) === repositoryId && repo.full_name === job.repository) return token;
+    }
   }
   throw new Error('GitHub repository access has been revoked.');
+}
+
+export async function finish(pool, job, status) {
+  await pool.query(`WITH finished AS (
+    UPDATE jobs SET finished_at=now(), lease_token=NULL, lease_until=NULL, workflow_checkpoint=NULL
+    WHERE id=$1 AND lease_token=$2 AND lease_until > now() RETURNING id, run_id, attempts
+  ), recorded AS (
+    UPDATE job_attempts SET status=$3, finished_at=now() FROM finished
+    WHERE job_attempts.job_id=finished.id AND job_attempts.attempt=finished.attempts
+  ) UPDATE runs SET status=$3, updated_at=now() WHERE id IN (SELECT run_id FROM finished)`, [job.id, job.lease_token, status]);
 }
 
 async function inspect(pool, job, sandboxState) {
   try {
     const token = await credential(pool, job);
+    if (job.issue_snapshot._eniloo_workflow) {
+      const status = await runWorkflow(pool, job, sandboxState, token, (kind, message) => event(pool, job, kind, message));
+      if (status !== 'paused') await finish(pool, job, status);
+      return;
+    }
     await event(pool, job, 'progress', 'Fetching the pinned repository tree from GitHub.');
     const response = await fetch(`https://api.github.com/repos/${job.repository}/git/trees/${job.base_sha}?recursive=1`, {
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' },
@@ -152,22 +183,20 @@ async function inspect(pool, job, sandboxState) {
       if (!result.rowCount) throw new Error('Job lease lost.');
     });
     await event(pool, job, 'pull_request', pr);
-    await pool.query(`WITH finished AS (UPDATE jobs SET finished_at=now(), lease_until=NULL WHERE id=$1 AND lease_token=$2 AND lease_until > now() RETURNING id, run_id, attempts), recorded AS (UPDATE job_attempts SET status='completed', finished_at=now() FROM finished WHERE job_attempts.job_id=finished.id AND job_attempts.attempt=finished.attempts) UPDATE runs SET status='completed', updated_at=now() WHERE id IN (SELECT run_id FROM finished)`, [job.id, job.lease_token]);
+    await finish(pool, job, 'completed');
   } catch (error) {
     await event(pool, job, 'error', error.message || 'Execution failed.').catch(() => {});
-    await pool.query(`WITH released AS (UPDATE jobs SET lease_until=NULL, lease_token=NULL, finished_at=CASE WHEN attempts >= 3 THEN now() ELSE NULL END WHERE id=$1 AND lease_token=$2 AND lease_until > now() RETURNING id, run_id, attempts), recorded AS (UPDATE job_attempts SET status='failed', finished_at=now() FROM released WHERE job_attempts.job_id=released.id AND job_attempts.attempt=released.attempts) UPDATE runs SET status=CASE WHEN released.attempts >= 3 THEN 'failed' ELSE 'queued' END, updated_at=now() FROM released WHERE runs.id=released.run_id`, [job.id, job.lease_token]);
+    await pool.query(`WITH released AS (UPDATE jobs SET lease_until=NULL, lease_token=NULL, finished_at=CASE WHEN attempts >= max_attempts THEN now() ELSE NULL END, workflow_checkpoint=CASE WHEN attempts >= max_attempts THEN NULL ELSE workflow_checkpoint END WHERE id=$1 AND lease_token=$2 AND lease_until > now() RETURNING id, run_id, attempts, max_attempts), recorded AS (UPDATE job_attempts SET status='failed', finished_at=now() FROM released WHERE job_attempts.job_id=released.id AND job_attempts.attempt=released.attempts) UPDATE runs SET status=CASE WHEN released.attempts >= released.max_attempts THEN 'failed' ELSE 'queued' END, updated_at=now() FROM released WHERE runs.id=released.run_id`, [job.id, job.lease_token]);
   } finally { if (sandboxState.sandbox) await sandboxState.sandbox.kill().catch(() => {}); }
 }
 
-async function main() {
-  if (!process.env.DATABASE_URL || !process.env.CREDENTIAL_ENCRYPTION_KEY) throw new Error('DATABASE_URL and CREDENTIAL_ENCRYPTION_KEY are required.');
-  await checkModels();
-  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-  for (;;) {
-    await pool.query(`WITH expired AS (UPDATE jobs SET finished_at=now(), lease_token=NULL WHERE finished_at IS NULL AND attempts >= 3 AND lease_until < now() RETURNING id, run_id, attempts), recorded AS (UPDATE job_attempts SET status='expired', finished_at=now() FROM expired WHERE job_attempts.job_id=expired.id AND job_attempts.attempt=expired.attempts), logged AS (INSERT INTO run_events (run_id, attempt, kind, message) SELECT run_id, attempts, 'error', 'Worker lease expired after the final attempt.' FROM expired) UPDATE runs SET status='failed', updated_at=now() WHERE id IN (SELECT run_id FROM expired)`);
-    const token = randomUUID();
-    const result = await pool.query(`WITH candidate AS (
-      SELECT id FROM jobs WHERE finished_at IS NULL AND attempts < 3 AND (lease_until IS NULL OR lease_until < now()) ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
+export async function claimJob(pool) {
+  const token = randomUUID();
+  const result = await pool.query(`WITH candidate AS (
+      SELECT jobs.id FROM jobs JOIN runs ON runs.id=jobs.run_id
+      WHERE jobs.finished_at IS NULL AND jobs.attempts < jobs.max_attempts AND runs.status IN ('queued', 'inspecting')
+        AND (jobs.lease_until IS NULL OR jobs.lease_until < now())
+      ORDER BY jobs.id FOR UPDATE OF jobs SKIP LOCKED LIMIT 1
     ), claimed AS (
       UPDATE jobs SET lease_token=$1, lease_until=now()+interval '2 minutes', attempts=attempts+1
       WHERE id=(SELECT id FROM candidate) RETURNING *
@@ -176,8 +205,17 @@ async function main() {
     ), recorded AS (
       INSERT INTO job_attempts (job_id, attempt, status) SELECT id, attempts, 'running' FROM claimed
     ) SELECT claimed.*, runs.requester, runs.repository, runs.base_sha, runs.issue_number, runs.issue_snapshot FROM claimed JOIN runs ON runs.id=claimed.run_id`, [token]);
-    if (!result.rowCount) { await new Promise(resolve => setTimeout(resolve, 2000)); continue; }
-    const job = result.rows[0];
+  return result.rows[0];
+}
+
+async function main() {
+  if (!process.env.DATABASE_URL || !process.env.CREDENTIAL_ENCRYPTION_KEY) throw new Error('DATABASE_URL and CREDENTIAL_ENCRYPTION_KEY are required.');
+  await checkModels();
+  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  for (;;) {
+    await pool.query(`WITH expired AS (UPDATE jobs SET finished_at=now(), lease_token=NULL, workflow_checkpoint=NULL WHERE finished_at IS NULL AND attempts >= max_attempts AND lease_until < now() RETURNING id, run_id, attempts), recorded AS (UPDATE job_attempts SET status='expired', finished_at=now() FROM expired WHERE job_attempts.job_id=expired.id AND job_attempts.attempt=expired.attempts), logged AS (INSERT INTO run_events (run_id, attempt, kind, message) SELECT run_id, attempts, 'error', 'Worker lease expired after the final attempt.' FROM expired) UPDATE runs SET status='failed', updated_at=now() WHERE id IN (SELECT run_id FROM expired)`);
+    const job = await claimJob(pool);
+    if (!job) { await new Promise(resolve => setTimeout(resolve, 2000)); continue; }
     const sandboxState = { sandbox: null, lost: false };
     const stopRenewal = renewLease(pool, job, 2000, async () => { sandboxState.lost = true; if (sandboxState.sandbox) await sandboxState.sandbox.kill().catch(() => {}); });
     try {

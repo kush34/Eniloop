@@ -7,6 +7,7 @@ export type ThreadSummary = ThreadState & { id: string; issue: number; title: st
 export const isPullRequestUrl = (value: string) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(value);
 
 export function threadState(run: { status: string; events: { kind: string }[] }): ThreadState {
+  if (run.status === 'awaiting_approval') return { label: 'Awaiting approval', tone: 'muted', group: 'attention' };
   if (run.status === 'failed') return { label: 'Failed', tone: 'danger', group: 'attention' };
   if (run.status === 'queued') return { label: 'Queued', tone: 'muted', group: 'working' };
   if (run.status === 'inspecting') return { label: 'Running', tone: 'muted', group: 'working' };

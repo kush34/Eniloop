@@ -1,0 +1,412 @@
+'use client';
+
+import Link from 'next/link';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { stepLabels, stepOutputs, validateWorkflow, type Port, type SavedWorkflow, type Step, type StepType, type Workflow } from '../../milestone/workflows.mjs';
+import { ReactFlowProvider, useReactFlow, useViewport } from '@xyflow/react';
+import { Icon } from './sidebar';
+import { WorkflowCanvas, arrangeSteps, canConnect, nodeWidth, nodeHeight, stepIcons, type StepEdge } from './workflow-canvas';
+
+const loops = '/?tab=loops';
+const assistantSuggestions = [
+  'Plan and implement a GitHub issue, run tests and lint, then open a draft PR.',
+  'Run verification and ask a maintainer to review failed checks.',
+  'Prepare a regression test from review feedback and request approval.'
+];
+const stepHints: Record<StepType, string> = {
+  trigger: 'Choose a GitHub issue when starting the workflow.',
+  agent: 'Give the coding agent instructions for this step. It also receives the last three results from earlier steps on this run’s path.',
+  check: 'Commands run in the offline checkout. Exit code zero follows the pass connection.',
+  replay: 'Enter the buggy commit SHA, fixed commit SHA, expected failure text, and then the test command, in that order on separate lines.',
+  approval: 'Tell the repository maintainer what to review before resuming this run.',
+  pr: 'Publish the changes as a draft pull request in GitHub.'
+};
+
+const blank = (): Workflow => ({
+  name: 'Untitled workflow', description: '', retries: 2, minutes: 30,
+  nodes: [{ id: 'issue', type: 'trigger', name: 'GitHub issue', config: '', x: 44, y: 88 }], edges: []
+});
+
+function starter(): Workflow {
+  const workflow = blank();
+  workflow.name = 'Issue to draft PR';
+  workflow.description = 'Implement an issue, verify the changes, and open a draft for review.';
+  workflow.nodes.push(
+    { id: 'implement', type: 'agent', name: 'Implement', config: 'Inspect the issue and implement the smallest change that meets its acceptance criteria.', x: 274, y: 88 },
+    { id: 'verify', type: 'check', name: 'Run checks', config: 'npm test', x: 504, y: 88 },
+    { id: 'draft-pr', type: 'pr', name: 'Open draft PR', config: '', x: 734, y: 32 },
+    { id: 'review', type: 'approval', name: 'Review failed checks', config: 'Review the check output and decide whether to close this run.', x: 734, y: 179 }
+  );
+  workflow.edges = [
+    { from: 'issue', to: 'implement', port: 'next' }, { from: 'implement', to: 'verify', port: 'next' },
+    { from: 'verify', to: 'draft-pr', port: 'pass' }, { from: 'verify', to: 'review', port: 'fail' }
+  ];
+  return workflow;
+}
+
+function PositionInput({ value, readOnly, onChange }: { value: number; readOnly: boolean; onChange: (value: number) => void }) {
+  const [input, setInput] = useState<string>();
+  return <input type="number" value={input ?? value} readOnly={readOnly} onBlur={() => setInput(undefined)} onChange={event => {
+    const { value, valueAsNumber } = event.currentTarget;
+    setInput(value);
+    if (Number.isSafeInteger(valueAsNumber)) onChange(valueAsNumber);
+  }}/>;
+}
+
+type EditorProps = {
+  initial?: SavedWorkflow;
+  historical: boolean;
+  template?: boolean;
+  csrf: string;
+  repository?: { id: number; name: string };
+  issues: { number: number; title: string }[];
+  sources: { id: string; number: number; title: string | null }[];
+  issueError: boolean;
+  requestKey: string;
+};
+
+export function WorkflowEditor(props: EditorProps) {
+  return <ReactFlowProvider><Editor {...props}/></ReactFlowProvider>;
+}
+
+function Editor({ initial, historical, template, csrf, repository, issues, sources, issueError, requestKey }: EditorProps) {
+  const [saved, setSaved] = useState(initial);
+  const [runKey, setRunKey] = useState(requestKey);
+  const [sourceMode, setSourceMode] = useState(false);
+  const [draft, setDraft] = useState<Workflow>(() => initial ?? (template ? starter() : blank()));
+  const [baseline, setBaseline] = useState(draft);
+  const [selected, setSelected] = useState<string>();
+  const [panel, setPanel] = useState<'step' | 'settings' | 'run'>();
+  const [assistantOpen, setAssistantOpen] = useState<boolean>();
+  const [compact, setCompact] = useState(false);
+  const [stepType, setStepType] = useState<StepType>('agent');
+  const { zoom } = useViewport();
+  const { fitView, zoomIn, zoomOut, screenToFlowPosition } = useReactFlow();
+  const [fitRequest, requestFit] = useState(0);
+  const [notice, setNotice] = useState<{ messages: string[]; error?: boolean }>();
+  const [saving, setSaving] = useState(false);
+  const [undo, setUndo] = useState<Workflow>();
+  const [appliedProposal, setAppliedProposal] = useState<Workflow>();
+  const studio = useRef<HTMLDivElement>(null);
+  const assistantId = useId();
+  const assistantToggle = useRef<HTMLButtonElement>(null);
+  const showAssistant = !historical && (assistantOpen ?? !compact);
+  const picked = draft.nodes.find(step => step.id === selected);
+  const dirty = draft !== baseline;
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 1050px)');
+    const update = () => setCompact(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
+    if (fitRequest) void fitView({ maxZoom: 1 });
+  }, [fitRequest, fitView]);
+
+  function toggleAssistant(open: boolean) {
+    setAssistantOpen(open);
+    requestAnimationFrame(() => {
+      if (open) document.getElementById(`${assistantId}-prompt`)?.focus();
+      else assistantToggle.current?.focus();
+    });
+  }
+
+  function change(next: Workflow | ((current: Workflow) => Workflow)) {
+    setDraft(next);
+    setNotice(undefined);
+    setUndo(undefined);
+  }
+
+  function updateStep(id: string, fields: Partial<Step>) {
+    change(current => ({ ...current, nodes: current.nodes.map(step => step.id === id ? { ...step, ...fields } : step) }));
+  }
+
+  function fit() {
+    requestFit(count => count + 1);
+  }
+
+  function arrange() {
+    change({ ...draft, nodes: arrangeSteps(draft) });
+    fit();
+  }
+
+  function applyProposal(proposal: Workflow) {
+    setUndo(draft);
+    setAppliedProposal(proposal);
+    setDraft({ ...proposal, nodes: arrangeSteps(proposal) });
+    setSelected(undefined);
+    setPanel(undefined);
+    setNotice(undefined);
+    fit();
+    if (compact) toggleAssistant(false);
+  }
+
+  function addStep() {
+    const id = crypto.randomUUID();
+    const canvas = studio.current?.getBoundingClientRect();
+    const start = canvas ? screenToFlowPosition({ x: canvas.left + 44, y: canvas.top + 72 }) : { x: 44, y: 72 };
+    const x = Math.round(start.x);
+    const y = Math.round(start.y);
+    let position = { x, y };
+    for (let row = 0; row < 10; row++) {
+      const candidate = { x, y: y + row * 120 };
+      if (draft.nodes.every(step => Math.abs(step.x - candidate.x) >= nodeWidth + 12 || Math.abs(step.y - candidate.y) >= nodeHeight + 12)) {
+        position = candidate;
+        break;
+      }
+    }
+    change({ ...draft, nodes: [...draft.nodes, { id, type: stepType, name: stepLabels[stepType], config: '', ...position }] });
+    selectStep(id);
+  }
+
+  function selectStep(id: string) {
+    setSelected(id);
+    setPanel('step');
+  }
+
+  function moveSteps(positions: Map<string, { x: number; y: number }>) {
+    if (!draft.nodes.some(step => {
+      const next = positions.get(step.id);
+      return next && (step.x !== next.x || step.y !== next.y);
+    })) return;
+    change(current => ({ ...current, nodes: current.nodes.map(step => ({ ...step, ...positions.get(step.id) })) }));
+  }
+
+  function validate() {
+    const messages = validateWorkflow(draft);
+    setNotice(messages.length ? { messages, error: true } : { messages: ['Workflow is valid.'] });
+    return !messages.length;
+  }
+
+  async function save() {
+    if (!validate()) return;
+    setSaving(true);
+    try {
+      const response = await fetch('/api/workflows', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({ definition: draft, previous: saved && { id: saved.id, version: saved.version } })
+      });
+      if (!response.ok) throw new Error(await response.text());
+      const workflow: SavedWorkflow = await response.json();
+      setSaved(workflow);
+      setBaseline(workflow);
+      setDraft(current => current === draft ? workflow : current);
+      setUndo(undefined);
+      window.history.replaceState(null, '', `${loops}&workflow=${workflow.id}`);
+      setNotice({ messages: [`Saved version ${workflow.version}.`] });
+    } catch (error) {
+      setNotice({ messages: [error instanceof Error ? error.message : 'Unable to save the workflow.'], error: true });
+    } finally { setSaving(false); }
+  }
+
+  function connect(edge: StepEdge) {
+    if (!canConnect(draft, edge)) {
+      setNotice({ messages: ['Choose a valid target that does not create a cycle.'], error: true });
+      return;
+    }
+    change(current => ({
+      ...current, edges: [...current.edges.filter(item => item.from !== edge.from || item.port !== edge.port), edge]
+    }));
+  }
+
+  function connectFromInspector(event: FormEvent<HTMLFormElement>, step: Step) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const port = form.get('port') as Port, to = String(form.get('target'));
+    if (to) connect({ from: step.id, to, port });
+  }
+
+  return <div className="workflow-editor" data-assistant={historical ? 'closed' : assistantOpen === undefined ? 'auto' : assistantOpen ? 'open' : 'closed'}>
+    <div className="workflow-main" inert={compact && showAssistant}>
+      <div className="workflow-editor-head">
+        <div><Link href={loops} onClick={event => { if (dirty && !window.confirm('Leave without saving workflow changes?')) event.preventDefault(); }}>← Loops</Link>
+          <h1>{draft.name || 'Untitled workflow'}</h1>
+          <span className="muted">{historical ? `Version ${saved?.version} · history` : dirty || !saved ? 'Unsaved draft' : `Saved · v${saved.version}`}</span>
+        </div>
+        <div className="workflow-actions">
+          {saved && <Link href={`/?tab=executions&workflow=${saved.id}`}>Executions</Link>}
+          <button className="workflow-quiet" onClick={validate}>Validate</button>
+          {!historical && <button onClick={save} disabled={saving || (!!saved && !dirty)}>{saving ? 'Saving…' : 'Save workflow'}</button>}
+          <button className="workflow-quiet" aria-expanded={panel === 'run'} onClick={() => {
+            if (panel !== 'run') setRunKey(Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join(''));
+            setPanel(panel === 'run' ? undefined : 'run');
+          }}>Run workflow</button>
+          {!historical && <button className="workflow-quiet" ref={assistantToggle} aria-controls={assistantId} aria-expanded={showAssistant} onClick={() => toggleAssistant(!showAssistant)}>AI assistant</button>}
+        </div>
+      </div>
+      {notice && <div className={notice.error ? 'notice workflow-notice' : 'workflow-notice success'} role={notice.error ? 'alert' : 'status'}>
+        {notice.messages.map(message => <div key={message}>{message}</div>)}
+      </div>}
+      <div className="workflow-studio" ref={studio}>
+          <WorkflowCanvas workflow={draft} historical={historical} selected={panel === 'step' ? selected : undefined}
+            onSelect={selectStep} onConnect={connect} onPositions={moveSteps}/>
+          <div className="workflow-toolbar" role="group" aria-label="Canvas tools">
+            {!historical && <>
+              <select aria-label="Step type to add" value={stepType} onChange={event => setStepType(event.target.value as StepType)}>
+                {Object.entries(stepLabels).filter(([type]) => type !== 'trigger' || !draft.nodes.some(step => step.type === 'trigger')).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+              </select>
+              <button className="workflow-quiet" onClick={addStep} disabled={draft.nodes.length >= 50}>+ Add step</button>
+            </>}
+            <button className="workflow-quiet" aria-label="Zoom out" onClick={() => void zoomOut()}>−</button>
+            <span>{Math.round(zoom * 100)}%</span>
+            <button className="workflow-quiet" aria-label="Zoom in" onClick={() => void zoomIn()}>+</button>
+            <button className="workflow-quiet" onClick={fit}>Fit</button>
+            {!historical && <button className="workflow-quiet" onClick={arrange} disabled={draft.nodes.length < 2}>Arrange</button>}
+            <button className="workflow-quiet" aria-expanded={panel === 'settings'} onClick={() => setPanel(panel === 'settings' ? undefined : 'settings')}>Workflow settings</button>
+            {undo && <button className="workflow-quiet" onClick={() => { change(undo); setAppliedProposal(undefined); fit(); }}>Undo draft</button>}
+          </div>
+          {panel && <section key={panel === 'step' ? picked?.id : panel} className="workflow-inspector" aria-labelledby="workflow-inspector-title"
+            onKeyDown={event => { if (event.key === 'Escape') setPanel(undefined); }}>
+            <div className="workflow-inspector-heading">
+              <div>{picked && panel === 'step' && <Icon name={stepIcons[picked.type]}/>}
+                <h2 id="workflow-inspector-title">{{ step: 'Step settings', settings: 'Workflow settings', run: 'Run workflow' }[panel]}</h2>
+              </div>
+              <button aria-label="Close inspector" className="workflow-dismiss" onClick={() => setPanel(undefined)}>×</button>
+            </div>
+            {panel === 'step' && picked && <>
+              <p>{stepHints[picked.type]}</p>
+              <label>Step name<input value={picked.name} maxLength={80} readOnly={historical} onChange={event => updateStep(picked.id, { name: event.target.value })}/></label>
+              {!['trigger', 'pr'].includes(picked.type) && <label>{picked.type === 'check' ? 'Commands' : picked.type === 'replay' ? 'Replay settings' : 'Instructions'}
+                <textarea value={picked.config} maxLength={4000} rows={6} readOnly={historical} onChange={event => updateStep(picked.id, { config: event.target.value })}/>
+              </label>}
+              <div className="workflow-actions workflow-position">
+                {(['x', 'y'] as const).map(axis => <label key={axis}>{axis.toUpperCase()} position
+                  <PositionInput value={picked[axis]} readOnly={historical} onChange={value => updateStep(picked.id, { [axis]: value })}/>
+                </label>)}
+              </div>
+              <h3>Connections</h3>
+              {draft.edges.filter(edge => edge.from === picked.id).map(edge => <div className="workflow-edge-row" key={edge.port}>
+                <span>{edge.port} → {draft.nodes.find(step => step.id === edge.to)?.name}</span>
+                {!historical && <button className="workflow-quiet" onClick={() => change({ ...draft, edges: draft.edges.filter(item => item !== edge) })}>Remove</button>}
+              </div>)}
+              {!draft.edges.some(edge => edge.from === picked.id) && <p>No outgoing connections.</p>}
+              {!historical && !!stepOutputs(picked.type).length && draft.nodes.some(step => step.type !== 'trigger' && step.id !== picked.id) &&
+                <form key={picked.id} onSubmit={event => connectFromInspector(event, picked)}>
+                  <label>Output<select name="port">{stepOutputs(picked.type).map(port => <option key={port}>{port}</option>)}</select></label>
+                  <label>Connect to<select name="target" required defaultValue=""><option value="" disabled>Select a step</option>{draft.nodes.filter(step => step.type !== 'trigger' && step.id !== picked.id).map(step => <option key={step.id} value={step.id}>{step.name}</option>)}</select></label>
+                  <button className="workflow-quiet">Connect steps</button>
+                </form>}
+              {!historical && <button className="workflow-delete workflow-quiet" onClick={() => {
+                change({ ...draft, nodes: draft.nodes.filter(step => step.id !== picked.id), edges: draft.edges.filter(edge => edge.from !== picked.id && edge.to !== picked.id) });
+                setSelected(undefined); setPanel(undefined);
+              }}>Delete step</button>}
+            </>}
+            {panel === 'settings' && <>
+              <label>Workflow name<input value={draft.name} maxLength={80} readOnly={historical} onChange={event => change({ ...draft, name: event.target.value })}/></label>
+              <label>Description<textarea value={draft.description} maxLength={300} rows={3} readOnly={historical} onChange={event => change({ ...draft, description: event.target.value })}/></label>
+              <label>Retries after an execution error<input type="number" value={draft.retries} min={0} max={2} readOnly={historical} onChange={event => change({ ...draft, retries: Number(event.target.value) })}/></label>
+              <label>Time limit per attempt (minutes)<input type="number" value={draft.minutes} min={1} max={30} readOnly={historical} onChange={event => change({ ...draft, minutes: Number(event.target.value) })}/></label>
+              {historical && <Link href={`${loops}&workflow=${saved?.id}`}>Open latest version</Link>}
+            </>}
+            {panel === 'run' && (!saved || dirty ? <p>Save your changes before starting a run.</p> : issueError ? <p role="alert">Unable to load GitHub issues. Refresh and try again.</p>
+              : !repository ? <p><Link href="/?tab=connectors">Connect a repository</Link> to choose an issue.</p>
+              : !issues.length && !sources.length ? <p>No open issues or previous executions found in {repository.name}.</p>
+              : <form method="post" action="/api/runs">
+                <input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="repository" value={repository.id}/>
+                <input type="hidden" name="request_key" value={runKey}/><input type="hidden" name="workflow" value={saved.id}/>
+                <input type="hidden" name="workflow_version" value={saved.version}/>
+                <p>{repository.name} · v{saved.version}</p>
+                {!!sources.length && !!issues.length && <label>Start from<select value={sourceMode ? 'feedback' : 'issue'} onChange={event => setSourceMode(event.target.value === 'feedback')}>
+                  <option value="issue">Open issue</option><option value="feedback">Feedback on an execution</option>
+                </select></label>}
+                {sources.length && (sourceMode || !issues.length) ? <>
+                  <label>Previous execution<select name="source_run" required defaultValue=""><option value="" disabled>Select an execution</option>{sources.map(source =>
+                    <option key={source.id} value={source.id}>Run #{source.id} · {source.title || `Issue #${source.number}`}</option>)}</select></label>
+                  <label>Feedback notes or GitHub review link<textarea name="feedback_notes" maxLength={2000} rows={4}/></label>
+                </> : <label>Open issue<select name="issue" required defaultValue=""><option value="" disabled>Select an issue</option>{issues.map(issue =>
+                  <option key={issue.number} value={issue.number}>#{issue.number} {issue.title}</option>)}</select></label>}
+                <button>Start run</button>
+              </form>)}
+          </section>}
+      </div>
+    </div>
+    {!historical && <WorkflowAssistant id={assistantId} csrf={csrf} appliedProposal={appliedProposal} onClose={() => toggleAssistant(false)} onApply={applyProposal}/>}
+  </div>;
+}
+
+function WorkflowAssistant({ id, csrf, appliedProposal, onClose, onApply }: {
+  id: string;
+  csrf: string;
+  appliedProposal?: Workflow;
+  onClose: () => void;
+  onApply: (proposal: Workflow) => void;
+}) {
+  const [prompt, setPrompt] = useState('');
+  const [proposal, setProposal] = useState<Workflow>();
+  const [submitted, setSubmitted] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function generate(value: string) {
+    const message = value.trim();
+    if (!message || busy) return;
+    setSubmitted(message);
+    setPrompt('');
+    setBusy(true); setError(''); setProposal(undefined);
+    try {
+      const response = await fetch('/api/workflows/draft', { method: 'POST', headers: { 'X-CSRF-Token': csrf }, body: message });
+      if (!response.ok) throw new Error(await response.text());
+      setProposal(await response.json());
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to generate a draft.');
+      setPrompt(current => current || message);
+    }
+    finally { setBusy(false); }
+  }
+
+  return <section id={id} className="workflow-assistant" aria-labelledby={`${id}-title`}
+    onKeyDown={event => { if (event.key === 'Escape') onClose(); }}>
+    <div className="workflow-assistant-head">
+      <h2 id={`${id}-title`}>AI assistant</h2>
+      <button className="workflow-dismiss" aria-label="Close AI assistant" onClick={onClose}>×</button>
+    </div>
+    <div className="workflow-assistant-body" role="log">
+      {!submitted && <>
+        <p>Describe a workflow and review the proposed steps before applying them.</p>
+        {assistantSuggestions.map(suggestion => <button key={suggestion} className="workflow-quiet workflow-suggestion" onClick={() => generate(suggestion)}>{suggestion}</button>)}
+      </>}
+      {submitted && <p className="workflow-assistant-message">{submitted}</p>}
+      {busy && <p className="muted" role="status">Drafting workflow…</p>}
+      {error && <p className="notice" role="alert">{error}</p>}
+      {proposal && <div className="workflow-proposal">
+        <h3>{proposal.name}</h3>
+        <p>{proposal.description}</p>
+        <ol>{proposal.nodes.map(step => <li key={step.id}>
+          <strong>{step.name}</strong><span>{stepLabels[step.type]}</span>
+          {step.config && <details><summary>{step.type === 'check' ? 'View commands' : 'View instructions'}</summary>
+            <pre>{step.config}</pre>
+          </details>}
+        </li>)}</ol>
+      </div>}
+    </div>
+    <div className="workflow-assistant-footer">
+      {proposal && <div className="workflow-assistant-review">
+        {appliedProposal === proposal && <span role="status">Draft applied</span>}
+        <button disabled={appliedProposal === proposal} onClick={() => onApply(proposal)}>Apply to canvas</button>
+      </div>}
+      <form className="workflow-assistant-form" onSubmit={event => { event.preventDefault(); void generate(prompt); }}>
+        <label htmlFor={`${id}-prompt`} className="sr-only">Describe a workflow</label>
+        <textarea id={`${id}-prompt`} required rows={3} maxLength={2000} value={prompt}
+          onChange={event => setPrompt(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
+          }}
+          placeholder="Describe the workflow to generate…"/>
+        <div><span>Enter to send</span><button disabled={busy || !prompt.trim()}>{busy ? 'Generating…' : 'Generate'}</button></div>
+      </form>
+    </div>
+  </section>;
+}

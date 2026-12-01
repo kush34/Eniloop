@@ -26,7 +26,7 @@ export function CompletionNotifications({ runs, scope }: { runs: { id: string; s
     if (previousScope.current !== scope) { previous.current = null; previousScope.current = scope; }
     const current = Object.fromEntries(runs.map(run => [run.id, run.status]));
     if (previous.current) {
-      const completed = runs.filter(run => run.status === 'completed' && ['queued', 'inspecting'].includes(previous.current?.[run.id] ?? ''));
+      const completed = runs.filter(run => run.status === 'completed' && ['queued', 'inspecting', 'awaiting_approval'].includes(previous.current?.[run.id] ?? ''));
       if (completed.length) {
         const settings = readSettings();
         if (settings.toast) setMessage(completed.length === 1 ? `Completed: ${completed[0].title}` : `${completed.length} threads completed`);
