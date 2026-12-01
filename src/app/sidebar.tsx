@@ -1,5 +1,8 @@
 'use client';
 
+import Link from 'next/link';
+import { NotificationSettings } from './completion-notifications';
+import { SnoozeSettings } from './thread-preferences';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Settings'];
@@ -8,15 +11,16 @@ type Mode = typeof modes[number];
 type Theme = 'light' | 'dark';
 const SidebarContext = createContext<{ mode: Mode; setMode: (mode: Mode) => void; theme: Theme; setTheme: (theme: Theme) => void }>({ mode: 'full', setMode: () => {}, theme: 'dark', setTheme: () => {} });
 
-export function SidebarProvider({ children }: { children: ReactNode }) {
-  const [mode, setModeState] = useState<Mode>('full');
+export function SidebarProvider({ children, initialMode }: { children: ReactNode; initialMode: Mode }) {
+  const [mode, setModeState] = useState<Mode>(initialMode);
   const [theme, setThemeState] = useState<Theme>('dark');
   useEffect(() => {
     setThemeState(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
-    try { const saved = localStorage.getItem('eniloo-sidebar'); if (modes.includes(saved as Mode)) setModeState(saved as Mode); } catch {}
+    try { const saved = localStorage.getItem('eniloo-sidebar'); if (modes.includes(saved as Mode)) { setModeState(saved as Mode); document.cookie = `eniloo-sidebar=${saved}; Path=/; Max-Age=31536000; SameSite=Lax`; } } catch {}
+    document.documentElement.classList.remove('sidebar-pending');
   }, []);
   function setTheme(value: Theme) { setThemeState(value); document.documentElement.dataset.theme = value; document.cookie = `eniloo-theme=${value}; Path=/; Max-Age=31536000; SameSite=Lax`; }
-  function setMode(value: Mode) { setModeState(value); try { localStorage.setItem('eniloo-sidebar', value); } catch {} }
+  function setMode(value: Mode) { setModeState(value); document.cookie = `eniloo-sidebar=${value}; Path=/; Max-Age=31536000; SameSite=Lax`; try { localStorage.setItem('eniloo-sidebar', value); } catch {} }
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
@@ -30,7 +34,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
   return <SidebarContext.Provider value={{ mode, setMode, theme, setTheme }}><main className={`sidebar-${mode}`}>{children}</main></SidebarContext.Provider>;
 }
 
-function Icon({ name }: { name: string }) {
+export function Icon({ name }: { name: string }) {
   const paths: Record<string, ReactNode> = {
     Home: <><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10M9 20v-6h6v6"/></>,
     Loops: <path d="M8 4h8a6 6 0 0 1 0 12H8a4 4 0 0 1 0-8h7m-3-3 3 3-3 3"/>,
@@ -46,7 +50,7 @@ function Icon({ name }: { name: string }) {
 }
 
 function Navigation({ activeTab, mobile = false }: { activeTab: string; mobile?: boolean }) {
-  return <nav className={mobile ? 'mobile-nav' : undefined} aria-label="Workspace">{tabs.map(name => <a key={name} href={`/?tab=${name.toLowerCase()}`} aria-current={activeTab === name ? 'page' : undefined} title={name}><Icon name={name}/><span>{name}</span></a>)}</nav>;
+  return <nav className={mobile ? 'mobile-nav' : undefined} aria-label="Workspace">{tabs.map(name => <Link key={name} href={`/?tab=${name.toLowerCase()}`} aria-current={activeTab === name ? 'page' : undefined} title={name}><Icon name={name}/><span>{name}</span></Link>)}</nav>;
 }
 export function Sidebar({ activeTab }: { activeTab: string }) {
   return <aside id="main-sidebar"><div className="logo" aria-label="EniLoo"><svg viewBox="0 0 673 306" role="img" aria-hidden="true"><path fill="currentColor" d="M132 0h104l92 95-50 51-94-95-93 99 98 109L433 0h107l133 150-130 156H429l-84-84 52-55 91 91 94-108-94-98L247 306H130L0 150z"/></svg></div><p>Workspace</p><Navigation activeTab={activeTab}/></aside>;
@@ -60,5 +64,5 @@ export function WorkspaceHeader({ activeTab }: { activeTab: string }) {
 export function SidebarSettings() {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);
   const descriptions = ['Icons and labels.', 'Icons only, leaving more room for your work.', 'No main sidebar. Use the button in the top bar to bring it back.'];
-  return <><h1>Settings</h1><p>Preferences for this browser.</p><section className="theme-settings"><div className="settings-heading"><h2>Theme</h2></div><fieldset><legend>Color theme</legend>{(['light', 'dark'] as const).map(value => <label key={value} className="setting-option"><input type="radio" name="theme" value={value} checked={theme === value} onChange={() => setTheme(value)}/><span><strong>{value[0].toUpperCase() + value.slice(1)}</strong></span></label>)}</fieldset></section><section className="sidebar-settings"><div className="settings-heading"><h2>Main sidebar</h2><span>Ctrl+B cycles views</span></div><fieldset><legend>Main sidebar view</legend>{modes.map((value, index) => <label key={value} className="setting-option"><input type="radio" name="sidebar-mode" value={value} checked={mode === value} onChange={() => setMode(value)}/><span><strong>{value[0].toUpperCase() + value.slice(1)}</strong><small>{descriptions[index]}</small></span></label>)}</fieldset></section><p className="sidebar-narrow-note">Sidebar views are available on screens wider than 700px. On this screen, navigation stays at the top.</p></>;
+  return <><h1>Settings</h1><p>Preferences for this browser.</p><section className="theme-settings"><div className="settings-heading"><h2>Theme</h2></div><fieldset><legend>Color theme</legend>{(['light', 'dark'] as const).map(value => <label key={value} className="setting-option"><input type="radio" name="theme" value={value} checked={theme === value} onChange={() => setTheme(value)}/><span><strong>{value[0].toUpperCase() + value.slice(1)}</strong></span></label>)}</fieldset></section><section className="sidebar-settings"><div className="settings-heading"><h2>Main sidebar</h2><span>Ctrl+B cycles views</span></div><fieldset><legend>Main sidebar view</legend>{modes.map((value, index) => <label key={value} className="setting-option"><input type="radio" name="sidebar-mode" value={value} checked={mode === value} onChange={() => setMode(value)}/><span><strong>{value[0].toUpperCase() + value.slice(1)}</strong><small>{descriptions[index]}</small></span></label>)}</fieldset></section><SnoozeSettings/><NotificationSettings/><p>Composer component by <a href="https://www.rareui.com/" target="_blank" rel="noreferrer">Rare UI</a>.</p><p className="sidebar-narrow-note">Sidebar views are available on screens wider than 700px. On this screen, navigation stays at the top.</p></>;
 }

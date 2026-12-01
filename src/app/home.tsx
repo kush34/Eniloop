@@ -1,0 +1,107 @@
+import Link from 'next/link';
+import { cookies } from 'next/headers';
+import type { ReactNode } from 'react';
+import { getConnection } from '../lib/connections';
+import { config, getSession, openIssues, random, repositories, type Repository, type Session } from '../lib/github';
+import { getRuns } from '../lib/runs';
+import { isPullRequestUrl, threadAge, threadState } from '../lib/threads';
+import { CompletionNotifications } from './completion-notifications';
+import { availableModels } from '../lib/models';
+import { Composer } from './composer';
+import { RunPoller } from './run-poller';
+import { StopRun } from './stop-run';
+import { ThreadPanel } from './thread-panel';
+import { ThreadActions } from './thread-preferences';
+
+type Run = Awaited<ReturnType<typeof getRuns>>[number];
+type Props = { runId?: string; queued?: string; startError?: string; issue?: string };
+
+const startErrors: Record<string, string> = {
+  connection: 'Your repository connection changed. Check it in Connectors, then try again.',
+  access: 'The repository is no longer accessible. Check the GitHub App access in Connectors.',
+  config: 'Runs are not configured on this server. Set SIE_BASE_URL and SIE_CODE_MODEL, then restart the app.',
+  failed: 'Unable to queue the run. Check repository access and try again.',
+};
+const eventLabels: Record<string, string> = { progress: 'Progress', plan: 'Plan', agent: 'Agent', diff: 'Changes', pull_request: 'Pull request', error: 'Error', stopped: 'Stopped' };
+
+function Layout({ panel, children }: { panel: ReactNode; children: ReactNode }) {
+  return <div className="home-layout">{panel}<div className="home-main">{children}</div></div>;
+}
+
+function Intro({ children }: { children: ReactNode }) {
+  return <div className="home-compose"><h1>What are we working on?</h1>{children}</div>;
+}
+
+export function HomeSkeleton() {
+  return <Layout panel={<section className="home-sidebar" aria-hidden="true"><div className="skeleton skeleton-search"/>{[0, 1, 2, 3].map(item => <div key={item} className="skeleton skeleton-card"/>)}</section>}>
+    <div className="home-compose" role="status" aria-busy="true" aria-label="Loading Home"><div className="skeleton skeleton-title"/><div className="skeleton skeleton-line"/><div className="skeleton skeleton-composer"/></div>
+  </Layout>;
+}
+
+function Message({ event }: { event: Run['events'][number] }) {
+  const long = event.kind === 'diff' || event.message.length > 600 || event.message.split('\n').length > 12;
+  return <article className={`message${event.kind === 'error' ? ' message-error' : ''}`}>
+    <h2>{eventLabels[event.kind] ?? event.kind} <span>· Attempt {event.attempt} · {new Date(event.created_at).toLocaleString()}</span></h2>
+    {event.kind === 'pull_request' && isPullRequestUrl(event.message) ? <p><a href={event.message} target="_blank" rel="noreferrer">Open pull request ↗</a></p>
+      : long ? <details><summary>{event.kind === 'diff' ? 'Show changes' : 'Show full message'}</summary><p className={event.kind === 'diff' ? 'message-code' : undefined}>{event.message}</p></details>
+        : <p>{event.message}</p>}
+  </article>;
+}
+
+function Thread({ run, csrf, queued, threadKey }: { run: Run; csrf?: string; queued: boolean; threadKey: string }) {
+  const state = threadState(run);
+  return <div className="thread-chat">
+    <div className="thread-header">
+      <div><h1>{run.title || `Issue #${run.issue_number}`}</h1><p>Run #{run.id} · Issue #{run.issue_number} · <span className={`thread-status tone-${state.tone}`}>{state.label}</span></p></div>
+      <div className="thread-actions"><Link className="button secondary" href={`/?tab=executions&run=${run.id}`}>Inspect execution</Link><Link href="/?tab=home">New thread</Link></div>
+    </div>
+    <ThreadActions id={threadKey} naturallySettled={state.group === 'settled'}/>
+    {queued && run.status === 'queued' && <p className="success" role="status">Run #{run.id} queued. This thread updates as the worker reports progress.</p>}
+    {state.group === 'working' && csrf && <StopRun key={run.id} id={run.id} csrf={csrf}/>}
+    <div className="conversation" aria-label="Worker activity">{run.events.length ? run.events.map(event => <Message key={event.id} event={event}/>) : <p className="muted">Waiting for worker activity.</p>}</div>
+  </div>;
+}
+
+export async function HomeView({ runId, queued, startError, issue }: Props) {
+  const sessionId = (await cookies()).get('eniloo')?.value;
+  const here = runId ? `/?tab=home&run=${encodeURIComponent(runId)}` : '/?tab=home';
+  let session: Session | null = null, selected: Repository | undefined, availableRepos: Repository[] = [];
+  try {
+    config();
+    session = await getSession(sessionId);
+    if (session?.token && session.userId) {
+      const [saved, repos] = await Promise.all([getConnection(session.userId), repositories(session.token)]);
+      availableRepos = repos;
+      selected = saved && repos.find(repo => repo.id === saved.id && repo.installation === saved.installation && repo.name === saved.name);
+    }
+  } catch {
+    return <Layout panel={<ThreadPanel threads={[]} message="Threads are unavailable."/>}><Intro><p className="notice" role="alert">Unable to load your workspace. Check the server setup and your GitHub access, then try again.</p><p><a href={here}>Retry</a> · <Link href="/?tab=connectors">Open Connectors</Link></p></Intro></Layout>;
+  }
+  if (!session?.token || !session.userId) return <Layout panel={<ThreadPanel threads={[]} message="Sign in to see your threads."/>}><Intro><p>Sign in and connect a repository to start a thread.</p><p><a className="button" href="/api/auth/login">Sign in with GitHub ↗</a></p></Intro></Layout>;
+  if (!selected) return <Layout panel={<ThreadPanel threads={[]} message="Connect a repository to see threads."/>}><Intro><p>Connect a repository in <Link href="/?tab=connectors">Connectors</Link> to start a thread.</p></Intro></Layout>;
+
+  const [runsResult, issuesResult, modelsResult] = await Promise.allSettled([getRuns(session.userId, selected.name), runId ? Promise.resolve([]) : openIssues(selected, session.token), runId ? Promise.resolve([]) : availableModels()]);
+  const runs = runsResult.status === 'fulfilled' ? runsResult.value : [];
+  const runsFailed = runsResult.status === 'rejected';
+  const now = Date.now();
+  const threads = runs.map(run => ({ ...threadState(run), id: run.id, issue: run.issue_number, title: run.title || `Issue #${run.issue_number}`, age: threadAge(new Date(run.created_at), now) }));
+  const current = runs.find(run => run.id === runId);
+  const notifications = <CompletionNotifications scope={`${session.userId}:${selected.id}`} runs={runs.map(run => ({ id: run.id, status: run.status, title: run.title || `Issue #${run.issue_number}` }))}/>;
+  const panel = <ThreadPanel threads={threads} repository={selected.name} activeId={current?.id} scope={`${session.userId}:${selected.id}`} message={runsFailed ? 'Unable to load threads.' : undefined}>
+    {runsFailed ? <p className="thread-live"><a href={here}>Retry</a></p> : threads.some(thread => thread.group === 'working') && <p className="thread-live"><RunPoller/></p>}
+  </ThreadPanel>;
+
+  if (runId) return <Layout panel={panel}>{notifications}
+    {current ? <Thread threadKey={`${session.userId}:${selected.id}:${current.id}`} run={current} csrf={session.csrf} queued={queued === current.id}/>
+      : runsFailed ? <div className="thread-chat"><p className="notice" role="alert">Unable to load this thread.</p><p><a href={here}>Retry</a></p></div>
+        : <div className="thread-chat"><h1>Thread not found</h1><p>This run is not part of your connected repository. Choose a thread from the list.</p><p><Link href="/?tab=home">New thread</Link></p></div>}
+  </Layout>;
+
+  const failure = startError && Object.hasOwn(startErrors, startError) ? startErrors[startError] : undefined;
+  return <Layout panel={panel}>{notifications}<Intro>
+    <p>Start a thread from an open issue, or pick one from the list.</p>
+    {failure && <p className="notice" role="alert">{failure}</p>}
+    <Composer models={modelsResult.status === 'fulfilled' ? modelsResult.value : []} defaultModel={process.env.SIE_CODE_MODEL?.trim() ?? ''} csrf={session.csrf ?? ''} repository={selected} repositories={availableRepos.map(({ id, name }) => ({ id, name }))} requestKey={random()} issues={issuesResult.status === 'fulfilled' ? issuesResult.value.map(({ number, title }) => ({ number, title })) : []} defaultIssue={issue}/>
+    {issuesResult.status === 'rejected' ? <p className="notice" role="alert">Unable to load issues. Check repository access and try again.</p> : !issuesResult.value.length && <p className="notice">No open issues found in the first 100 open items of {selected.name}.</p>}
+  </Intro></Layout>;
+}

@@ -44,3 +44,10 @@ test('agent shortens prior tool output and retries when the model context fills'
   assert.ok(notices.some(message => message.includes('Reduced earlier agent context')));
   assert.equal(calls, 3);
 });
+
+test('agent uses the model selected for the run', async () => {
+  let used;
+  const client = { chatCompletions: async request => { used = request.model; return { choices: [{ finish_reason: 'stop', message: { content: 'Done' } }] }; } };
+  await runAgent(client, {}, { title: 'Test' }, async () => {}, 'test/selected');
+  assert.equal(used, 'test/selected');
+});

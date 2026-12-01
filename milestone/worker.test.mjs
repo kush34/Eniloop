@@ -85,3 +85,10 @@ test('worker checks identity and repository access before using credential', asy
     await assert.rejects(credential(pool, { requester: '1', repository: 'a/b' }), /revoked/);
   } finally { globalThis.fetch = original; }
 });
+
+test('planning uses the model selected for the run', async () => {
+  let used;
+  const client = { chatCompletions: async request => { used = request.model; return { choices: [{ finish_reason: 'stop', message: { content: 'Plan' } }] }; } };
+  await generatePlan({ title: 'Test' }, [], client, 'test/selected');
+  assert.equal(used, 'test/selected');
+});
