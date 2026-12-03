@@ -82,9 +82,25 @@ export async function runWorkflow(pool, job, state, token, log) {
   }, remaining());
 
   try {
+    await event('steer_ready', 'Workflow worker supports stage instructions.');
     return await executeWorkflow(workflow, checkpoint, {
       assertActive,
       event,
+      async beginStep(step) {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const claimed = await client.query('SELECT attempts FROM jobs WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL FOR UPDATE', [job.id, job.lease_token]);
+          if (!claimed.rowCount) throw new Error('Job lease lost.');
+          const instructions = await client.query("SELECT message::jsonb->>'text' AS text FROM run_events WHERE run_id=$1 AND kind='steer' AND message::jsonb->>'stepId'=$2 ORDER BY id", [job.run_id, step.id]);
+          await client.query("INSERT INTO run_events (run_id, attempt, kind, message) VALUES ($1,$2,'step_id',$3)", [job.run_id, claimed.rows[0].attempts, step.id]);
+          await client.query('COMMIT');
+          return instructions.rows.map(row => row.text).join('\n\n');
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        } finally { client.release(); }
+      },
       async agent(step, upstream) {
         if (!process.env.SIE_BASE_URL) throw new Error('SIE_BASE_URL is required.');
         const client = new SIEClient(process.env.SIE_BASE_URL, {

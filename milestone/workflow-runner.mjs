@@ -30,9 +30,10 @@ export async function executeWorkflow(workflow, checkpoint, actions) {
     let port = 'next';
     /** @type {import('./workflows.mjs').StepResult | undefined} */
     let result;
+    const instruction = actions.beginStep ? await actions.beginStep(step) : (await actions.event('step_id', step.id), '');
     await actions.event('step', step.name);
     if (step.type === 'agent') {
-      const summary = await actions.agent(step, outputs);
+      const summary = await actions.agent(instruction ? { ...step, config: `${step.config}\n\nPS: ${instruction}` } : step, outputs);
       result = { type: 'agent', summary: outputExcerpt(summary, 800) };
     } else if (step.type === 'check') {
       const { exitCode, output } = await actions.check(step);
