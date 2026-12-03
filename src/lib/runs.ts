@@ -31,7 +31,9 @@ export async function enqueueRun(userId: string, repo: Repository, issue: { numb
 }
 
 export async function getRuns(userId: string, repository: string, review?: { id: string; repositoryId: number }) {
-  const result = await pool.query(`SELECT r.id::text, r.requester, r.issue_number, r.issue_snapshot->>'title' AS title, r.status, r.created_at,
+  const result = await pool.query(`SELECT r.id::text, r.requester, r.issue_number, r.issue_snapshot->>'title' AS title, r.issue_snapshot->>'body' AS issue_body, r.status, r.created_at,
+    r.issue_snapshot->'_eniloo_workflow' AS workflow,
+    r.issue_snapshot->>'_eniloo_model' AS model,
     r.issue_snapshot->'_eniloo_workflow'->>'id' AS workflow_id,
     r.issue_snapshot->'_eniloo_workflow'->>'name' AS workflow_name,
     r.issue_snapshot->'_eniloo_workflow'->>'version' AS workflow_version,
@@ -45,7 +47,7 @@ export async function getRuns(userId: string, repository: string, review?: { id:
       (r.id=$3 AND r.issue_snapshot->>'_eniloo_repository_id'=$4
         AND EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='approval'))
     ) ORDER BY r.id DESC`, [userId, repository, review?.id ?? null, review ? String(review.repositoryId) : null]);
-  return result.rows as { id: string; requester: string; issue_number: number; title: string | null; status: string; created_at: Date; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; approval_step: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
+  return result.rows as { id: string; requester: string; issue_number: number; title: string | null; issue_body: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; approval_step: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
 }
 
 export async function stopRun(userId: string, runId: string) {

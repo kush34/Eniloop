@@ -5,8 +5,8 @@ import { NotificationSettings } from './completion-notifications';
 import { SnoozeSettings } from './thread-preferences';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 
-const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Settings'];
-const modes = ['full', 'collapsed', 'hidden'] as const;
+const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Connectors', 'Settings'];
+const modes = ['full', 'collapsed', 'hidden', 'hover'] as const;
 type Mode = typeof modes[number];
 type Theme = 'light' | 'dark';
 const SidebarContext = createContext<{ mode: Mode; setMode: (mode: Mode) => void; theme: Theme; setTheme: (theme: Theme) => void }>({ mode: 'full', setMode: () => {}, theme: 'dark', setTheme: () => {} });
@@ -67,6 +67,7 @@ export function SidebarSettings() {
     full: 'Icons and labels.',
     collapsed: 'Icons only, leaving more room for your work.',
     hidden: 'Use the top-bar button to bring the sidebar back.',
+    hover: 'Move your pointer to the left edge to reveal the sidebar.',
   };
   return <div className="settings-panel">
     <h1>Settings</h1>
@@ -98,7 +99,7 @@ export function SidebarSettings() {
     </section>
     <SnoozeSettings/>
     <NotificationSettings/>
-    <p>Composer and toast by <a href="https://www.rareui.com/" target="_blank" rel="noreferrer">Rare UI</a>.</p>
+    <p>Composer, model picker and toast by <a href="https://www.rareui.com/" target="_blank" rel="noreferrer">Rare UI</a>.</p>
     <p className="sidebar-narrow-note">Sidebar views are available on screens wider than 700px. On this screen, navigation stays at the top.</p>
   </div>;
 }

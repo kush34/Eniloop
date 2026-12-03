@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import * as Select from '@radix-ui/react-select';
 import { useRouter } from 'next/navigation';
 import { PromptBox } from '../components/prompt-box';
+import { ModelPicker } from '../components/model-picker';
 
 type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; requestKey: string; issues: { number: number; title: string }[]; defaultIssue?: string };
 
@@ -50,7 +51,7 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     <div className="composer-selects">
       <Picker label="Repository" value={String(repository.id)} disabled={pending || !!switching} onChange={switchRepository} options={repositories.map(repo => ({ value: String(repo.id), label: repo.name }))}/>
       <Picker label="Issue" value={issues.some(issue => `#${issue.number}` === value) ? value.slice(1) : ''} disabled={pending || !!switching || !issues.length} onChange={number => setValue(`#${number}`)} options={issues.map(issue => ({ value: String(issue.number), label: `#${issue.number} ${issue.title}` }))}/>
-      <Picker label="Model" value={model} disabled={pending || !!switching || !models.length} onChange={setModel} options={models.map(name => ({ value: name, label: name }))}/>
+      {models.length ? <ModelPicker className="home-model-picker" models={models.map(name => ({ id: name, name, provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9zM9 2v2m6-2v2M9 20v2m6-2v2M2 9h2m-2 6h2m16-6h2m-2 6h2"/></svg> }))} value={model} onChange={setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>}
     </div>
     {!models.length && <p className="notice" role="alert">No tool-capable models available. Check the SIE connection.</p>}
     {error && <p className="notice" role="alert">{error}</p>}

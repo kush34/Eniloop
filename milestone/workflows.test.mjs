@@ -19,6 +19,20 @@ test('validates reachability, branches, and cycles', () => {
   assert.ok(validateWorkflow({ ...workflow, edges: [...workflow.edges, { from: 'draft', to: 'check', port: 'next' }] }).length);
 });
 
+test('applies a stage instruction only to its agent without changing the saved workflow', async () => {
+  const graph = { ...workflow, nodes: [step('issue', 'trigger'), step('review', 'agent', 'Review the change.'), step('draft', 'pr')],
+    edges: [{ from: 'issue', to: 'review', port: 'next' }, { from: 'review', to: 'draft', port: 'next' }] };
+  let received;
+  const result = await executeWorkflow(graph, null, {
+    assertActive: async () => {}, event: async () => {},
+    beginStep: async node => node.id === 'review' ? 'Do not add color tokens.' : '',
+    agent: async node => { received = node.config; return 'Reviewed'; }, publish: async () => {}
+  });
+  assert.equal(result, 'completed');
+  assert.equal(received, 'Review the change.\n\nPS: Do not add color tokens.');
+  assert.equal(graph.nodes[1].config, 'Review the change.');
+});
+
 test('accepts node positions beyond the original canvas bounds', () => {
   const nodes = workflow.nodes.map(node => ({ ...node, x: -80, y: -120 }));
   nodes[1] = { ...nodes[1], x: 3000, y: 2000 };
