@@ -14,12 +14,12 @@ const assistantSuggestions = [
   'Prepare a regression test from review feedback and request approval.'
 ];
 const stepHints: Record<StepType, string> = {
-  trigger: 'Choose a GitHub issue when starting the workflow.',
+  trigger: 'Start manually, on a GitHub issue, or from a trusted webhook integration.',
   agent: 'Give the coding agent instructions for this step. It also receives the last three results from earlier steps on this run’s path.',
   check: 'Commands run in the offline checkout. Exit code zero follows the pass connection.',
   replay: 'Enter the buggy commit SHA, fixed commit SHA, expected failure text, and then the test command, in that order on separate lines.',
   approval: 'Tell the repository maintainer what to review before resuming this run.',
-  pr: 'Publish the changes as a draft pull request in GitHub.'
+  pr: 'Publish a pull request. Auto-merge requires the specified issue label and a passing verification step.'
 };
 
 const blank = (): Workflow => ({
@@ -276,9 +276,11 @@ function Editor({ initial, historical, template, csrf, repository, issues, sourc
             {panel === 'step' && picked && <>
               <p>{stepHints[picked.type]}</p>
               <label>Step name<input value={picked.name} maxLength={80} readOnly={historical} onChange={event => updateStep(picked.id, { name: event.target.value })}/></label>
+              {picked.type === 'trigger' && <label>Start workflow<select value={picked.config.startsWith('github:opened') ? 'github:opened' : picked.config.startsWith('webhook:task') ? 'webhook:task' : ''} disabled={historical} onChange={event => updateStep(picked.id, { config: event.target.value })}><option value="">Manually</option><option value="github:opened">When a GitHub issue is opened</option><option value="webhook:task">When an integration sends a task</option></select></label>}
               {!['trigger', 'pr'].includes(picked.type) && <label>{picked.type === 'check' ? 'Commands' : picked.type === 'replay' ? 'Replay settings' : 'Instructions'}
                 <textarea value={picked.config} maxLength={4000} rows={6} readOnly={historical} onChange={event => updateStep(picked.id, { config: event.target.value })}/>
               </label>}
+              {picked.type === 'pr' && <label>Auto-merge issue label (optional)<input value={picked.config.startsWith('auto-merge:') ? picked.config.slice(11) : ''} maxLength={80} readOnly={historical} placeholder="Disabled" onChange={event => updateStep(picked.id, { config: event.target.value ? `auto-merge:${event.target.value}` : '' })}/></label>}
               <div className="workflow-actions workflow-position">
                 {(['x', 'y'] as const).map(axis => <label key={axis}>{axis.toUpperCase()} position
                   <PositionInput value={picked[axis]} readOnly={historical} onChange={value => updateStep(picked.id, { [axis]: value })}/>

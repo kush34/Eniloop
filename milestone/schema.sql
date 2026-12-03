@@ -4,7 +4,7 @@ CREATE TABLE runs (
   request_key text NOT NULL UNIQUE,
   requester text NOT NULL,
   repository text NOT NULL CHECK (repository ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'),
-  issue_number integer NOT NULL CHECK (issue_number > 0),
+  issue_number integer CHECK (issue_number > 0),
   issue_snapshot jsonb NOT NULL,
   base_sha text NOT NULL CHECK (base_sha ~ '^[0-9a-f]{40}$'),
   status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'inspecting', 'awaiting_approval', 'completed', 'failed', 'stopped')),

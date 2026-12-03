@@ -23,6 +23,7 @@ export async function executeWorkflow(workflow, checkpoint, actions) {
   const previousReplay = outputs.findLast(result => result.type === 'replay');
   let workspaceFailed = checkpoint?.workspaceFailed ?? (previousCheck ? !previousCheck.passed : checkpoint?.failed === true && previousReplay?.passed !== false);
   let replayFailed = checkpoint?.replayFailed ?? (previousReplay?.passed === false);
+  let verified = checkpoint?.verified === true;
 
   while (id) {
     await actions.assertActive();
@@ -33,11 +34,13 @@ export async function executeWorkflow(workflow, checkpoint, actions) {
     const instruction = actions.beginStep ? await actions.beginStep(step) : (await actions.event('step_id', step.id), '');
     await actions.event('step', step.name);
     if (step.type === 'agent') {
+      verified = false;
       const summary = await actions.agent(instruction ? { ...step, config: `${step.config}\n\nPS: ${instruction}` } : step, outputs);
       result = { type: 'agent', summary: outputExcerpt(summary, 800) };
     } else if (step.type === 'check') {
       const { exitCode, output } = await actions.check(step);
       workspaceFailed = exitCode !== 0;
+      verified = !workspaceFailed;
       result = { type: 'check', passed: !workspaceFailed, exitCode, excerpt: outputExcerpt(output) };
       port = workspaceFailed ? 'fail' : 'pass';
     } else if (step.type === 'replay') {
@@ -46,14 +49,14 @@ export async function executeWorkflow(workflow, checkpoint, actions) {
       result = { type: 'replay', passed, buggy, fixed };
       port = replayFailed ? 'fail' : 'pass';
     } else if (step.type === 'approval') {
-      await actions.pause(step, { approval: step.id, next: edges.get(`${id}:next`) ?? null, workspaceFailed, replayFailed, outputs });
+      await actions.pause(step, { approval: step.id, next: edges.get(`${id}:next`) ?? null, workspaceFailed, replayFailed, outputs, ...(verified ? { verified: true } : {}) });
       return 'paused';
     } else if (step.type === 'pr') {
       if (workspaceFailed || replayFailed) {
         await actions.event('error', 'The draft pull request was blocked because verification failed.');
         return 'failed';
       }
-      await actions.publish(step);
+      await actions.publish(step, verified);
     }
     if (result) outputs = [...outputs, { stepId: step.id, stepName: step.name, ...result }].slice(-contextLimit);
     id = edges.get(`${id}:${port}`);

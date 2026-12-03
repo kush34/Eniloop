@@ -89,6 +89,14 @@ test('a passing check publishes without traversing the failure branch', async ()
   assert.equal(published, 1);
 });
 
+test('auto-merge verification is invalidated when an agent runs after a check', async () => {
+  const graph = { ...workflow, nodes: [step('issue', 'trigger'), step('check', 'check', 'npm test'), step('agent', 'agent', 'Fix'), step('draft', 'pr', 'auto-merge:basic')],
+    edges: [{ from: 'issue', to: 'check', port: 'next' }, { from: 'check', to: 'agent', port: 'pass' }, { from: 'agent', to: 'draft', port: 'next' }] };
+  let verified;
+  await executeWorkflow(graph, null, { assertActive: async () => {}, event: async () => {}, check: async () => ({ exitCode: 0, output: '' }), agent: async () => 'done', publish: async (_, value) => { verified = value; } });
+  assert.equal(verified, false);
+});
+
 test('replay requires the expected failure and the identical command passing on the fix', async () => {
   const buggy = 'a'.repeat(40), fixed = 'b'.repeat(40);
   const config = `${buggy}\n${fixed}\nExpected assertion\nnpm test`;

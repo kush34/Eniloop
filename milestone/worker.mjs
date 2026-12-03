@@ -8,6 +8,7 @@ import { runAgent } from './agent.mjs';
 import { checkModels } from './check-models.mjs';
 import { publish } from './publish.mjs';
 import { runWorkflow } from './run-workflow.mjs';
+import { installationToken } from './github-app.mjs';
 
 // Rank eligible paths before fetching bounded content; ranks are leads, not proof.
 export async function rankFiles(snapshot, tree, client) {
@@ -81,6 +82,19 @@ export async function sandboxSmokeTest(create = Sandbox.create.bind(Sandbox)) {
 // Resolve credentials at execution time and verify that the requester still has access.
 export async function credential(pool, job) {
   const pinnedRepo = job.issue_snapshot?._eniloo_repository_id;
+  if (job.issue_snapshot?._eniloo_installation_id) {
+    const saved = await pool.query('SELECT github_login FROM repository_connections WHERE github_user_id=$1 AND repository_id=$2 AND repository_name=$3 AND installation_id=$4', [job.requester, pinnedRepo, job.repository, job.issue_snapshot._eniloo_installation_id]);
+    const login = saved.rows[0]?.github_login;
+    if (!login || !/^[A-Za-z0-9-]{1,39}$/.test(login)) throw new Error('Automatic workflow repository connection changed.');
+    const token = await installationToken(job.issue_snapshot._eniloo_installation_id);
+    const response = await fetch(`https://api.github.com/repos/${job.repository}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' }, signal: AbortSignal.timeout(15000) });
+    if (!response.ok || String((await response.json()).id) !== String(pinnedRepo)) throw new Error('GitHub App repository access has been revoked.');
+    const access = await fetch(`https://api.github.com/repos/${job.repository}/collaborators/${login}/permission`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' }, signal: AbortSignal.timeout(15000) });
+    if (!access.ok) throw new Error('Unable to verify workflow owner permissions.');
+    const permission = await access.json();
+    if (String(permission.user?.id) !== job.requester || (permission.permission !== 'admin' && permission.role_name !== 'maintain')) throw new Error('Workflow owner no longer has maintainer access.');
+    return token;
+  }
   // The credential belongs to the requester. A pinned workflow can outlive the selected repository.
   const result = await pool.query(`SELECT * FROM repository_connections WHERE github_user_id=$1 AND credential_expires_at > now()
     AND ($3::boolean OR repository_name=$2)`, [job.requester, job.repository, !!pinnedRepo]);

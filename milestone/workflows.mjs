@@ -34,6 +34,8 @@ export function validateWorkflow(workflow) {
       continue;
     }
     byId.set(node.id, node);
+    if (node.type === 'trigger' && node.config && !/^(github:opened|webhook:task)(:\d+:\d+)?$/.test(node.config)) errors.add(`“${node.name}” has an invalid trigger.`);
+    if (node.type === 'pr' && node.config && !/^auto-merge:[^\r\n:]{1,80}$/.test(node.config)) errors.add(`“${node.name}” has an invalid auto-merge label.`);
     if (['agent', 'check', 'approval'].includes(node.type) && !node.config.trim()) errors.add(`Configure “${node.name}”.`);
     if (node.type === 'replay') {
       const { buggy, fixed, marker, command } = parseReplay(node.config);
