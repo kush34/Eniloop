@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import type { SavedWorkflow } from '../../milestone/workflows.mjs';
 import { PromptBox } from '../components/prompt-box';
 
-export function ThreadSteer({ runId, workflow, csrf, repository, issue, model, status }: { runId: string; workflow: SavedWorkflow; csrf: string; repository: string; issue: number; model: string; status: string }) {
+export function ThreadSteer({ runId, workflow, csrf, repository, issue, model, status }: { runId: string; workflow: SavedWorkflow; csrf: string; repository: string; issue: number | null; model: string; status: string }) {
   const router = useRouter();
   const stages = workflow.nodes.filter(node => node.type === 'agent');
   const [value, setValue] = useState('');
@@ -36,7 +36,7 @@ export function ThreadSteer({ runId, workflow, csrf, repository, issue, model, s
     <div className="composer-selects thread-steer-selects">
       <label>Stage<select aria-label="Agent stage" value={selected} disabled={!active || pending || !stages.length} onChange={event => { const stage = stages.find(item => item.id === event.target.value); setSelected(event.target.value); if (stage) setValue(`@${stage.name} `); }}><option value="">Choose stage</option>{stages.map(stage => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</select></label>
       <label>Repository<select aria-label="Repository" value={repository} disabled><option value={repository}>{repository}</option></select></label>
-      <label>Issue<select aria-label="Issue" value={String(issue)} disabled><option value={String(issue)}>#{issue}</option></select></label>
+      {issue !== null && <label>Issue<select aria-label="Issue" value={String(issue)} disabled><option value={String(issue)}>#{issue}</option></select></label>}
       <label>Model<select aria-label="Model" value={model} disabled><option value={model}>{model || 'Default model'}</option></select></label>
     </div>
     <p id="thread-steer-help" className="composer-hint">{status === 'queued' ? 'Wait for the workflow to start before sending an instruction.' : !active ? 'This run has finished. Instructions can only be sent to stages that have not started.' : !stages.length ? 'This workflow has no agent stages.' : 'Choose a stage or type @ followed by its name. Instructions apply if that stage runs; run settings cannot be changed.'}</p>

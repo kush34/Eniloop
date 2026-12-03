@@ -61,14 +61,14 @@ function RunConversation({ run }: { run: Run }) {
   const replies = run.events.filter(event => event.kind === 'agent');
   const activity = run.events.filter(event => event.kind !== 'agent' && event.kind !== 'step_id' && event.kind !== 'steer_ready');
   return <div className="conversation" aria-label="Run conversation">
-    <article className="thread-request"><h2>Issue request · #{run.issue_number}</h2><strong>{run.title || `Issue #${run.issue_number}`}</strong>{run.issue_body && <p>{run.issue_body}</p>}</article>
+    <article className="thread-request"><h2>{run.issue_number === null ? 'Task request' : `Issue request · #${run.issue_number}`}</h2><strong>{run.title || 'Task'}</strong>{run.issue_body && <p>{run.issue_body}</p>}</article>
     {replies.map(event => <article className="thread-reply" key={event.id}><h2>Agent <span>· Attempt {event.attempt}</span></h2><p>{event.message}</p></article>)}
     {!replies.length && <p className="muted">{['queued', 'inspecting'].includes(run.status) ? 'Waiting for the agent response.' : 'No agent response was recorded for this run.'}</p>}
     {!!activity.length && <details className="thread-activity"><summary>Execution activity</summary>{activity.map(event => <Message key={event.id} event={event}/>)}</details>}
   </div>;
 }
 
-async function ThreadComposer({ repository, repositories: availableRepos, token, csrf, issue }: { repository: Repository; repositories: Repository[]; token: string; csrf: string; issue: number }) {
+async function ThreadComposer({ repository, repositories: availableRepos, token, csrf, issue }: { repository: Repository; repositories: Repository[]; token: string; csrf: string; issue: number | null }) {
   const [issues, models] = await Promise.allSettled([openIssues(repository, token), availableModels()]);
   const open = issues.status === 'fulfilled' ? issues.value : [];
   return <div className="thread-steer"><p>Start another run</p>
@@ -81,7 +81,7 @@ function Thread({ run, csrf, queued, threadKey, repository, composer }: { run: R
   const state = threadState(run);
   return <div className="thread-chat">
     <div className="thread-header">
-      <div><h1>{run.title || `Issue #${run.issue_number}`}</h1><p>Run #{run.id} · Issue #{run.issue_number} · <span className={`thread-status tone-${state.tone}`}>{state.label}</span></p></div>
+      <div><h1>{run.title || 'Task'}</h1><p>Run #{run.id}{run.issue_number !== null && ` · Issue #${run.issue_number}`} · <span className={`thread-status tone-${state.tone}`}>{state.label}</span></p></div>
       <div className="thread-actions"><Link className="button secondary" href={`/?tab=executions&run=${run.id}`}>Inspect execution</Link><Link href="/?tab=home">New thread</Link></div>
     </div>
     <ThreadActions id={threadKey} naturallySettled={state.group === 'settled'}/>
@@ -114,9 +114,9 @@ export async function HomeView({ runId, queued, startError, issue }: Props) {
   const runs = runsResult.status === 'fulfilled' ? runsResult.value : [];
   const runsFailed = runsResult.status === 'rejected';
   const now = Date.now();
-  const threads = runs.map(run => ({ ...threadState(run), id: run.id, issue: run.issue_number, title: run.title || `Issue #${run.issue_number}`, age: threadAge(new Date(run.created_at), now) }));
+  const threads = runs.map(run => ({ ...threadState(run), id: run.id, issue: run.issue_number, title: run.title || 'Task', age: threadAge(new Date(run.created_at), now) }));
   const current = runs.find(run => run.id === runId);
-  const notifications = <CompletionNotifications scope={`${session.userId}:${selected.id}`} runs={runs.map(run => ({ id: run.id, status: run.status, title: run.title || `Issue #${run.issue_number}` }))}/>;
+  const notifications = <CompletionNotifications scope={`${session.userId}:${selected.id}`} runs={runs.map(run => ({ id: run.id, status: run.status, title: run.title || 'Task' }))}/>;
   const panel = <ThreadPanel threads={threads} repository={selected.name} activeId={current?.id} scope={`${session.userId}:${selected.id}`} message={runsFailed ? 'Unable to load threads.' : undefined}>
     {runsFailed ? <p className="thread-live"><a href={here}>Retry</a></p> : runs.some(run => ['queued', 'inspecting', 'awaiting_approval'].includes(run.status)) && <p className="thread-live"><RunPoller/></p>}
   </ThreadPanel>;

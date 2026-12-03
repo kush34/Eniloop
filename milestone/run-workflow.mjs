@@ -2,7 +2,7 @@ import { Sandbox } from 'e2b';
 import { SIEClient } from '@superlinked/sie-sdk';
 import { checkout, WORKSPACE } from './checkout.mjs';
 import { runAgent } from './agent.mjs';
-import { publish } from './publish.mjs';
+import { enableAutoMerge, publish } from './publish.mjs';
 import { executeWorkflow, outputExcerpt, replayRegression } from './workflow-runner.mjs';
 import { validateWorkflow } from './workflows.mjs';
 
@@ -147,12 +147,33 @@ export async function runWorkflow(pool, job, state, token, log) {
         [job.id, job.lease_token, JSON.stringify({ ...resume, patch }), `${step.name}\n${step.config}`]);
         if (!result.rowCount) throw new Error('Job lease lost.');
       },
-      async publish() {
+      async publish(step, verified) {
         const patch = await snapshot();
         if (!patch.trim()) throw new Error('The workflow produced no changes to publish.');
         await event('diff', patch);
         const url = await publish({ ...job, draft: true }, token, patch, assertActive);
         await event('pull_request', url);
+        if (step.config.startsWith('auto-merge:')) {
+          if (!verified) { await event('error', 'Auto-merge skipped: run a passing verification after the last agent step.'); return; }
+          try {
+            const current = await pool.query('SELECT definition FROM workflow_versions WHERE owner=$1 AND id=$2 ORDER BY version DESC LIMIT 1', [job.requester, workflow.id]);
+            const currentPr = current.rows[0]?.definition?.nodes?.find(node => node.id === step.id && node.type === 'pr');
+            if (currentPr?.config !== step.config) throw new Error('The workflow auto-merge policy has changed.');
+            let maintainer;
+            if (job.issue_snapshot._eniloo_installation_id) {
+              const result = await pool.query('SELECT github_login FROM repository_connections WHERE github_user_id=$1 AND repository_id=$2 AND installation_id=$3', [job.requester, job.issue_snapshot._eniloo_repository_id, job.issue_snapshot._eniloo_installation_id]);
+              maintainer = result.rows[0]?.github_login;
+              if (!maintainer) throw new Error('Automatic workflow owner is no longer connected.');
+            }
+            const sandbox = await getWorkspace();
+            const tree = await sandbox.commands.run('git add -A && git write-tree', { cwd: WORKSPACE, timeoutMs: Math.min(30000, remaining()) });
+            const treeSha = tree.stdout.trim();
+            const result = await enableAutoMerge(job, token, url, step.config.slice(11), assertActive, fetch, maintainer, treeSha);
+            await event('progress', result === 'merged' ? 'Verified pull request merged by GitHub.' : 'GitHub auto-merge enabled; repository rules and required checks still apply.');
+          } catch (error) {
+            await event('error', `Auto-merge was not enabled: ${error.message}`);
+          }
+        }
       }
     });
   } finally {

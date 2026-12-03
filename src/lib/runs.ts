@@ -3,15 +3,15 @@ import type { Repository } from './github';
 import type { SavedWorkflow } from '../../milestone/workflows.mjs';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
-export async function enqueueRun(userId: string, repo: Repository, issue: { number: number }, sha: string, requestKey: string, model?: string, workflow?: SavedWorkflow) {
+export async function enqueueRun(userId: string, repo: Repository, issue: { number: number | null; _eniloo_installation_id?: number }, sha: string, requestKey: string, model?: string, workflow?: SavedWorkflow, automatic = false) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const connection = await client.query('SELECT 1 FROM repository_connections WHERE github_user_id=$1 AND repository_id=$2 AND installation_id=$3 AND repository_name=$4 AND credential_expires_at > now() FOR SHARE', [userId, repo.id, repo.installation, repo.name]);
+    const connection = await client.query('SELECT 1 FROM repository_connections WHERE github_user_id=$1 AND repository_id=$2 AND installation_id=$3 AND repository_name=$4 AND ($5 OR credential_expires_at > now()) FOR SHARE', [userId, repo.id, repo.installation, repo.name, automatic]);
     if (!connection.rowCount) throw new Error('Repository connection changed or expired. Reconnect and try again.');
     const run = await client.query(`INSERT INTO runs (request_key, requester, repository, issue_number, issue_snapshot, base_sha)
       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (request_key) DO UPDATE SET request_key=EXCLUDED.request_key
-      WHERE runs.requester=EXCLUDED.requester AND runs.repository=EXCLUDED.repository AND runs.issue_number=EXCLUDED.issue_number
+      WHERE runs.requester=EXCLUDED.requester AND runs.repository=EXCLUDED.repository AND runs.issue_number IS NOT DISTINCT FROM EXCLUDED.issue_number
       AND (runs.issue_snapshot->'_eniloo_workflow'->'id') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_workflow'->'id')
       AND (runs.issue_snapshot->'_eniloo_workflow'->'version') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_workflow'->'version')
       AND (runs.issue_snapshot->'_eniloo_feedback'->'run') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_feedback'->'run') RETURNING id`,
@@ -47,7 +47,7 @@ export async function getRuns(userId: string, repository: string, review?: { id:
       (r.id=$3 AND r.issue_snapshot->>'_eniloo_repository_id'=$4
         AND EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='approval'))
     ) ORDER BY r.id DESC`, [userId, repository, review?.id ?? null, review ? String(review.repositoryId) : null]);
-  return result.rows as { id: string; requester: string; issue_number: number; title: string | null; issue_body: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; approval_step: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
+  return result.rows as { id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; approval_step: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
 }
 
 export async function stopRun(userId: string, runId: string) {
@@ -89,7 +89,7 @@ export async function workflowRunSources(userId: string, repository: Repository,
     SELECT id::text, issue_number AS number, issue_snapshot->>'title' AS title FROM runs
     WHERE requester=$1 AND repository=$2
       AND COALESCE(issue_snapshot->>'_eniloo_repository_id', $3)=$3
-      AND status IN ('completed', 'failed', 'stopped') AND ($4::bigint IS NULL OR id=$4)
+      AND issue_number IS NOT NULL AND status IN ('completed', 'failed', 'stopped') AND ($4::bigint IS NULL OR id=$4)
     ORDER BY runs.id DESC LIMIT 100`, [userId, repository.name, String(repository.id), runId ?? null]);
   return result.rows;
 }

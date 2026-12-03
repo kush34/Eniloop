@@ -6,11 +6,60 @@ import { promisify } from 'node:util';
 
 const execFile = promisify(execFileCallback);
 
+// GitHub enforces its branch rules when auto-merge is enabled.
+export async function enableAutoMerge(job, token, url, label, checkLease, request = fetch, maintainer, expectedTree) {
+  if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(job.repository) || !/^[1-9]\d*$/.test(String(job.issue_number)) || typeof label !== 'string' || !label.trim()) throw new Error('Invalid auto-merge policy.');
+  const prefix = `https://github.com/${job.repository}/pull/`;
+  const number = url.startsWith(prefix) ? url.slice(prefix.length) : '';
+  if (!/^[1-9]\d*$/.test(number)) throw new Error('Invalid pull request URL.');
+  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker', 'Content-Type': 'application/json' };
+  const get = async path => {
+    const response = await request(`https://api.github.com/repos/${job.repository}${path}`, { headers, signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error('Unable to verify auto-merge permissions or issue label.');
+    return response.json();
+  };
+  const [repo, issue, pr] = await Promise.all([get(''), get(`/issues/${job.issue_number}`), get(`/pulls/${number}`)]);
+  let allowed = repo.permissions?.admin || repo.permissions?.maintain;
+  if (maintainer) {
+    if (!/^[A-Za-z0-9-]{1,39}$/.test(maintainer)) throw new Error('Invalid maintainer identity.');
+    const permission = await get(`/collaborators/${maintainer}/permission`);
+    allowed = String(permission.user?.id) === String(job.requester) && (permission.permission === 'admin' || permission.role_name === 'maintain');
+  }
+  if (!allowed) throw new Error('Auto-merge requires current maintainer permission.');
+  if (issue.state !== 'open' || !Array.isArray(issue.labels) || !issue.labels.some(item => item.name === label)) throw new Error(`Auto-merge skipped: issue must be open and have the ${label} label.`);
+  if (pr.state !== 'open' || typeof pr.node_id !== 'string' || !/^[0-9a-f]{40}$/.test(pr.head?.sha || '') || pr.head?.ref !== `eniloo/run-${job.run_id}-${job.base_sha.slice(0, 12)}` || pr.head?.repo?.full_name !== job.repository || pr.base?.repo?.full_name !== job.repository || pr.base?.ref !== repo.default_branch) throw new Error('Pull request changed or is unavailable.');
+  if (!/^[0-9a-f]{40}$/.test(expectedTree || '')) throw new Error('Verified workspace tree is unavailable.');
+  const head = await get(`/git/commits/${pr.head.sha}`);
+  if (head.tree?.sha !== expectedTree || head.parents?.length !== 1 || head.parents[0].sha !== job.base_sha) throw new Error('Pull request does not match the verified workspace.');
+  const graphql = async (query, variables, field) => {
+    await checkLease();
+    const response = await request('https://api.github.com/graphql', { method: 'POST', headers, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(15000) });
+    const data = await response.json();
+    if (field === 'enablePullRequestAutoMerge' && response.ok && data.errors?.length === 1 && data.errors[0].message === 'Pull request Pull request is in clean status') return false;
+    if (!response.ok || data.errors?.length || data.data?.[field]?.pullRequest?.id !== pr.node_id) {
+      const reason = data.errors?.map(error => error.message).filter(message => typeof message === 'string').join('; ').slice(0, 500);
+      throw new Error(`GitHub could not enable auto-merge${reason ? `: ${reason}` : `. HTTP ${response.status}.`}`);
+    }
+    return true;
+  };
+  if (pr.draft) await graphql('mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id}}}', { id: pr.node_id }, 'markPullRequestReadyForReview');
+  const enabled = await graphql('mutation($id:ID!,$sha:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,expectedHeadOid:$sha}){pullRequest{id}}}', { id: pr.node_id, sha: pr.head.sha }, 'enablePullRequestAutoMerge');
+  if (!enabled) {
+    const [current, branch] = await Promise.all([get(`/pulls/${number}`), get(`/branches/${encodeURIComponent(pr.base.ref)}`)]);
+    if (branch.protected !== false || current.state !== 'open' || current.draft || current.mergeable !== true || current.mergeable_state !== 'clean' || current.head?.sha !== pr.head.sha || current.base?.ref !== pr.base.ref || current.base?.repo?.full_name !== job.repository) throw new Error('Pull request is no longer eligible for an immediate merge.');
+    await checkLease();
+    const response = await request(`https://api.github.com/repos/${job.repository}/pulls/${number}/merge`, { method: 'PUT', headers, body: JSON.stringify({ sha: pr.head.sha, merge_method: 'merge' }), signal: AbortSignal.timeout(15000) });
+    if (!response.ok || !(await response.json()).merged) throw new Error('GitHub could not merge the verified pull request.');
+    return 'merged';
+  }
+  return 'enabled';
+}
+
 // Keep credentials on the worker and never expose Git's authenticated output.
 export async function publish(job, token, patch, checkLease, request = fetch) {
-  if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(job.repository) || !/^[0-9a-f]{40}$/.test(job.base_sha) || !/^\d+$/.test(String(job.run_id)) || !/^\d+$/.test(String(job.issue_number))) throw new Error('Invalid publication details.');
+  if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(job.repository) || !/^[0-9a-f]{40}$/.test(job.base_sha) || !/^\d+$/.test(String(job.run_id)) || (job.issue_number != null && !/^[1-9]\d*$/.test(String(job.issue_number)))) throw new Error('Invalid publication details.');
   const branch = `eniloo/run-${job.run_id}-${job.base_sha.slice(0, 12)}`;
-  const message = `EniLoo run ${job.run_id}: address issue #${job.issue_number}`;
+  const message = job.issue_number == null ? `EniLoo run ${job.run_id}: implement task` : `EniLoo run ${job.run_id}: address issue #${job.issue_number}`;
   const pullUrl = pr => {
     const prefix = `https://github.com/${job.repository}/pull/`;
     if (typeof pr?.html_url !== 'string' || !pr.html_url.startsWith(prefix) || !/^\d+$/.test(pr.html_url.slice(prefix.length))) throw new Error('Unexpected pull request URL.');
@@ -65,7 +114,8 @@ export async function publish(job, token, patch, checkLease, request = fetch) {
   const base = (await repo.json()).default_branch;
   if (typeof base !== 'string' || !base) throw new Error('Repository has no default branch.');
   await checkLease();
-  const created = await api('/pulls', { method: 'POST', body: JSON.stringify({ title: `Address issue #${job.issue_number}: ${String(job.issue_snapshot?.title || '').slice(0, 180)}`, head: branch, base, ...(job.draft ? { draft: true } : {}), body: `Addresses #${job.issue_number}.\n\nGenerated by EniLoo run ${job.run_id}. Please review the changes and checks.` }) });
+  const title = String(job.issue_snapshot?.title || 'Task').replace(/[\r\n]+/g, ' ').slice(0, 180);
+  const created = await api('/pulls', { method: 'POST', body: JSON.stringify({ title: job.issue_number == null ? title : `Address issue #${job.issue_number}: ${title}`, head: branch, base, ...(job.draft ? { draft: true } : {}), body: `${job.issue_number == null ? '' : `Fixes #${job.issue_number}.\n\n`}Generated by EniLoo run ${job.run_id}. Please review the changes and checks.` }) });
   if (!created.ok) {
     pr = await findPull();
     if (pr) { await checkLease(); return pullUrl(pr); }

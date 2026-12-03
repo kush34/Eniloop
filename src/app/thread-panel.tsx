@@ -17,7 +17,7 @@ function ThreadCard({ thread, repository, active, scope, naturallySettled }: { t
   return <div className="thread-card-wrap"><Link className="thread-card" href={href} onNavigate={event => { if (navigation && !active) { event.preventDefault(); navigation.navigate(href); } }} aria-current={active ? 'page' : undefined} title={thread.title}>
     <span className="thread-row"><span className="thread-badge" aria-hidden="true">{repository.split('/').pop()?.slice(0, 2).toUpperCase()}</span><span className="thread-repo">{repository}</span><span>{thread.age}</span></span>
     <strong className="thread-title">{thread.title}</strong>
-    <span className="thread-row"><span className="thread-repo">Run #{thread.id} · #{thread.issue}</span><span className={`thread-status tone-${thread.tone}`}>{thread.label}</span></span>
+    <span className="thread-row"><span className="thread-repo">Run #{thread.id}{thread.issue !== null && ` · #${thread.issue}`}</span><span className={`thread-status tone-${thread.tone}`}>{thread.label}</span></span>
   </Link><ThreadActions id={`${scope}:${thread.id}`} naturallySettled={naturallySettled} compact/></div>;
 }
 
