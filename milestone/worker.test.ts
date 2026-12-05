@@ -26,7 +26,7 @@ test('planning retries a truncated response with more output tokens', async () =
     return { choices: [{ finish_reason: limits.length === 1 ? 'length' : 'stop', message: { role: 'assistant', content: 'Plan' } }] };
   } };
   assert.equal(await generatePlan({ title: 'Fix' }, [{ path: 'x', content: 'x'.repeat(5000) }], client), 'Plan');
-  assert.deepEqual(limits, [2048, 4096]);
+  assert.deepEqual(limits, [4096, 15000]);
 });
 test('a persisted webhook delivery schedules one worker tick after acknowledgment', async () => {
   const pool = fakePool(() => ({ rowCount: 0 }));

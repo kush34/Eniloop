@@ -15,7 +15,7 @@ const idle: CommandSandbox & FileSandbox = {
   files: { write: async () => { throw new Error('No files expected.'); }, read: async () => { throw new Error('No files expected.'); } }
 };
 const stop = (content: string): ChatReply => ({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content } }] });
-const shell = (args: string): ChatReply => ({ choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: '1', type: 'function', function: { name: 'shell', arguments: args } }] } }] });
+const shell = (args: string, finishReason: 'tool_calls' | 'length' = 'tool_calls'): ChatReply => ({ choices: [{ finish_reason: finishReason, message: { role: 'assistant', content: null, tool_calls: [{ id: '1', type: 'function', function: { name: 'shell', arguments: args } }] } }] });
 const text = (message: ChatMessage | undefined): string => typeof message?.content === 'string' ? message.content : '';
 
 test('checkout rejects invalid repository and commit before executing Git', async () => {
@@ -54,12 +54,40 @@ test('agent rejects malformed tool calls before execution', async () => {
   await assert.rejects(runAgent(client, idle, {}), /invalid shell arguments/);
 });
 
+test('agent retries a truncated turn before processing tool calls', async () => {
+  const limits: (number | undefined)[] = [];
+  const client = { chatCompletions: async (request: ChatRequest): Promise<ChatReply> => {
+    limits.push(request.max_completion_tokens);
+    if (limits.length === 3) {
+      assert.match(text(request.messages.at(-1)), /passed/);
+      return stop('Done.');
+    }
+    assert.equal(request.messages.length, 2);
+    return shell('{"command":"npm test"}', limits.length === 1 ? 'length' : 'tool_calls');
+  } };
+  let commands = 0;
+  const sandbox: CommandSandbox = { commands: { run: async () => { commands++; return { exitCode: 0, stdout: 'passed' }; } } };
+  assert.equal(await runAgent(client, sandbox, {}), 'Done.');
+  assert.deepEqual(limits, [4096, 15000, 4096]);
+  assert.equal(commands, 1);
+});
+
+test('agent reports the completion limit when the retry is also truncated', async () => {
+  const limits: (number | undefined)[] = [];
+  const client = { chatCompletions: async (request: ChatRequest): Promise<ChatReply> => {
+    limits.push(request.max_completion_tokens);
+    return { choices: [{ finish_reason: 'length' }] };
+  } };
+  await assert.rejects(runAgent(client, idle, {}), /15000-token completion limit/);
+  assert.deepEqual(limits, [4096, 15000]);
+});
+
 test('agent shortens prior tool output and retries when the model context fills', async () => {
   let calls = 0;
   const client = { chatCompletions: async ({ messages }: ChatRequest) => {
     calls++;
     if (calls === 1) return shell('{"command":"cat file"}');
-    if (calls === 2) throw new Error('prompt_tokens (6149) + max_new_tokens (2048) exceeds context_length (8192)');
+    if (calls === 2) throw new Error('prompt_tokens (5000) + max_new_tokens (4096) exceeds context_length (8192)');
     assert.match(text(messages.at(-1)), /shortened/);
     assert.equal(messages[1].role, 'user');
     return stop('Done.');
