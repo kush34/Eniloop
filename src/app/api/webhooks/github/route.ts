@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { after } from 'next/server';
 import pg from 'pg';
-import { readWebhookBody, verifyWebhook } from '../../../../../milestone/webhook.ts';
+import { readWebhookBody, shouldProcessWebhookAction, verifyWebhook } from '../../../../../milestone/webhook.ts';
 import { scheduleWorkerTick } from '../../../../../milestone/worker.ts';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
@@ -19,7 +19,7 @@ export async function POST(request: NextRequest) {
   if (event !== 'issues' && event !== 'issue_comment' && !inline) return new NextResponse(null, { status: 202 });
   let payload;
   try { payload = JSON.parse(raw.toString('utf8')); } catch { return new NextResponse('Invalid JSON.', { status: 400 }); }
-  if ((event === 'issues' && payload.action !== 'opened') || (event !== 'issues' && payload.action !== 'created')) return new NextResponse(null, { status: 202 });
+  if (!shouldProcessWebhookAction(event, payload.action)) return new NextResponse(null, { status: 202 });
   const repoId = payload.repository?.id, name = payload.repository?.full_name, installation = payload.installation?.id, number = inline ? payload.pull_request?.number : payload.issue?.number;
   const delivery = request.headers.get('x-github-delivery');
   if (!delivery || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(delivery) || ![repoId, installation, number].every(value => Number.isSafeInteger(value) && value > 0) || typeof name !== 'string' || !/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(name)) return new NextResponse('Invalid event.', { status: 400 });

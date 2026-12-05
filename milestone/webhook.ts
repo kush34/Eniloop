@@ -1,5 +1,11 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
+export function shouldProcessWebhookAction(event: string, action: string): boolean {
+  if (event === 'issues') return action === 'opened';
+  return (event === 'issue_comment' || event === 'pull_request_review_comment') &&
+    (action === 'created' || action === 'edited');
+}
+
 export function verifyWebhook(raw: Buffer, signature: string | null, secret: string): boolean {
   if (!secret || typeof signature !== 'string') return false;
   const expected = Buffer.from(`sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`);

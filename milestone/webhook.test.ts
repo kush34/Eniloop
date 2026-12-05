@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { readWebhookBody, verifyWebhook } from './webhook.ts';
+import { readWebhookBody, shouldProcessWebhookAction, verifyWebhook } from './webhook.ts';
+
+test('comment create and edit events are processed, but unrelated actions are ignored', () => {
+  assert.equal(shouldProcessWebhookAction('issue_comment', 'created'), true);
+  assert.equal(shouldProcessWebhookAction('issue_comment', 'edited'), true);
+  assert.equal(shouldProcessWebhookAction('pull_request_review_comment', 'edited'), true);
+  assert.equal(shouldProcessWebhookAction('issue_comment', 'deleted'), false);
+  assert.equal(shouldProcessWebhookAction('issues', 'edited'), false);
+  assert.equal(shouldProcessWebhookAction('issues', 'opened'), true);
+});
 
 test('webhooks require a signature of the exact payload', () => {
   const raw = Buffer.from('{"event":"opened"}');
