@@ -64,6 +64,40 @@ function StepBody({ step }: { step: Step }) {
   return <>{step.events.map(event => <p key={event.id} className="run-step-note">{event.message.length > 400 ? `${event.message.slice(0, 400)}…` : event.message}</p>)}</>;
 }
 
+const collapsedLines = 24;
+const diffClass = (type: string) => type === '+' ? 'add' : type === '-' ? 'del' : 'ctx';
+
+function DiffRatio({ added, removed }: { added: number; removed: number }) {
+  const total = added + removed;
+  const green = total ? Math.round(added / total * 5) : 0;
+  return <span className="run-diff-ratio" aria-hidden="true">{[0, 1, 2, 3, 4].map(i => <i key={i} className={total === 0 ? '' : i < green ? 'add' : 'del'}/>)}</span>;
+}
+
+function DiffFileView({ file }: { file: ReturnType<typeof parseUnifiedDiff>[number] }) {
+  const [expanded, setExpanded] = useState(false);
+  const total = file.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0);
+  const limit = expanded ? Infinity : collapsedLines;
+  let shown = 0;
+  return <details className="run-diff-file" open>
+    <summary><span className="run-diff-name">{file.name}</span><span className="run-diff-counts"><b className="run-add">+{file.added}</b><b className="run-del">−{file.removed}</b><DiffRatio added={file.added} removed={file.removed}/></span></summary>
+    {file.binary ? <p className="run-diff-binary">Binary file changed.</p> : file.hunks.map((hunk, hunkIndex) => {
+      const rows = hunk.lines.slice(0, Math.max(0, limit - shown));
+      shown += rows.length;
+      if (!rows.length && hunkIndex > 0) return null;
+      return <div key={hunkIndex}>
+        <div className="run-diff-hunk">{hunk.header}</div>
+        {rows.map((line, row) => <div key={row} className={`run-diff-line run-diff-${diffClass(line.type)}`}>
+          <span className="run-diff-number">{line.oldLine ?? ''}</span><span className="run-diff-number">{line.newLine ?? ''}</span>
+          <span className="run-diff-marker">{line.type === '-' ? '−' : line.type === '+' ? '+' : ''}</span><span className="run-diff-text">{line.text}</span>
+        </div>)}
+      </div>;
+    })}
+    {total > collapsedLines && <button type="button" className="run-diff-more" onClick={() => setExpanded(open => !open)}>
+      {expanded ? '↕ Show fewer lines' : `↕ Show ${total - collapsedLines} more lines`}
+    </button>}
+  </details>;
+}
+
 function Changes({ files }: { files: ReturnType<typeof parseUnifiedDiff> }) {
   if (!files.length) return null;
   const added = files.reduce((total, file) => total + file.added, 0);
@@ -73,19 +107,7 @@ function Changes({ files }: { files: ReturnType<typeof parseUnifiedDiff> }) {
       <div><h2 id="run-changes-title">Changes</h2><p>Compared with the pinned default branch</p></div>
       <span>{files.length} file{files.length === 1 ? '' : 's'} <b className="run-add">+{added}</b> <b className="run-del">−{removed}</b></span>
     </div>
-    <div>
-        <div className="run-diff-toolbar"><span>Unified</span><span>Split</span></div>
-        <div className="run-diff">{files.map((file, index) => <details className="run-diff-file" key={`${file.name}:${index}`} open>
-          <summary><span>{file.name}</span><span><b className="run-add">+{file.added}</b> <b className="run-del">−{file.removed}</b></span></summary>
-          {file.binary ? <p className="run-diff-binary">Binary file changed.</p> : file.hunks.map((hunk, hunkIndex) => <div key={hunkIndex}>
-            <div className="run-diff-hunk">{hunk.header}</div>
-            {hunk.lines.map((line, row) => <div key={row} className={`run-diff-line run-diff-${line.type === '+' ? 'add' : line.type === '-' ? 'del' : 'ctx'}`}>
-              <span className="run-diff-number">{line.oldLine ?? ''}</span><span className="run-diff-number">{line.newLine ?? ''}</span>
-              <span className="run-diff-marker">{line.type}</span><span className="run-diff-text">{line.text}</span>
-            </div>)}
-          </div>)}
-        </details>)}</div>
-    </div>
+    <div className="run-diff">{files.map((file, index) => <DiffFileView key={`${file.name}:${index}`} file={file}/>)}</div>
   </section>;
 }
 
@@ -125,6 +147,10 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const finished = live || !last ? undefined : new Date(last.created_at);
   const steps = groupSteps(run.events, finished);
   const latestStep = steps.at(-1);
+  const attempts = [...new Set(steps.map(step => step.events[0].attempt))].map(number => {
+    const own = steps.filter(step => step.events[0].attempt === number);
+    return { attempt: number, steps: own, stop: own.find(step => step.kind === 'stopped'), opened: own.some(step => step.kind === 'pull_request') };
+  });
   const latestKey = latestStep?.key;
   const [selection, setSelection] = useState<{ latestKey: string | undefined; openKey: string | null }>();
   const openKey = selection && selection.latestKey === latestKey ? selection.openKey : latestKey;
@@ -161,25 +187,39 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
           <h2>Timeline</h2>
           <div className="run-timeline-actions">
             <span className="run-live"><span className="ui-dot"/>{live ? 'Updates automatically' : 'Finished'}</span>
-            <Button size="sm" onClick={onRefresh} disabled={refreshing}>{refreshing ? 'Refreshing…' : 'Refresh'}</Button>
+            <Button size="sm" className="run-icon-btn" onClick={onRefresh} disabled={refreshing} aria-label={refreshing ? 'Refreshing timeline' : 'Refresh timeline'} title={refreshing ? 'Refreshing…' : 'Refresh'}><svg className={refreshing ? 'run-spin' : undefined} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></Button>
           </div>
         </div>
         {refreshFailed && <p className="run-step-note" role="alert">Unable to refresh the timeline. Try again.</p>}
-        {steps.length ? <ol>{steps.map(step => {
-          const expanded = openKey === step.key;
-          const active = run.status === 'inspecting' && step === latestStep && (progressKinds.has(step.kind) || step.kind === 'step');
-          const panelId = `run-${run.id}-step-${step.key}`;
-          return <li key={step.key}>
-            <button type="button" className="run-step-toggle" aria-expanded={expanded} aria-controls={panelId}
-              onClick={() => setSelection({ latestKey, openKey: expanded ? null : step.key })}>
-              <span aria-hidden="true" className={`run-marker run-marker-${active ? 'wait' : step.tone}`}>{active || step.tone === 'wait' ? <span className="ui-dot"/> : step.tone === 'error' ? <Cross/> : step.tone === 'pr' ? <Branch/> : <Check/>}</span>
-              <span className="run-step-title">{step.title}{active && <span className="sr-only"> in progress</span>}</span>
-              <span className="run-step-time">{time(step.at)}{step.seconds !== null && ` · ${duration(step.seconds)}`}</span>
-              <svg className="run-step-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
-            </button>
-            <div className="run-step-body" id={panelId} hidden={!expanded}>{expanded && <StepBody step={step}/>}</div>
-          </li>;
-        })}</ol> : <p className="run-step-note">Waiting for worker activity.</p>}
+        {steps.length ? <div className="run-attempts">{attempts.map(group => {
+          const stopped = group.stop !== undefined && group.attempt < attempt;
+          const span = group.steps.length ? (group.stop?.at ?? finished ?? new Date(group.steps.at(-1)!.at)).getTime() - group.steps[0].at.getTime() : 0;
+          return <div key={group.attempt} className={`run-attempt${stopped ? ' run-attempt-stopped' : ''}`}>
+            <div className="run-attempt-head"><span>Attempt {group.attempt}</span>
+              {stopped ? <span className="run-attempt-warn">Stopped after {duration(span / 1000)}</span> : group.opened ? <span className="run-attempt-ok">Opened PR in {duration(span / 1000)}</span> : null}</div>
+            <ol>{group.steps.map(step => {
+              const expanded = !stopped && openKey === step.key;
+              const active = run.status === 'inspecting' && step === latestStep && (progressKinds.has(step.kind) || step.kind === 'step');
+              const panelId = `run-${run.id}-step-${step.key}`;
+              const marker = <span aria-hidden="true" className={`run-marker run-marker-${active ? 'wait' : step.kind === 'stopped' ? 'stop' : step.tone}`}>{active || step.tone === 'wait' ? <span className="ui-dot"/> : step.kind === 'stopped' ? <span className="run-stop-square"/> : step.tone === 'error' ? <Cross/> : step.tone === 'pr' ? <Branch/> : <Check/>}</span>;
+              const when = <span className="run-step-time">{time(step.at)}{step.seconds !== null && ` · ${duration(step.seconds)}`}</span>;
+              if (stopped) return <li key={step.key} className="run-step-compact">
+                {marker}
+                <span className="run-step-title">{step.kind === 'stopped' ? `Stopped by user — retried as Attempt ${group.attempt + 1}` : step.title}</span>{when}
+              </li>;
+              return <li key={step.key}>
+                <button type="button" className="run-step-toggle" aria-expanded={expanded} aria-controls={panelId}
+                  onClick={() => setSelection({ latestKey, openKey: expanded ? null : step.key })}>
+                  {marker}
+                  <span className="run-step-title">{step.title}{active && <span className="sr-only"> in progress</span>}</span>
+                  {when}
+                  <svg className="run-step-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+                </button>
+                <div className="run-step-body" id={panelId} hidden={!expanded}>{expanded && <StepBody step={step}/>}</div>
+              </li>;
+            })}</ol>
+          </div>;
+        })}</div> : <p className="run-step-note">Waiting for worker activity.</p>}
         <details className="run-raw"><summary><span className="when-closed">Show raw log</span><span className="when-open">Hide raw log</span> ({run.events.length} events)</summary>
           <ol>{run.events.map(event => <li key={event.id}><strong>{event.kind}</strong> <span>Attempt {event.attempt} · {new Date(event.created_at).toLocaleString()}</span><pre>{event.message}</pre></li>)}</ol>
         </details>
