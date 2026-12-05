@@ -74,3 +74,13 @@ test('agent receives bounded workflow results as data alongside the issue', asyn
   } };
   await runAgent(client, idle, issue, async () => {}, 'test/model', { name: 'Triage', config: 'Review verification.' }, upstream);
 });
+
+test('agent asks for a regression test and manifest only when the run has feedback', async () => {
+  const prompts: string[] = [];
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => { prompts.push(text(messages[0])); return stop('Done.'); } };
+  await runAgent(client, idle, { title: 'Fix' });
+  await runAgent(client, idle, { title: 'Fix', _eniloo_feedback: { run: '1', notes: 'Crashes on empty input', source_url: 'unknown', commit: 'unknown' } });
+  assert.doesNotMatch(prompts[0], /regression test/);
+  assert.match(prompts[1], /regression test/);
+  assert.match(prompts[1], /\/tmp\/eniloo-proposal\.json/);
+});

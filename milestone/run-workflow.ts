@@ -2,6 +2,7 @@ import { Sandbox as E2BSandbox } from 'e2b';
 import { SIEClient } from '@superlinked/sie-sdk';
 import { checkout, WORKSPACE } from './checkout.ts';
 import { runAgent } from './agent.ts';
+import { captureProposal } from './proposals.ts';
 import { autoMergeIssueMatches, enableAutoMerge, publish } from './publish.ts';
 import { executeWorkflow, outputExcerpt, replayRegression } from './workflow-runner.ts';
 import { dig, errorField, errorMessage, type CommandSandbox, type Job, type Pool, type Sandbox } from './shared.ts';
@@ -127,6 +128,7 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
         }
         const summary = await runAgent(client, sandbox, issue, message => event('progress', message), model, step, upstream);
         await event('agent', summary);
+        if (issue._eniloo_feedback) await captureProposal(sandbox, pool, job, event);
         return summary;
       },
       async check(step) {

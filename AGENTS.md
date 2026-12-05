@@ -68,3 +68,7 @@ Do not include long logs.
 # Eniloop
 
 - Do not use Android emulators for verification on this project. This overrides any global emulator verification rule.
+
+## Feedback loop design
+
+- Read `docs/feedback-loop.md` before working on feedback, proposals, replay, approval or rules. A proposal always has a rule change and has a regression test only for bug feedback. Only proposals with a test need a passing replay before approval.

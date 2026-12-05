@@ -41,6 +41,7 @@ export async function getRuns(userId: string, repository: string, review?: { id:
     r.issue_snapshot->'_eniloo_feedback'->>'notes' AS feedback_notes,
     r.issue_snapshot->'_eniloo_feedback'->>'source_url' AS feedback_url,
     r.issue_snapshot->'_eniloo_feedback'->>'commit' AS feedback_commit,
+    r.issue_snapshot->'_eniloo_feedback'->'review'->'excerpts' AS feedback_excerpts,
     CASE WHEN r.status='awaiting_approval' THEN (SELECT workflow_checkpoint->>'approval' FROM jobs WHERE run_id=r.id) END AS approval_step,
     COALESCE((SELECT json_agg(json_build_object('id', e.id::text, 'attempt', e.attempt, 'kind', e.kind, 'message', e.message, 'created_at', e.created_at) ORDER BY e.id)
       FROM run_events e WHERE e.run_id=r.id), '[]'::json) AS events
@@ -49,7 +50,13 @@ export async function getRuns(userId: string, repository: string, review?: { id:
       (r.id=$3 AND r.issue_snapshot->>'_eniloo_repository_id'=$4
         AND EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='approval'))
     ) ORDER BY r.id DESC`, [userId, repository, review?.id ?? null, review ? String(review.repositoryId) : null]);
-  return result.rows as { id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; feedback_url: string | null; feedback_commit: string | null; approval_step: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
+  return result.rows as { id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; feedback_url: string | null; feedback_commit: string | null; feedback_excerpts: unknown; approval_step: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
+}
+
+// Callers must first load the run through getRuns so access control applies.
+export async function getProposals(runId: string) {
+  const result = await pool.query('SELECT version, test_path, test_code, test_command, rationale, created_at FROM regression_proposals WHERE run_id=$1 ORDER BY version DESC', [runId]);
+  return result.rows as { version: number; test_path: string; test_code: string; test_command: string; rationale: string; created_at: Date }[];
 }
 
 export async function stopRun(userId: string, runId: string) {
