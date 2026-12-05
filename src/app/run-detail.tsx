@@ -1,31 +1,44 @@
-import type { ReactNode } from 'react';
-import { Card, Page, StatusPill, type Tone } from '../components/ui';
+import { useState, type ReactNode } from 'react';
+import { Button, Card, Page, StatusPill, type Tone } from '../components/ui';
 import { isPullRequestUrl, threadState } from '../lib/threads';
 import type { ExecutionRun as Run } from '../lib/execution-data';
 import { formatRunLogs } from '../lib/run-logs';
 import { parseUnifiedDiff } from '../lib/unified-diff';
 import { CopyRunLogs } from './copy-run-logs';
 type RunEvent = Run['events'][number];
-type Step = { key: string; title: string; tone: 'ok' | 'error' | 'pr' | 'wait'; at: Date; seconds: number | null; events: RunEvent[] };
+type Step = { key: string; kind: string; title: string; tone: 'ok' | 'error' | 'pr' | 'wait'; at: Date; seconds: number | null; events: RunEvent[] };
 
 const titles: Record<string, string> = {
   progress: 'Inspected repository', plan: 'Wrote implementation plan', agent: 'Ran coding agent', diff: 'Produced diff', pull_request: 'Opened pull request',
   check: 'Ran verification', replay: 'Replay verdict', rules: 'Applied approved rules', approval: 'Approval requested', approved: 'Approved', rejected: 'Rejected',
   step: 'Workflow step', error: 'Error', stopped: 'Stopped', steer: 'Instruction added',
+  sandbox: 'Sandbox setup', agent_progress: 'Coding agent activity', publish: 'Publishing changes',
+};
+const progressKinds = new Set(['progress', 'sandbox', 'agent_progress', 'publish']);
+const legacyProgressKinds: Record<string, string> = {
+  'Creating an offline sandbox and checking out the pinned commit.': 'sandbox',
+  'Running the SIE coding agent in the sandbox.': 'agent_progress',
+  'Reduced earlier agent context to fit the model.': 'agent_progress',
+  'Updating the pull request branch.': 'publish',
+  'Publishing a branch and opening a pull request.': 'publish',
 };
 const hidden = new Set(['step_id', 'steer_ready', 'handoff']);
 const time = (date: Date) => new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const duration = (seconds: number) => seconds >= 60 ? `${Math.floor(seconds / 60)}m ${String(Math.round(seconds % 60)).padStart(2, '0')}s` : `${Math.round(seconds)}s`;
 const statusTone = (tone: string): Tone => tone === 'success' ? 'success' : tone === 'danger' ? 'danger' : 'neutral';
 
-/** Consecutive events of one kind form a single step. */
+/** Consecutive progress notes in the same phase and attempt form a single step. */
 export function groupSteps(events: RunEvent[], finishedAt?: Date): Step[] {
   const steps: Step[] = [];
   for (const event of events.filter(item => !hidden.has(item.kind))) {
+    const kind = event.kind === 'progress' ? legacyProgressKinds[event.message] ?? event.kind : event.kind;
     const last = steps.at(-1);
-    if (last && last.events[0].kind === event.kind && event.kind === 'progress') { last.events.push(event); continue; }
+    if (last?.kind === kind && last.events[0].attempt === event.attempt && progressKinds.has(kind)) {
+      last.events.push(event);
+      continue;
+    }
     steps.push({
-      key: event.id, title: titles[event.kind] ?? event.kind, at: new Date(event.created_at), seconds: null, events: [event],
+      key: event.id, kind, title: titles[kind] ?? kind, at: new Date(event.created_at), seconds: null, events: [event],
       tone: event.kind === 'error' || event.kind === 'rejected' ? 'error' : event.kind === 'pull_request' ? 'pr' : event.kind === 'approval' ? 'wait' : 'ok',
     });
   }
@@ -72,13 +85,20 @@ function Changes({ files }: { files: ReturnType<typeof parseUnifiedDiff> }) {
   </section>;
 }
 
-export function RunDetail({ run, extras, actions, details }: { run: Run; extras?: ReactNode; actions?: ReactNode; details?: { label: string; value: ReactNode }[] }) {
+export function RunDetail({ run, extras, actions, details, onRefresh, refreshing, refreshFailed }: {
+  run: Run; extras?: ReactNode; actions?: ReactNode; details?: { label: string; value: ReactNode }[];
+  onRefresh: () => void; refreshing: boolean; refreshFailed: boolean;
+}) {
   const state = threadState(run);
   const live = ['queued', 'inspecting', 'awaiting_approval'].includes(run.status);
   const last = run.events.at(-1);
   const created = new Date(run.created_at);
   const finished = live || !last ? undefined : new Date(last.created_at);
   const steps = groupSteps(run.events, finished);
+  const latestStep = steps.at(-1);
+  const latestKey = latestStep?.key;
+  const [selection, setSelection] = useState<{ latestKey: string | undefined; openKey: string | null }>();
+  const openKey = selection && selection.latestKey === latestKey ? selection.openKey : latestKey;
   const pr = run.events.findLast(event => event.kind === 'pull_request' && isPullRequestUrl(event.message));
   const diff = run.events.findLast(event => event.kind === 'diff');
   const diffs = diff ? parseUnifiedDiff(diff.message) : [];
@@ -86,7 +106,7 @@ export function RunDetail({ run, extras, actions, details }: { run: Run; extras?
   const attempt = run.events.reduce((max, event) => Math.max(max, event.attempt), 1);
   const logs = formatRunLogs(run.events);
   const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : '—';
-  const inspected = run.events.filter(event => event.kind === 'progress').length;
+  const progressNotes = run.events.filter(event => progressKinds.has(event.kind)).length;
   const meta = [run.issue_number === null ? 'Task' : `Issue #${run.issue_number}`, run.model, `Started ${created.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, finished && `Took ${took}`].filter(Boolean);
   return <Page>
     <div className="run-head">
@@ -98,7 +118,7 @@ export function RunDetail({ run, extras, actions, details }: { run: Run; extras?
       <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!run.events.length}/>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
     </div>
     <dl className="run-stats">
-      <div><dt>Progress notes</dt><dd>{inspected}</dd></div>
+      <div><dt>Progress notes</dt><dd>{progressNotes}</dd></div>
       <div><dt>Lines changed</dt><dd>{diffs.length} file{diffs.length === 1 ? '' : 's'} <span className="run-add">+{added}</span> <span className="run-del">−{removed}</span></dd></div>
       <div><dt>Steps</dt><dd>{steps.length}</dd></div>
       <div><dt>Duration</dt><dd>{took}</dd></div>
@@ -107,12 +127,29 @@ export function RunDetail({ run, extras, actions, details }: { run: Run; extras?
     {extras}
     <div className="run-columns">
       <section className="run-timeline" aria-label="Timeline">
-        <div className="run-timeline-head"><h2>Timeline</h2><span className="run-live"><span className="ui-dot"/>{live ? 'Running · updates automatically' : 'Finished · live updates off'}</span></div>
-        {steps.length ? <ol>{steps.map(step => <li key={step.key}>
-          <span className={`run-marker run-marker-${step.tone}`}>{step.tone === 'error' ? <Cross/> : step.tone === 'pr' ? <Branch/> : <Check/>}</span>
-          <div><div className="run-step-title">{step.title}</div><StepBody step={step}/></div>
-          <span className="run-step-time">{time(step.at)}{step.seconds !== null && ` · ${duration(step.seconds)}`}</span>
-        </li>)}</ol> : <p className="run-step-note">Waiting for worker activity.</p>}
+        <div className="run-timeline-head">
+          <h2>Timeline</h2>
+          <div className="run-timeline-actions">
+            <span className="run-live"><span className="ui-dot"/>{live ? 'Updates automatically' : 'Finished'}</span>
+            <Button size="sm" onClick={onRefresh} disabled={refreshing}>{refreshing ? 'Refreshing…' : 'Refresh'}</Button>
+          </div>
+        </div>
+        {refreshFailed && <p className="run-step-note" role="alert">Unable to refresh the timeline. Try again.</p>}
+        {steps.length ? <ol>{steps.map(step => {
+          const expanded = openKey === step.key;
+          const active = run.status === 'inspecting' && step === latestStep && (progressKinds.has(step.kind) || step.kind === 'step');
+          const panelId = `run-${run.id}-step-${step.key}`;
+          return <li key={step.key}>
+            <button type="button" className="run-step-toggle" aria-expanded={expanded} aria-controls={panelId}
+              onClick={() => setSelection({ latestKey, openKey: expanded ? null : step.key })}>
+              <span aria-hidden="true" className={`run-marker run-marker-${active ? 'wait' : step.tone}`}>{active || step.tone === 'wait' ? <span className="ui-dot"/> : step.tone === 'error' ? <Cross/> : step.tone === 'pr' ? <Branch/> : <Check/>}</span>
+              <span className="run-step-title">{step.title}{active && <span className="sr-only"> in progress</span>}</span>
+              <span className="run-step-time">{time(step.at)}{step.seconds !== null && ` · ${duration(step.seconds)}`}</span>
+              <svg className="run-step-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+            </button>
+            <div className="run-step-body" id={panelId} hidden={!expanded}>{expanded && <StepBody step={step}/>}</div>
+          </li>;
+        })}</ol> : <p className="run-step-note">Waiting for worker activity.</p>}
         <details className="run-raw"><summary><span className="when-closed">Show raw log</span><span className="when-open">Hide raw log</span> ({run.events.length} events)</summary>
           <ol>{run.events.map(event => <li key={event.id}><strong>{event.kind}</strong> <span>Attempt {event.attempt} · {new Date(event.created_at).toLocaleString()}</span><pre>{event.message}</pre></li>)}</ol>
         </details>

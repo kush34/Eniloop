@@ -133,7 +133,7 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
         if (upstream.length) {
           await event('handoff', `Inputs for ${step.name} · ${upstream.length} earlier results\n\n${JSON.stringify(upstream, null, 2)}`);
         }
-        const summary = await runAgent(client, sandbox, issue, message => event('progress', message), model, step, upstream, rules);
+        const summary = await runAgent(client, sandbox, issue, message => event('agent_progress', message), model, step, upstream, rules);
         await event('agent', summary);
         if (issue._eniloo_feedback) await captureProposal(sandbox, pool, job, event);
         return summary;

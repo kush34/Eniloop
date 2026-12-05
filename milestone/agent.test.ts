@@ -39,14 +39,14 @@ test('agent executes sandbox commands and returns the model result', async () =>
   let calls = 0;
   const client = { chatCompletions: async ({ messages, model }: ChatRequest) => {
     assert.equal(model, 'test/code-model');
-    if (calls++ === 0) return shell('{"command":"npm test"}');
+    if (calls++ === 0) return shell('{"command":"npm test","description":"Run unit tests"}');
     assert.match(text(messages.at(-1)), /passed/);
     return stop('Fixed; tests passed.');
   } };
   const sandbox: CommandSandbox = { commands: { run: async (cmd, opts) => { assert.equal(cmd, 'npm test'); assert.equal(opts?.cwd, WORKSPACE); return { exitCode: 0, stdout: 'passed' }; } } };
   const notices: string[] = [];
   assert.equal(await runAgent(client, sandbox, { title: 'Fix' }, message => notices.push(message)), 'Fixed; tests passed.');
-  assert.deepEqual(notices, []);
+  assert.deepEqual(notices, ['Waiting for SIE · turn 1', 'Sandbox · Run unit tests', 'Sandbox command exited with code 0.', 'Waiting for SIE · turn 2']);
 });
 
 test('agent rejects malformed tool calls before execution', async () => {

@@ -106,6 +106,7 @@ export function ExecutionsView() {
   const { cache, store, revision, refresh, setLastHref } = useExecutionCache();
   const { refresh: refreshHome } = useHomeCache();
   const [failedId, setFailedId] = useState<string | null>();
+  const [refreshingId, setRefreshingId] = useState<string>();
   const detail = runId ? cache.details.get(runId)?.data : undefined;
   const list = cache.list?.data;
   const latest = useRef(cache);
@@ -144,6 +145,7 @@ export function ExecutionsView() {
         if (!controller.signal.aborted) setFailedId(runId);
       } finally {
         pending = false;
+        if (!controller.signal.aborted && runId) setRefreshingId(id => id === runId ? undefined : id);
       }
     }
     setFailedId(undefined);
@@ -172,7 +174,8 @@ export function ExecutionsView() {
   const body = () => {
     if (runId && detail && workspace) {
       const { run } = detail;
-      return <RunDetail key={run.id} run={run}
+      return <RunDetail key={run.id} run={run} refreshing={refreshingId === run.id} refreshFailed={failed}
+        onRefresh={() => { setRefreshingId(run.id); refresh(); }}
         details={[
           { label: 'Repository', value: workspace.repository.name },
           ...(run.issue_number !== null ? [{ label: 'Issue', value: `#${run.issue_number}` }] : []),
