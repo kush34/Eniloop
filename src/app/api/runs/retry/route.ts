@@ -11,10 +11,10 @@ export async function POST(request: NextRequest) {
     if (!session?.token || !session.userId || request.headers.get('origin') !== origin) return new NextResponse('Forbidden', { status: 403 });
     const form = await request.formData();
     if (!equal(form.get('csrf'), session.csrf)) return new NextResponse('Forbidden', { status: 403 });
-    const id = form.get('run'), attempt = form.get('attempt');
-    if (typeof id !== 'string' || !/^[1-9]\d{0,17}$/.test(id) || typeof attempt !== 'string' ||
-        !/^\d{1,10}$/.test(attempt) || Number(attempt) >= 2147483647) return new NextResponse('Invalid retry request.', { status: 400 });
-    if (!await retryRun(session.userId, id, Number(attempt))) return new NextResponse('Execution is no longer available to retry.', { status: 409 });
+    const id = form.get('run'), finishedAt = form.get('finished_at');
+    if (typeof id !== 'string' || !/^[1-9]\d{0,17}$/.test(id) || typeof finishedAt !== 'string' ||
+        !/^\d{1,13}(\.\d{1,6})?$/.test(finishedAt)) return new NextResponse('Invalid retry request.', { status: 400 });
+    if (!await retryRun(session.userId, id, finishedAt)) return new NextResponse('Execution is no longer available to retry.', { status: 409 });
     scheduleQueuedRun(id, after);
     return NextResponse.json({ queued: true });
   } catch {

@@ -181,7 +181,7 @@ export function ExecutionsView() {
           { label: 'Created', value: new Date(run.created_at).toLocaleString() },
         ]}
         actions={<>
-          {run.retry_attempt != null && workspace.csrf && <RetryRun key={run.retry_attempt} id={run.id} attempt={run.retry_attempt} csrf={workspace.csrf} onChanged={refreshRun}/>}
+          {run.retry_finished_at && workspace.csrf && <RetryRun key={run.retry_finished_at} id={run.id} finishedAt={run.retry_finished_at} csrf={workspace.csrf} onChanged={refreshRun}/>}
           {run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) && <Link className="ui-btn ui-btn-secondary ui-btn-md" href={`/feedback/${run.id}`}>Give feedback</Link>}
         </>}
         extras={<RunExtras detail={detail} proposal={proposal} queued={queued} workspace={workspace} onChanged={refreshRun}/>}/>;

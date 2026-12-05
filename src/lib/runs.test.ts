@@ -21,13 +21,14 @@ test('retry adds one clean attempt to the same failed run and rejects duplicate 
       VALUES ($1,1,3,now(),'{"patch":"old changes"}') RETURNING id`, [runId]);
     await pool.query("INSERT INTO job_attempts (job_id,attempt,status,finished_at) VALUES ($1,1,'failed',now())", [job.rows[0].id]);
     await pool.query("INSERT INTO run_events (run_id,attempt,kind,message) VALUES ($1,1,'error','Checkout failed.')", [runId]);
-    assert.equal((await getThreadRun(owner, repo, runId)).retry_attempt, 1);
-    assert.equal(await retryRun('another-user', runId, 1), false);
-    const retries = await Promise.all([retryRun(owner, runId, 1), retryRun(owner, runId, 1)]);
+    const firstFailure = (await getThreadRun(owner, repo, runId)).retry_finished_at;
+    assert.ok(firstFailure);
+    assert.equal(await retryRun('another-user', runId, firstFailure), false);
+    const retries = await Promise.all([retryRun(owner, runId, firstFailure), retryRun(owner, runId, firstFailure)]);
     assert.equal(retries.filter(Boolean).length, 1);
     const queued = await getThreadRun(owner, repo, runId);
     assert.equal(queued.status, 'queued');
-    assert.equal(queued.retry_attempt, null);
+    assert.equal(queued.retry_finished_at, null);
     assert.equal(queued.events[0].message, 'Checkout failed.');
 
     const claimed = await claimJob(pool, runId);
@@ -40,13 +41,14 @@ test('retry adds one clean attempt to the same failed run and rejects duplicate 
     assert.equal(claimed.workflow_checkpoint, null);
     assert.equal(await claimJob(pool, runId), undefined);
     await finish(pool, claimed, 'failed');
-    assert.equal((await getThreadRun(owner, repo, runId)).retry_attempt, 2);
-    assert.equal(await retryRun(owner, runId, 1), false);
-    assert.equal(await retryRun(owner, runId, 2), true);
+    const nextFailure = (await getThreadRun(owner, repo, runId)).retry_finished_at;
+    assert.ok(nextFailure);
+    assert.equal(await retryRun(owner, runId, firstFailure), false);
+    assert.equal(await retryRun(owner, runId, nextFailure), true);
     const next = await claimJob(pool, runId);
     assert.ok(next);
     await finish(pool, next, 'completed');
-    assert.equal(await retryRun(owner, runId, 3), false);
+    assert.equal((await getThreadRun(owner, repo, runId)).retry_finished_at, null);
   } finally {
     if (id) {
       await pool.query('DELETE FROM run_events WHERE run_id=$1', [id]);
@@ -58,7 +60,7 @@ test('retry adds one clean attempt to the same failed run and rejects duplicate 
   }
 });
 
-test('stop revokes a run lease only for its owner and prevents retry', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+test('only the owner can stop or retry a run, and stopping blocks automatic retries', { skip: !process.env.TEST_DATABASE_URL }, async () => {
   if (process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL) throw new Error('The test and application database must match.');
   const pool = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
   const key = randomUUID(), owner = `test-${key}`;
@@ -76,6 +78,19 @@ test('stop revokes a run lease only for its owner and prevents retry', { skip: !
     assert.equal(result.rows[0].attempt_status, 'stopped');
     assert.equal(result.rows[0].lease_token, null);
     assert.ok(result.rows[0].finished_at);
+    assert.equal(await claimJob(pool, id), undefined);
+
+    const repo = { id: 7, name: 'test/repo', installation: 3 };
+    const firstStop = (await getThreadRun(owner, repo, id)).retry_finished_at;
+    assert.ok(firstStop);
+    assert.equal(await retryRun('another-user', id, firstStop), false);
+    assert.equal(await retryRun(owner, id, firstStop), true);
+    assert.equal(await stopRun(owner, id), true);
+    const secondStop = (await getThreadRun(owner, repo, id)).retry_finished_at;
+    assert.ok(secondStop);
+    assert.equal(await retryRun(owner, id, firstStop), false);
+    assert.equal(await retryRun(owner, id, secondStop), true);
+    assert.ok(await claimJob(pool, id));
   } finally {
     if (id) {
       await pool.query('DELETE FROM run_events WHERE run_id=$1', [id]);
