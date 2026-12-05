@@ -214,8 +214,7 @@ button.composer-select-trigger:hover { background: var(--surface-2); }
 .workflow-side .workflow-inspector { position: static; width: auto; max-height: none; margin: 0; padding: var(--space-4); border: 0; border-radius: 0; box-shadow: none; background: none; }
 .workflow-side .workflow-assistant { position: static; flex: 1; width: auto; min-height: 0; border: 0; box-shadow: none; display: flex; flex-direction: column; background: none; }
 .workflow-side .workflow-assistant-head { display: none; }
-.workflow-assistant-form > div { border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-2); }
-.workflow-suggestion { text-align: left; height: auto; padding: 10px var(--space-3); border-radius: var(--radius-md); background: none; font-weight: 400; line-height: 1.45; }
+.workflow-editor .workflow-suggestion { text-align: left; height: auto; padding: 10px var(--space-3); border-radius: var(--radius-md); background: none; font-weight: 400; line-height: 1.45; }
 
 /* Loops list */
 .loops-list { max-width: var(--page-max); margin: 0 auto; padding: var(--space-6); }

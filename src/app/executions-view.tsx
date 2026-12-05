@@ -1,12 +1,13 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { Button, EmptyState, FilterChips, Notice, Page, PageHeader, StatusPill, Table, type Tone } from '../components/ui';
+import { Button, EmptyState, FilterChips, Notice, Page, PageHeader, StatusPill, type Tone } from '../components/ui';
 import { threadState } from '../lib/threads';
 import type { getProposals, getRuns } from '../lib/runs';
 import type { Issue, Repository, Session } from '../lib/github';
 import { RunFeedback } from './run-feedback';
 import { StopRun } from './stop-run';
 import { NewRunButton } from './new-run-button';
+import { PagedTable } from '../components/pagination';
 
 type Run = Awaited<ReturnType<typeof getRuns>>[number];
 const filters = [
@@ -44,14 +45,14 @@ export function ExecutionsList({ error, selected, session, workflowFilter, issue
     <FilterChips label="Filter runs" items={filters.map(item => ({ label: item.label, count: runs.filter(item.match).length, href: base(item.id), active: item.id === active.id }))}/>
     {runsError ? <Notice tone="danger" role="alert">Unable to load runs. Refresh to try again.</Notice>
       : !shown.length ? <EmptyState title={runs.length ? 'No matching runs' : 'No runs yet'}>{runs.length ? 'Try another filter or search.' : 'Start a run from an open issue below.'}</EmptyState>
-      : <Table label="Runs"><thead><tr><th scope="col">Run</th><th scope="col">Issue</th><th scope="col">Workflow</th><th scope="col">Status</th><th scope="col" className="ui-num">Started</th></tr></thead>
-        <tbody>{shown.map(run => { const state = threadState(run); return <tr className="execution-row" key={run.id}>
+      : <PagedTable key={`${active.id}:${search}`} label="Runs" head={<thead><tr><th scope="col">Run</th><th scope="col">Issue</th><th scope="col">Workflow</th><th scope="col">Status</th><th scope="col" className="ui-num">Started</th></tr></thead>}
+        rows={shown.map(run => { const state = threadState(run); return <tr className="execution-row" key={run.id}>
           <td><Link className="run-link" href={`/?tab=executions&run=${run.id}`}>#{run.id}</Link></td>
           <td>{run.issue_number === null ? <span className="muted">{run.title || 'Task'}</span> : <>#{run.issue_number} <span className="muted">{run.title}</span></>}</td>
           <td className="muted">{run.workflow_name ? `${run.workflow_name} · v${run.workflow_version}` : 'Default'}</td>
           <td><StatusPill tone={tone(state.tone)}>{state.label}</StatusPill></td>
-          <td className="ui-num">{when(run.created_at)}</td></tr>; })}</tbody></Table>}
-    <p className="ui-footnote">Showing {shown.length} of {runs.length} · updates automatically</p>
+          <td className="ui-num">{when(run.created_at)}</td></tr>; })}/>}
+    <p className="ui-footnote">Updates automatically</p>
     {!workflowFilter && <details id="new-run" className="ui-card exec-new" open={!!issueError || undefined}><summary>New run</summary>
       {issueError ? <Notice tone="danger" role="alert">{issueError}</Notice> : issues.length ? <form method="post" action="/api/runs">
         <input type="hidden" name="csrf" value={session.csrf}/><input type="hidden" name="repository" value={selected.id}/><input type="hidden" name="request_key" value={requestKey}/>
