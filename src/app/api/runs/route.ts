@@ -43,14 +43,18 @@ export async function POST(request: NextRequest) {
     const source = sourceRequested ? (await workflowRunSources(session.userId, repo, String(sourceRun)))[0] : undefined;
     if (sourceRequested && !source) return fail('connection', 'The source execution is unavailable.', 404);
     const { issue, sha } = await snapshotIssue(repo, source?.number ?? Number(issueValue), session.token, !!source);
-    let feedback: { run: string; notes: string; review?: Awaited<ReturnType<typeof reviewFeedback>> } | undefined;
+    let feedback: { run: string; notes: string; source_url: string; commit: string; review?: Awaited<ReturnType<typeof reviewFeedback>> } | undefined;
     if (source) {
       const text = String(notes).trim();
+      let review: Awaited<ReturnType<typeof reviewFeedback>>;
       try {
-        feedback = { run: source.id, notes: text, review: await reviewFeedback(repo, text, session.token) };
+        review = await reviewFeedback(repo, text, session.token);
       } catch {
-        return fail('failed', 'Unable to read the GitHub review. Check the link and repository access, or paste the feedback text.', 422);
+        return fail('failed', 'Unable to read the GitHub link. Check it and repository access, or paste the feedback text.', 422);
       }
+      // A commit only counts as affected when the feedback is on the source run's own pull request.
+      const ownPull = !!review?.pull && review.pull.toLowerCase() === source.pull_request?.toLowerCase();
+      feedback = { run: source.id, notes: text, source_url: review?.url ?? 'unknown', commit: ownPull ? review!.commit : 'unknown', review };
     }
     const snapshot = feedback ? { ...issue, _eniloo_feedback: feedback } : issue;
     const id = await enqueueRun(session.userId, repo, snapshot, sha, requestKey, model, workflow);

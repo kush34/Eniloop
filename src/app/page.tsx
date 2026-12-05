@@ -76,6 +76,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ q
       {selectedRun.feedback_run && <div className="workflow-feedback">
         <p>Continues <Link href={`/?tab=executions&run=${selectedRun.feedback_run}`}>run #{selectedRun.feedback_run}</Link>.</p>
         {selectedRun.feedback_notes && <p>{selectedRun.feedback_notes}</p>}
+        {selectedRun.feedback_commit && <p className="muted">Source: {selectedRun.feedback_url?.startsWith('https://github.com/') ? <a href={selectedRun.feedback_url}>{selectedRun.feedback_url}</a> : 'unknown'} · Affected commit: {/^[0-9a-f]{40}$/.test(selectedRun.feedback_commit) ? <code>{selectedRun.feedback_commit.slice(0, 7)}</code> : 'unknown'}</p>}
       </div>}
       {queued === selectedRun.id && <p className="success">Run #{queued} submitted.</p>}
       {selectedRun.approval_step && !canApprove && <p className="notice">Share this execution link with a repository maintainer for approval.</p>}
