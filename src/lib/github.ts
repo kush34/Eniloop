@@ -121,6 +121,64 @@ export async function canReviewRepository(repo: Repository, token: string) {
   return details.id === repo.id && (details.permissions?.admin === true || details.permissions?.maintain === true);
 }
 
+export type PullRequestCheck = {
+  name: string;
+  status: 'queued' | 'running' | 'passed' | 'failed';
+  duration: number | null;
+  url?: string;
+};
+export type PullRequestView = {
+  number: number;
+  state: 'open' | 'closed' | 'merged';
+  headSha: string;
+  mergeable: boolean;
+  checks: PullRequestCheck[];
+};
+
+export async function pullRequestView(repo: Repository, pullUrl: string, token: string): Promise<PullRequestView | null> {
+  const prefix = `https://github.com/${repo.name}/pull/`;
+  if (!pullUrl.startsWith(prefix)) return null;
+  const number = pullUrl.slice(prefix.length);
+  if (!/^[1-9]\d*$/.test(number)) return null;
+  const pr = await github(`/repos/${repo.name}/pulls/${number}`, token);
+  if (pr.number !== Number(number) || pr.base?.repo?.id !== repo.id || pr.head?.repo?.id !== repo.id ||
+      typeof pr.head?.sha !== 'string' || !/^[0-9a-f]{40}$/.test(pr.head.sha)) return null;
+  const headSha = pr.head.sha;
+  const [runs, combined] = await Promise.all([
+    github(`/repos/${repo.name}/commits/${headSha}/check-runs?per_page=100`, token),
+    github(`/repos/${repo.name}/commits/${headSha}/status`, token),
+  ]);
+  const checks = new Map<string, PullRequestCheck>();
+  if (Array.isArray(runs.check_runs)) for (const check of runs.check_runs) {
+    if (typeof check.name !== 'string') continue;
+    const status = check.status === 'completed' ? (check.conclusion === 'success' || check.conclusion === 'neutral' || check.conclusion === 'skipped' ? 'passed' : 'failed') : check.status === 'in_progress' ? 'running' : 'queued';
+    const started = typeof check.started_at === 'string' ? Date.parse(check.started_at) : NaN;
+    const completed = typeof check.completed_at === 'string' ? Date.parse(check.completed_at) : NaN;
+    checks.set(check.name, {
+      name: check.name,
+      status,
+      duration: Number.isFinite(started) ? Math.max(0, (Number.isFinite(completed) ? completed : Date.now()) - started) / 1000 : null,
+      url: typeof check.details_url === 'string' ? check.details_url : typeof check.html_url === 'string' ? check.html_url : undefined,
+    });
+  }
+  if (Array.isArray(combined.statuses)) for (const check of combined.statuses) {
+    if (typeof check.context !== 'string') continue;
+    if (!checks.has(check.context)) checks.set(check.context, {
+      name: check.context,
+      status: check.state === 'success' ? 'passed' : check.state === 'failure' || check.state === 'error' ? 'failed' : 'running',
+      duration: null,
+      url: typeof check.target_url === 'string' ? check.target_url : undefined,
+    });
+  }
+  return {
+    number: Number(number),
+    state: pr.merged === true ? 'merged' : pr.state === 'closed' ? 'closed' : 'open',
+    headSha,
+    mergeable: pr.mergeable === true && pr.mergeable_state === 'clean',
+    checks: [...checks.values()],
+  };
+}
+
 type ReviewMessage = { body?: string | null; path?: string; line?: number | null; pull_request_url?: string; issue_url?: string; commit_id?: string | null; original_commit_id?: string | null };
 const sha = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value) ? value : 'unknown';
 

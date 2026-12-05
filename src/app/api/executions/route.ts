@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getConnection } from '../../../lib/connections';
-import { canReviewRepository, config, getSession, openIssues, repositories, type Repository } from '../../../lib/github';
+import { canReviewRepository, config, getSession, openIssues, pullRequestView, repositories, type Repository } from '../../../lib/github';
 import { getProposals, getRuns, getThreadRun, getThreadRuns } from '../../../lib/runs';
 import type { ExecutionDetail, ExecutionIssues, ExecutionResponse } from '../../../lib/execution-data';
 
@@ -18,13 +18,16 @@ async function issueOptions(repository: Repository, token: string): Promise<Exec
 async function runDetail(repository: Repository, userId: string, token: string, id: string): Promise<ExecutionDetail | null> {
   if (!validRunId.test(id)) return null;
   let run = await getThreadRun(userId, repository, id);
-  const canApprove = !run || run.approval_step || run.feedback_run
-    ? await canReviewRepository(repository, token).catch(() => false)
-    : false;
+  const canReview = await canReviewRepository(repository, token).catch(() => false);
+  const canApprove = !run || run.approval_step || run.feedback_run ? canReview : false;
   if (!run && canApprove) [run] = await getRuns(userId, repository.name, { id, repositoryId: repository.id });
   if (!run) return null;
   const proposals = run.feedback_run ? await getProposals(run.id).catch(() => null) : [];
+  const pullUrl = run.events.findLast(event => event.kind === 'pull_request' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(event.message))?.message;
+  const pullRequest = pullUrl ? await pullRequestView(repository, pullUrl, token).catch(() => null) : null;
   return { run: { ...run, created_at: run.created_at.toISOString() }, canApprove,
+    canMerge: canReview,
+    pullRequest,
     proposals: proposals?.map(item => ({ ...item, created_at: item.created_at.toISOString() })) ?? null };
 }
 

@@ -114,6 +114,13 @@ header .crumb-current { color: var(--text); }
 .run-details > div { display: grid; grid-template-columns: 90px 1fr; gap: var(--space-4); }
 .run-details dt { color: var(--muted); }
 .run-details dd { margin: 0; overflow-wrap: anywhere; }
+.run-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.run-checks li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: var(--text-sm); }
+.run-checks li > span:last-child { color: var(--muted); text-align: right; }
+.run-check-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--muted); }
+.run-check-passed { background: var(--success); }
+.run-check-failed { background: var(--danger); }
+.run-check-running { background: var(--primary); }
 @media (max-width: 700px) { .run-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .run-step-toggle { grid-template-columns: 28px minmax(0, 1fr) 14px; row-gap: 0; } .run-step-time { grid-column: 2; grid-row: 2; } .run-step-chevron { grid-column: 3; grid-row: 1; } }
 
 /* Executions */
