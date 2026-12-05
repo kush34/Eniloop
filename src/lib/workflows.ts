@@ -6,7 +6,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const fields = "id::text, version, definition";
 type Row = { id: string; version: number; definition: Workflow };
 const fromRow = ({ id, version, definition }: Row): SavedWorkflow => ({ ...definition, id, version });
-export { workflowId } from './workflow-identifiers';
+export { workflowId } from './workflow-identifiers.ts';
 export const workflowVersion = /^[1-9]\d{0,8}$/;
 
 export async function listWorkflows(owner: string) {

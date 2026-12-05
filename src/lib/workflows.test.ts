@@ -86,7 +86,7 @@ test('workflow versions stay pinned through a durable, single-use approval', { s
     const [completed] = await getRuns(owner, repo.name);
     assert.equal(completed.status, 'completed');
     assert.equal(completed.workflow_version, '1');
-    assert.deepEqual(completed.events.map(event => event.kind), ['approval', 'approved']);
+    assert.deepEqual(completed.events.map(event => event.kind), ['step_id', 'step_id', 'approval', 'approved']);
   } finally {
     process.env.DATABASE_URL = database;
     if (savedKey === undefined) delete process.env.CREDENTIAL_ENCRYPTION_KEY;
