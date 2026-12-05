@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isPullRequestUrl, threadState } from '../lib/threads';
 import type { HomeResponse, HomeRun } from '../lib/home-data';
 import type { ThreadMessage } from '../lib/thread-chat';
+import { isFresh, pollInterval } from '../lib/view-cache';
 import { CompletionNotifications } from './completion-notifications';
 import { Composer } from './composer';
 import { StopRun } from './stop-run';
@@ -15,6 +16,7 @@ import { homeHref, NewThreadLink, useHomeCache } from './thread-navigation';
 import { WorkflowProgress } from './workflow-progress';
 import { ThreadSteer } from './thread-steer';
 import { ThreadChat } from './thread-chat';
+import { ExecutionLink, useExecutionCache } from './execution-cache';
 
 const startErrors: Record<string, string> = {
   connection: 'Your repository connection changed. Check it in Connectors, then try again.',
@@ -70,7 +72,7 @@ function Thread({ run, csrf, queued, threadKey, repository, composer, chat, defa
   return <div className="thread-chat">
     <div className="thread-header">
       <div><h1>{run.title || 'Task'}</h1><p>Run #{run.id}{run.issue_number !== null && ` · Issue #${run.issue_number}`} · <span className={`thread-status tone-${state.tone}`}>{state.label}</span></p></div>
-      <div className="thread-actions"><Link className="button secondary" href={`/?tab=executions&run=${run.id}`}>Inspect execution</Link>{run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) && <Link href={`/feedback/${run.id}`}>Give feedback</Link>}<NewThreadLink>New thread</NewThreadLink></div>
+      <div className="thread-actions"><ExecutionLink className="button secondary" href={`/?tab=executions&run=${run.id}`}>Inspect execution</ExecutionLink>{run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) && <Link href={`/feedback/${run.id}`}>Give feedback</Link>}<NewThreadLink>New thread</NewThreadLink></div>
     </div>
     <ThreadActions id={threadKey} naturallySettled={state.group === 'settled'}/>
     {queued && run.status === 'queued' && <p className="success" role="status">Run #{run.id} queued. This thread updates as the worker reports progress.</p>}
@@ -81,7 +83,6 @@ function Thread({ run, csrf, queued, threadKey, repository, composer, chat, defa
   </div>;
 }
 
-const pollInterval = 10_000;
 const composerLifetime = 30_000;
 const validId = /^[1-9]\d{0,17}$/;
 const activeStatuses = ['queued', 'inspecting', 'awaiting_approval'];
@@ -99,13 +100,15 @@ export function HomeView() {
   const runId = chatId ? null : params.get('run');
   const key = chatId ? `chat-${chatId}` : runId ?? undefined;
   const { cache, revision, setLastHref, store, storeComposer, storeExchange, refresh } = useHomeCache();
-  const { list, workspace, status } = cache;
-  const detail = key ? cache.details.get(key) : undefined;
-  const [result, setResult] = useState<{ key?: string; missing?: boolean; error?: boolean }>({});
-  const previous = useRef<{ revision: number } | null>(null);
-  const scope = useRef(workspace?.scope);
+  const { workspace, status } = cache;
+  const list = cache.list?.data;
+  const detail = key ? cache.details.get(key)?.data : undefined;
+  const [result, setResult] = useState<{ key?: string; error?: boolean }>({});
+  const latest = useRef(cache);
+  const { refresh: refreshExecutions } = useExecutionCache();
+  const refreshRun = () => { refresh(); refreshExecutions(); };
 
-  useEffect(() => { scope.current = workspace?.scope; }, [workspace?.scope]);
+  useEffect(() => { latest.current = cache; }, [cache]);
   useEffect(() => {
     const href = chatId ? `${homeHref}&chat=${encodeURIComponent(chatId)}`
       : runId && validId.test(runId) ? `${homeHref}&run=${encodeURIComponent(runId)}` : homeHref;
@@ -115,19 +118,34 @@ export function HomeView() {
   useEffect(() => {
     const controller = new AbortController();
     let pending = false;
-    const load = async (includeList: boolean) => {
+    const load = async () => {
       if (pending) return;
+      const current = latest.current;
+      const entry = key ? current.details.get(key) : undefined;
+      // An empty chat needs a current server read before sending its opening prompt.
+      const needsDetail = key && (!isFresh(entry, revision) || (entry?.data?.kind === 'chat' && !entry.data.messages.length));
+      const needsList = !isFresh(current.list, revision);
+      if (!needsDetail && !needsList) return;
       pending = true;
+      const read = { revision, readAt: Date.now() };
       const query = new URLSearchParams();
-      if (scope.current) query.set('scope', scope.current);
-      if (includeList) query.set('list', '1');
+      if (current.workspace) query.set('scope', current.workspace.scope);
+      if (needsList) query.set('list', '1');
       if (chatId) query.set('chat', chatId);
       if (runId) query.set('run', runId);
       try {
         const data = await requestHome(query, controller.signal);
         if (controller.signal.aborted) return;
-        store(data, key);
-        setResult({ key, missing: data.status === 'ready' && data.detail === null });
+        store(data, key, read);
+        if (data.status === 'ready' && !data.list && data.workspace.csrf !== current.workspace?.csrf) {
+          query.delete('chat');
+          query.delete('run');
+          query.set('list', '1');
+          const workspaceData = await requestHome(query, controller.signal);
+          if (controller.signal.aborted) return;
+          store(workspaceData, undefined, read);
+        }
+        setResult({ key });
       } catch {
         if (!controller.signal.aborted) setResult({ key, error: true });
       } finally {
@@ -135,9 +153,8 @@ export function HomeView() {
       }
     };
     setResult({});
-    void load(!previous.current || previous.current.revision !== revision);
-    previous.current = { revision };
-    const poll = () => { if (document.visibilityState === 'visible') void load(true); };
+    void load();
+    const poll = () => { if (document.visibilityState === 'visible') void load(); };
     const timer = window.setInterval(poll, pollInterval);
     document.addEventListener('visibilitychange', poll);
     return () => {
@@ -204,14 +221,18 @@ export function HomeView() {
       const { run, messages } = detail;
       const issue = options?.issues.some(item => item.number === run.issue_number) ? String(run.issue_number) : undefined;
       return <Thread key={key} run={run} csrf={workspace.csrf} repository={workspace.repository.name} threadKey={`${workspace.scope}:${run.id}`}
-        queued={params.get('queued') === run.id} defaultModel={workspace.defaultModel} refresh={refresh}
+        queued={params.get('queued') === run.id} defaultModel={workspace.defaultModel} refresh={refreshRun}
         composer={<div className="thread-steer"><p>Start another run</p>{composer(issue)}</div>}
         chat={<ThreadChat endpoint={`/api/runs/${run.id}/chat`} title="Ask about this run" suggestions={['Why did this run fail?', 'What changed in this run?', 'Summarize the agent’s progress']} csrf={workspace.csrf} initial={messages} onChanged={refreshMessages}/>}/>;
     }
     if (key) {
       if (failed) return <div className="thread-chat"><p className="notice" role="alert">Unable to load this thread.</p>{retry}</div>;
-      if (result.key === key && result.missing) return <div className="thread-chat"><h1>{chatId ? 'Chat' : 'Thread'} not found</h1><p>This thread is not part of your connected repository.</p><NewThreadLink>New thread</NewThreadLink></div>;
-      return <div className="thread-chat" role="status" aria-busy="true" aria-label="Loading thread"><div className="skeleton skeleton-title"/><div className="skeleton skeleton-line"/><div className="skeleton skeleton-composer"/></div>;
+      if (detail === null) return <div className="thread-chat"><h1>{chatId ? 'Chat' : 'Thread'} not found</h1><p>This thread is not part of your connected repository.</p><NewThreadLink>New thread</NewThreadLink></div>;
+      const summary = list.threads.find(thread => thread.id === key);
+      return <div className="thread-chat">
+        {summary && <div className="thread-header"><div><h1>{summary.title}</h1><p>{summary.chat ? 'Chat' : `Run #${key}`} · <span className={`thread-status tone-${summary.tone}`}>{summary.label}</span></p></div><NewThreadLink>New thread</NewThreadLink></div>}
+        <div role="status" aria-busy="true" aria-label="Loading thread">{!summary && <div className="skeleton skeleton-title"/>}<div className="skeleton skeleton-line"/><div className="skeleton skeleton-composer"/></div>
+      </div>;
     }
     const error = params.get('error');
     return <Intro description="Chat with a model, or tag an open GitHub issue to start the agent.">

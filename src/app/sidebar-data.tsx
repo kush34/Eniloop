@@ -5,7 +5,7 @@ import { attentionRunIds } from '../lib/runs';
 import { Sidebar } from './sidebar';
 
 /** Sidebar with the connected repository, signed-in user and threads needing attention. Falls back to a plain sidebar when any of that is unavailable. */
-export async function AppSidebar({ activeTab }: { activeTab: string }) {
+export async function AppSidebar({ activeTab }: { activeTab?: string }) {
   try {
     config();
     const session = await getSession((await cookies()).get('eniloo')?.value);

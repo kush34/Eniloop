@@ -1,12 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Button, EmptyState, FilterChips, Notice, Page, PageHeader, StatusPill, type Tone } from '../components/ui';
 import { threadState } from '../lib/threads';
 import { executionsHref, type ExecutionDetail, type ExecutionIssues, type ExecutionResponse, type ExecutionSummary, type ExecutionWorkspace } from '../lib/execution-data';
 import { workflowId } from '../lib/workflow-identifiers';
+import { isFresh, pollInterval } from '../lib/view-cache';
 import { RunFeedback } from './run-feedback';
 import { StopRun } from './stop-run';
 import { NewRunButton } from './new-run-button';
@@ -14,8 +15,9 @@ import { PagedTable } from '../components/pagination';
 import { RunDetail } from './run-detail';
 import { WorkspaceHeader } from './sidebar';
 import { ExecutionForm, ExecutionLink, navigateExecution, useExecutionCache } from './execution-cache';
+import { useHomeCache } from './thread-navigation';
 
-const pollInterval = 10_000;
+const issuesLifetime = 30_000;
 const filters = [
   { id: 'all', label: 'All', match: () => true },
   { id: 'running', label: 'Running', match: (run: ExecutionSummary) => ['queued', 'inspecting', 'awaiting_approval'].includes(run.status) },
@@ -101,39 +103,49 @@ export function ExecutionsView() {
   const statusFilter = params.get('status') ?? undefined;
   const query = params.get('q') ?? undefined;
   const { cache, store, revision, refresh, setLastHref } = useExecutionCache();
-  const [result, setResult] = useState<{ id: string | null; missing?: boolean; error?: boolean }>();
-  const detail = runId ? cache.details.get(runId) : undefined;
+  const { refresh: refreshHome } = useHomeCache();
+  const [failedId, setFailedId] = useState<string | null>();
+  const detail = runId ? cache.details.get(runId)?.data : undefined;
+  const list = cache.list?.data;
+  const latest = useRef(cache);
+  const refreshRun = () => { refresh(); refreshHome(); };
   const includeIssues = !runId && !workflowFilter;
   const remember = new URLSearchParams(params);
   remember.delete('queued');
   remember.set('tab', 'executions');
   const lastHref = `/?${remember}`;
 
+  useEffect(() => { latest.current = cache; }, [cache]);
   useEffect(() => { setLastHref(lastHref); }, [lastHref, setLastHref]);
 
   useEffect(() => {
     const controller = new AbortController();
-    let pending = false, reads = 0;
+    let pending = false;
     async function load() {
       if (pending) return;
+      const current = latest.current;
+      const entry = runId ? current.details.get(runId) : current.list;
+      const needsIssues = includeIssues && !isFresh(current.options, revision, issuesLifetime);
+      if (isFresh(entry, revision) && !needsIssues) return;
       pending = true;
+      const read = { revision, readAt: Date.now() };
       const request = new URLSearchParams();
       if (runId) request.set('run', runId);
-      if (includeIssues && reads++ % 3 === 0) request.set('issues', '1');
+      if (needsIssues) request.set('issues', '1');
       try {
         const response = await fetch(`/api/executions?${request}`, { cache: 'no-store', signal: controller.signal });
         if (!response.ok) throw new Error('Unable to load executions.');
         const data: ExecutionResponse = await response.json();
         if (controller.signal.aborted) return;
-        store(data, runId);
-        setResult({ id: runId, missing: data.status === 'ready' && data.detail === null });
+        store(data, runId, read);
+        setFailedId(undefined);
       } catch {
-        if (!controller.signal.aborted) setResult({ id: runId, error: true });
+        if (!controller.signal.aborted) setFailedId(runId);
       } finally {
         pending = false;
       }
     }
-    setResult(undefined);
+    setFailedId(undefined);
     void load();
     const poll = () => { if (document.visibilityState === 'visible') void load(); };
     const timer = window.setInterval(poll, pollInterval);
@@ -154,7 +166,8 @@ export function ExecutionsView() {
   }, [loadedRun]);
 
   const workspace = cache.workspace;
-  const failed = result?.id === runId && result.error;
+  const failed = failedId === runId;
+  const summary = runId ? list?.find(run => run.id === runId) : undefined;
   const body = () => {
     if (runId && detail && workspace) {
       const { run } = detail;
@@ -167,17 +180,21 @@ export function ExecutionsView() {
           { label: 'Created', value: new Date(run.created_at).toLocaleString() },
         ]}
         actions={run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) ? <Link className="ui-btn ui-btn-secondary ui-btn-md" href={`/feedback/${run.id}`}>Give feedback</Link> : undefined}
-        extras={<RunExtras detail={detail} proposal={proposal} queued={queued} workspace={workspace} onChanged={refresh}/>}/>;
+        extras={<RunExtras detail={detail} proposal={proposal} queued={queued} workspace={workspace} onChanged={refreshRun}/>}/>;
     }
-    if (!runId && workspace && cache.list) return <ExecutionsList workspace={workspace} workflowFilter={workflowFilter} options={cache.options}
-      runs={workflowFilter ? cache.list.filter(run => run.workflow_id === workflowFilter) : cache.list} queued={queued} statusFilter={statusFilter} query={query}/>;
+    if (!runId && workspace && list) return <ExecutionsList workspace={workspace} workflowFilter={workflowFilter} options={cache.options?.data}
+      runs={workflowFilter ? list.filter(run => run.workflow_id === workflowFilter) : list} queued={queued} statusFilter={statusFilter} query={query}/>;
     if (failed) return <Page><Notice tone="danger" role="alert">Unable to load {runId ? 'the run' : 'executions'}. Try again.</Notice><Button onClick={refresh}>Retry</Button></Page>;
-    if (runId && (cache.status === 'disconnected' || (result?.id === runId && result.missing))) {
+    if (runId && (cache.status === 'disconnected' || detail === null)) {
       return <Page><PageHeader title="Run unavailable" description="This run could not be found in your connected repository."/></Page>;
     }
     if (cache.status === 'disconnected') return <Page><PageHeader title="Executions" description="Start a run and follow its progress."/>
       <EmptyState title="No repository connected" action={<Link className="ui-btn ui-btn-primary ui-btn-md" href="/?tab=connectors">Open Connectors</Link>}>Connect a repository to start an execution.</EmptyState></Page>;
-    return <Page><div role="status" aria-busy="true" aria-label={runId ? 'Loading run' : 'Loading executions'}><div className="skeleton skeleton-title"/><div className="skeleton skeleton-line"/></div></Page>;
+    const state = summary && threadState({ status: summary.status, events: summary.has_pull_request ? [{ kind: 'pull_request' }] : [] });
+    return <Page>
+      {summary && state && <PageHeader title={summary.title || 'Task'} description={`Run #${summary.id}`} actions={<StatusPill tone={tone(state.tone)}>{state.label}</StatusPill>}/>}
+      <div role="status" aria-busy="true" aria-label={runId ? 'Loading run' : 'Loading executions'}>{!summary && <div className="skeleton skeleton-title"/>}<div className="skeleton skeleton-line"/></div>
+    </Page>;
   };
   return <><WorkspaceHeader activeTab="Executions" detail={loadedRun ? `Run #${loadedRun}` : undefined}/>{body()}</>;
 }

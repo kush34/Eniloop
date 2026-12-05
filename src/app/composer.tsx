@@ -8,13 +8,14 @@ import { Button, GitHubIcon, ProviderLogo } from '../components/ui';
 import type { IssueSummary } from '../lib/github';
 import { ModelPicker } from '../components/model-picker';
 import { useExecutionCache } from './execution-cache';
-import { navigateThread, useHomeCache } from './thread-navigation';
+import { useHomeCache } from './thread-navigation';
+import { navigateWorkspace } from './workspace-navigation';
 
 type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string };
 
 export function Composer({ models, defaultModel, csrf, repository, repositories, issues, files = [], defaultIssue = '' }: Props) {
   const { refresh, reset } = useHomeCache();
-  const { reset: resetExecutions } = useExecutionCache();
+  const { refresh: refreshExecutions, reset: resetExecutions } = useExecutionCache();
   const request = useRef<{ prompt: string; model: string; key: string } | null>(null);
   const [model, setModel] = useState(models.includes(defaultModel) ? defaultModel : models[0] ?? '');
   const [pending, setPending] = useState(false);
@@ -58,8 +59,9 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
       const destination = new URL(response.url);
       if (destination.origin !== window.location.origin) throw new Error();
       request.current = null;
-      if (window.location.search === search) navigateThread(destination.pathname + destination.search);
+      if (window.location.search === search) navigateWorkspace(destination.pathname + destination.search);
       refresh();
+      refreshExecutions();
     } catch { setError('Unable to start the loop. Please try again.'); }
     finally { setPending(false); }
   }
@@ -71,7 +73,7 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
       const response = await fetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf, repository: repository.id, model, prompt }) });
       if (!response.ok) throw new Error(response.status >= 500 ? 'Unable to start the chat. Please try again.' : await response.text());
       const { id } = await response.json();
-      if (window.location.search === search) navigateThread(`/?tab=home&chat=${encodeURIComponent(id)}`);
+      if (window.location.search === search) navigateWorkspace(`/?tab=home&chat=${encodeURIComponent(id)}`);
       refresh();
     } catch (failure) { setValue(prompt); setError(failure instanceof Error && failure.message ? failure.message : 'Unable to start the chat. Please try again.'); }
     finally { setPending(false); }

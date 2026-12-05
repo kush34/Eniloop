@@ -1,12 +1,11 @@
 'use client';
 
-import Link from 'next/link';
-
 import { useEffect, useState, type ReactNode } from 'react';
 import { matchesThread, threadHref, type ThreadSummary } from '../lib/threads';
 import { Icon } from './sidebar';
 import { ThreadActions, useDispositions } from './thread-preferences';
-import { navigateThread, NewThreadLink } from './thread-navigation';
+import { NewThreadLink } from './thread-navigation';
+import { WorkspaceLink } from './workspace-navigation';
 import { StatusPill } from '../components/ui';
 
 type Fold = 'working' | 'settled' | 'snoozed';
@@ -14,11 +13,11 @@ const storageKey = 'eniloo-thread-folds';
 
 function ThreadCard({ thread, repository, active, scope, naturallySettled }: { thread: ThreadSummary; repository: string; active: boolean; scope: string; naturallySettled: boolean }) {
   const href = threadHref(thread);
-  return <div className="thread-card-wrap"><Link className="thread-card" href={href} onNavigate={event => { event.preventDefault(); if (!active) navigateThread(href); }} aria-current={active ? 'page' : undefined} title={thread.title}>
+  return <div className="thread-card-wrap"><WorkspaceLink className="thread-card" href={href} aria-current={active ? 'page' : undefined} title={thread.title}>
     <span className="thread-row thread-row-top"><span className="thread-repo">{repository}{thread.issue !== null && ` · #${thread.issue}`}</span><span className="thread-age">{thread.age}</span></span>
     <strong className="thread-title">{thread.title}</strong>
     <span className="thread-row"><span className="thread-repo">{thread.chat ? 'Chat' : `Run #${thread.id}`}</span><StatusPill tone={thread.tone === 'success' ? 'success' : thread.tone === 'danger' ? 'danger' : 'neutral'}>{thread.label}</StatusPill></span>
-  </Link><ThreadActions id={`${scope}:${thread.id}`} naturallySettled={naturallySettled} compact/></div>;
+  </WorkspaceLink><ThreadActions id={`${scope}:${thread.id}`} naturallySettled={naturallySettled} compact/></div>;
 }
 
 // `message` replaces the list when there is nothing to show yet (signed out, not connected, load error).
@@ -75,6 +74,6 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
       </>}
     </div>
     {children}
-    <div className="thread-footer">{['Settings', 'Executions', 'Tickets'].map(name => <Link key={name} href={`/?tab=${name.toLowerCase()}`} aria-label={name} title={name}><Icon name={name}/></Link>)}</div>
+    <div className="thread-footer">{['Settings', 'Executions', 'Tickets'].map(name => <WorkspaceLink key={name} href={`/?tab=${name.toLowerCase()}`} aria-label={name} title={name}><Icon name={name}/></WorkspaceLink>)}</div>
   </section>;
 }
