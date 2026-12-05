@@ -12,7 +12,7 @@ const soon: { name: string; text: string; mono?: boolean }[] = [
   { name: 'Sentry', text: 'Start runs from new errors', mono: true },
 ];
 
-export function ConnectorsView({ error, session, repos, selected, manageUrl }: { error?: string; session: Session | null; repos: Repository[]; selected?: Repository; manageUrl: string }) {
+export function ConnectorsView({ error, session, repos, selected, installUrl, manageUrl }: { error?: string; session: Session | null; repos: Repository[]; selected?: Repository; installUrl?: string; manageUrl?: string }) {
   const signedIn = !!session?.token;
   return <Page>
     <PageHeader title="Connectors" description="Bring tickets, code and review feedback into the same loop."/>
@@ -20,11 +20,12 @@ export function ConnectorsView({ error, session, repos, selected, manageUrl }: {
     <Card className="connector-github">
       <div className="connector-github-head">
         <div className="connector-id"><IconTile size="lg"><BrandMark slug="github" mono size={22}/></IconTile>
-          <div><h2>GitHub {signedIn && <StatusPill solid tone="success">Connected</StatusPill>}</h2>
+          <div><h2>GitHub {selected && <StatusPill solid tone="success">Connected</StatusPill>}</h2>
             <p>{signedIn ? `Signed in as ${session.user} · needs contents and pull request write access` : 'Connect a repository to your workspace.'}</p></div></div>
         <div className="connector-actions">
           {signedIn ? <>
-            <a href={manageUrl} target="_blank" rel="noreferrer">Manage repository access ↗</a>
+            {manageUrl ? <a href={manageUrl} target="_blank" rel="noreferrer">Manage repository access ↗</a>
+              : installUrl && <ButtonLink variant="primary" href={installUrl} external>Install GitHub App ↗</ButtonLink>}
             <form method="post" action="/api/auth/logout"><input type="hidden" name="csrf" value={session.csrf}/><Button type="submit">Sign out</Button></form></>
             : <ButtonLink variant="primary" href="/api/auth/login">Sign in with GitHub ↗</ButtonLink>}
         </div>
@@ -34,7 +35,7 @@ export function ConnectorsView({ error, session, repos, selected, manageUrl }: {
         <label htmlFor="repository">Repository</label>
         <div className="row"><select id="repository" name="repository" defaultValue={selected ? String(selected.id) : ''}><option value="" disabled>Select a repository</option>{repos.map(r => <option key={`${r.installation}-${r.id}`} value={r.id}>{r.name}</option>)}</select><Button type="submit" variant="primary">Connect</Button></div>
         <span>{selected ? `Active repository: ${selected.name} · change to switch` : 'Choose the repository runs should use.'}</span>
-      </form> : <Notice>No repositories available. Install the app and grant repository access.</Notice>)}
+      </form> : installUrl && <Notice>Install the GitHub App and grant access to the repositories you want to connect. Then <a href="/?tab=connectors">refresh repositories</a>.</Notice>)}
     </Card>
     <section><h2 className="ui-section-title">Coming soon</h2>
       <div className="connector-grid">{soon.map(item => <div className="connector-soon" key={item.name}>

@@ -9,7 +9,7 @@ import { Loops } from './loops';
 import { ExecutionsView } from './executions-view';
 import { ConnectorsView } from './connectors-view';
 import { Page, PageHeader } from '../components/ui';
-import { config, getSession, repositories, type Session, type Repository } from '../lib/github';
+import { config, getSession, githubAppInstallUrl, repositories, type Session, type Repository } from '../lib/github';
 export const dynamic = 'force-dynamic';
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Settings'];
 export default async function Home({ searchParams }: { searchParams: Promise<{ tab?: string; workflow?: string; version?: string }> }) {
@@ -33,21 +33,22 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
   </SidebarProvider>;
 
   const connectors = activeTab === 'Connectors';
-  let error: string | undefined, repos: Repository[] = [], session: Session | null = null;
+  let error: string | undefined, installUrl: string | undefined, repos: Repository[] = [], session: Session | null = null;
   if (connectors) {
     try {
-      config();
+      const { appSlug } = config();
       session = await getSession((await cookies()).get('eniloo')?.value);
       if (session?.token && session.userId) {
         repos = await repositories(session.token);
         session.selected = await getConnection(session.userId);
+        installUrl = githubAppInstallUrl(appSlug);
       }
     } catch (err) { error = err instanceof Error ? err.message : 'Unable to load GitHub.'; }
   }
   const saved = session?.selected;
   const selected = saved && repos.find(r => r.id === saved.id && r.installation === saved.installation && r.name === saved.name);
   const body = activeTab === 'Settings' ? <div className="panel"><SidebarSettings/></div>
-    : connectors ? <ConnectorsView error={error} session={session} repos={repos} selected={selected || undefined} manageUrl={(selected ?? repos[0])?.manageUrl ?? `https://github.com/apps/${process.env.GITHUB_APP_SLUG}/installations/new`}/>
+    : connectors ? <ConnectorsView error={error} session={session} repos={repos} selected={selected || undefined} installUrl={installUrl} manageUrl={(selected ?? repos[0])?.manageUrl}/>
       : <Page><PageHeader title={activeTab} description="Coming soon."/></Page>;
   return <SidebarProvider initialMode={initialMode}>
     <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>

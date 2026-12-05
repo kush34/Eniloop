@@ -1,7 +1,15 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import pg from 'pg';
-import { equal, feedbackPullHead, getSession, putSession, deleteSession, reviewFeedback } from './github.ts';
+import { equal, feedbackPullHead, getSession, githubAppInstallUrl, putSession, deleteSession, reviewFeedback } from './github.ts';
+
+test('GitHub App slugs and links produce the same installation URL', () => {
+  const install = 'https://github.com/apps/eniloo-dev/installations/new';
+  for (const app of ['eniloo-dev', ' github.com/apps/eniloo-dev  ', 'https://github.com/apps/eniloo-dev/', install]) {
+    assert.equal(githubAppInstallUrl(app), install);
+  }
+  assert.throws(() => githubAppInstallUrl('https://example.com/apps/eniloo-dev'), /GITHUB_APP_SLUG/);
+});
 
 test('feedback pins the reviewed PR head and rejects a head from another repository', async t => {
   const repo = { id: 7, name: 'example/project', installation: 3 };
