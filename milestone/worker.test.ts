@@ -3,8 +3,8 @@ import { strict as assert } from 'node:assert';
 import type { ChatMessage } from '@superlinked/sie-sdk';
 import type { ChatClient, ChatReply } from './agent.ts';
 import { dig, type HttpFetch, type IssueSnapshot } from './shared.ts';
-import { fakeDb, reply } from './test-support.ts';
-import { credential, generatePlan, plan, rankFiles, renewLease, sandboxSmokeTest, type Scorer, type TreeItem } from './worker.ts';
+import { fakeDb, fakePool, reply } from './test-support.ts';
+import { credential, generatePlan, plan, rankFiles, renewLease, sandboxSmokeTest, scheduleWorkerTick, type Scorer, type TreeItem } from './worker.ts';
 
 const stop = (content: string): ChatReply => ({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content } }] });
 const content = (message?: ChatMessage): string => typeof message?.content === 'string' ? message.content : '';
@@ -27,6 +27,19 @@ test('planning retries a truncated response with more output tokens', async () =
   } };
   assert.equal(await generatePlan({ title: 'Fix' }, [{ path: 'x', content: 'x'.repeat(5000) }], client), 'Plan');
   assert.deepEqual(limits, [2048, 4096]);
+});
+test('a persisted webhook delivery schedules one worker tick after acknowledgment', async () => {
+  const pool = fakePool(() => ({ rowCount: 0 }));
+  let scheduled: (() => void | Promise<void>) | undefined;
+  let runs = 0;
+  scheduleWorkerTick(pool, task => { scheduled = task; }, async runPool => {
+    assert.equal(runPool, pool);
+    runs++;
+  });
+  assert.equal(runs, 0);
+  assert.ok(scheduled);
+  await scheduled();
+  assert.equal(runs, 1);
 });
 test('lost lease triggers sandbox cancellation', async () => {
   let stopped = false;

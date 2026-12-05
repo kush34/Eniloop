@@ -272,6 +272,15 @@ export async function tick(pool: Pool): Promise<void> {
   if (job) await runJob(pool, job);
 }
 
+export type WorkerScheduler = (task: () => void | Promise<void>) => void;
+
+/** Schedule one worker pass only after a delivery has been persisted and the webhook can acknowledge it. */
+export function scheduleWorkerTick(pool: Pool, schedule: WorkerScheduler, run: (pool: Pool) => Promise<void> = tick): void {
+  schedule(() => run(pool).catch(error => {
+    console.error(`Webhook-triggered worker tick failed: ${errorMessage(error)}`);
+  }));
+}
+
 async function main(): Promise<void> {
   if (!process.env.DATABASE_URL || !process.env.CREDENTIAL_ENCRYPTION_KEY) throw new Error('DATABASE_URL and CREDENTIAL_ENCRYPTION_KEY are required.');
   await checkModels();

@@ -1,8 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { after } from 'next/server';
 import pg from 'pg';
 import { readWebhookBody, verifyWebhook } from '../../../../../milestone/webhook.ts';
+import { scheduleWorkerTick } from '../../../../../milestone/worker.ts';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const maxDuration = 300;
+export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
   const secret = process.env.GITHUB_WEBHOOK_SECRET;
@@ -28,6 +32,7 @@ export async function POST(request: NextRequest) {
       accepted = { kind: 'comment', repoId, name, installation, number, commentId: comment.id, body: comment.body, senderId: sender.id, senderLogin: sender.login, pullRequest: inline || !!payload.issue?.pull_request, ...(inline ? { inline: true, path: comment.path, line: comment.line ?? comment.original_line, hunk: typeof comment.diff_hunk === 'string' ? comment.diff_hunk.slice(-4000) : undefined } : {}) };
     }
     await pool.query('INSERT INTO github_deliveries (delivery_id, payload) VALUES ($1,$2::jsonb) ON CONFLICT (delivery_id) DO NOTHING', [delivery, JSON.stringify(accepted)]);
+    scheduleWorkerTick(pool, after);
     return new NextResponse(null, { status: 202 });
   } catch (error) {
     console.error('GitHub webhook could not persist delivery:', error instanceof Error ? error.message : 'unknown error');
