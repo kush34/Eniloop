@@ -1,80 +1,183 @@
+'use client';
+
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Button, EmptyState, FilterChips, Notice, Page, PageHeader, StatusPill, type Tone } from '../components/ui';
 import { threadState } from '../lib/threads';
-import type { getProposals, getRuns } from '../lib/runs';
-import type { Issue, Repository, Session } from '../lib/github';
+import { executionsHref, type ExecutionDetail, type ExecutionIssues, type ExecutionResponse, type ExecutionSummary, type ExecutionWorkspace } from '../lib/execution-data';
+import { workflowId } from '../lib/workflow-identifiers';
 import { RunFeedback } from './run-feedback';
 import { StopRun } from './stop-run';
 import { NewRunButton } from './new-run-button';
 import { PagedTable } from '../components/pagination';
+import { RunDetail } from './run-detail';
+import { WorkspaceHeader } from './sidebar';
+import { ExecutionForm, ExecutionLink, navigateExecution, useExecutionCache } from './execution-cache';
 
-type Run = Awaited<ReturnType<typeof getRuns>>[number];
+const pollInterval = 10_000;
 const filters = [
   { id: 'all', label: 'All', match: () => true },
-  { id: 'running', label: 'Running', match: (run: Run) => ['queued', 'inspecting', 'awaiting_approval'].includes(run.status) },
-  { id: 'pr', label: 'PR opened', match: (run: Run) => run.events.some(event => event.kind === 'pull_request') },
-  { id: 'failed', label: 'Failed', match: (run: Run) => run.status === 'failed' },
-  { id: 'stopped', label: 'Stopped', match: (run: Run) => run.status === 'stopped' },
+  { id: 'running', label: 'Running', match: (run: ExecutionSummary) => ['queued', 'inspecting', 'awaiting_approval'].includes(run.status) },
+  { id: 'pr', label: 'PR opened', match: (run: ExecutionSummary) => run.has_pull_request },
+  { id: 'failed', label: 'Failed', match: (run: ExecutionSummary) => run.status === 'failed' },
+  { id: 'stopped', label: 'Stopped', match: (run: ExecutionSummary) => run.status === 'stopped' },
 ];
 const tone = (value: string): Tone => value === 'success' ? 'success' : value === 'danger' ? 'danger' : 'neutral';
-const when = (date: Date) => {
+const when = (date: string) => {
   const value = new Date(date), today = new Date();
   const time = value.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   return value.toDateString() === today.toDateString() ? `Today, ${time}` : `${value.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
 };
 
-export function ExecutionsList({ error, selected, session, workflowFilter, issues, issueError, runs, runsError, queued, requestKey, statusFilter, query }: {
-  error?: string; selected?: Repository; session: Session | null; workflowFilter?: string; issues: Issue[]; issueError?: string; runs: Run[]; runsError: boolean; queued?: string; requestKey: string; statusFilter?: string; query?: string;
+function ExecutionsList({ workspace, workflowFilter, options, runs, queued, statusFilter, query }: {
+  workspace: ExecutionWorkspace; workflowFilter?: string; options?: ExecutionIssues; runs: ExecutionSummary[];
+  queued?: string; statusFilter?: string; query?: string;
 }) {
-  if (!selected || !session?.token) return <Page><PageHeader title="Executions" description="Start a run and follow its progress."/>
-    {error && <Notice tone="danger" role="alert">{error}</Notice>}
-    <EmptyState title="No repository connected" action={<Link className="ui-btn ui-btn-primary ui-btn-md" href="/?tab=connectors">Open Connectors</Link>}>Connect a repository to start an execution.</EmptyState></Page>;
+  const { repository, csrf } = workspace;
   const active = filters.find(item => item.id === statusFilter) ?? filters[0];
   const search = query?.trim().toLowerCase() ?? '';
   const shown = runs.filter(active.match).filter(run => !search || `#${run.id} ${run.title ?? ''} ${run.issue_number === null ? '' : `#${run.issue_number}`} ${run.workflow_name ?? ''}`.toLowerCase().includes(search));
-  const base = (id: string) => `/?tab=executions${workflowFilter ? `&workflow=${workflowFilter}` : ''}${id === 'all' ? '' : `&status=${id}`}${search ? `&q=${encodeURIComponent(search)}` : ''}`;
+  const base = (id: string, text: string) => `${executionsHref}${workflowFilter ? `&workflow=${workflowFilter}` : ''}${id === 'all' ? '' : `&status=${id}`}${text ? `&q=${encodeURIComponent(text)}` : ''}`;
   return <Page>
-    <PageHeader title="Executions" description={`Every agent run on ${selected.name}.`} actions={<>
-      <form className="ui-search" action="/" method="get" role="search"><input type="hidden" name="tab" value="executions"/>{workflowFilter && <input type="hidden" name="workflow" value={workflowFilter}/>}{statusFilter && <input type="hidden" name="status" value={statusFilter}/>}
+    <PageHeader title="Executions" description={`Every agent run on ${repository.name}.`} actions={<>
+      <form key={query} className="ui-search" role="search" onSubmit={event => {
+        event.preventDefault();
+        const text = new FormData(event.currentTarget).get('q');
+        navigateExecution(base(active.id, typeof text === 'string' ? text.trim() : ''));
+      }}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <input name="q" placeholder="Search runs" aria-label="Search runs" defaultValue={query}/></form>
       {!workflowFilter && <NewRunButton/>}</>}/>
-    {workflowFilter && <p className="muted"><Link href={`/?tab=loops&workflow=${workflowFilter}`}>Back to workflow</Link> · <Link href="/?tab=executions">All executions</Link></p>}
+    {workflowFilter && <p className="muted"><Link href={`/?tab=loops&workflow=${workflowFilter}`}>Back to workflow</Link> · <ExecutionLink href={executionsHref}>All executions</ExecutionLink></p>}
     {queued && /^\d+$/.test(queued) && <Notice tone="success">Run #{queued} submitted.</Notice>}
-    <FilterChips label="Filter runs" items={filters.map(item => ({ label: item.label, count: runs.filter(item.match).length, href: base(item.id), active: item.id === active.id }))}/>
-    {runsError ? <Notice tone="danger" role="alert">Unable to load runs. Refresh to try again.</Notice>
-      : !shown.length ? <EmptyState title={runs.length ? 'No matching runs' : 'No runs yet'}>{runs.length ? 'Try another filter or search.' : 'Start a run from an open issue below.'}</EmptyState>
+    <FilterChips label="Filter runs" navigate={navigateExecution} items={filters.map(item => ({ label: item.label, count: runs.filter(item.match).length, href: base(item.id, search), active: item.id === active.id }))}/>
+    {!shown.length ? <EmptyState title={runs.length ? 'No matching runs' : 'No runs yet'}>{runs.length ? 'Try another filter or search.' : 'Start a run from an open issue below.'}</EmptyState>
       : <PagedTable key={`${active.id}:${search}`} label="Runs" head={<thead><tr><th scope="col">Run</th><th scope="col">Issue</th><th scope="col">Workflow</th><th scope="col">Status</th><th scope="col" className="ui-num">Started</th></tr></thead>}
-        rows={shown.map(run => { const state = threadState(run); return <tr className="execution-row" key={run.id}>
-          <td><Link className="run-link" href={`/?tab=executions&run=${run.id}`}>#{run.id}</Link></td>
+        rows={shown.map(run => { const state = threadState({ status: run.status, events: run.has_pull_request ? [{ kind: 'pull_request' }] : [] }); return <tr className="execution-row" key={run.id}>
+          <td><ExecutionLink className="run-link" href={`${executionsHref}&run=${run.id}`}>#{run.id}</ExecutionLink></td>
           <td>{run.issue_number === null ? <span className="muted">{run.title || 'Task'}</span> : <>#{run.issue_number} <span className="muted">{run.title}</span></>}</td>
           <td className="muted">{run.workflow_name ? `${run.workflow_name} · v${run.workflow_version}` : 'Default'}</td>
           <td><StatusPill tone={tone(state.tone)}>{state.label}</StatusPill></td>
           <td className="ui-num">{when(run.created_at)}</td></tr>; })}/>}
     <p className="ui-footnote">Updates automatically</p>
-    {!workflowFilter && <details id="new-run" className="ui-card exec-new" open={!!issueError || undefined}><summary>New run</summary>
-      {issueError ? <Notice tone="danger" role="alert">{issueError}</Notice> : issues.length ? <form method="post" action="/api/runs">
-        <input type="hidden" name="csrf" value={session.csrf}/><input type="hidden" name="repository" value={selected.id}/><input type="hidden" name="request_key" value={requestKey}/>
-        <label htmlFor="issue">Open issue · {selected.name}</label>
-        <div className="row"><select id="issue" name="issue" defaultValue="" required><option value="" disabled>Select an issue</option>{issues.map(issue => <option key={issue.number} value={issue.number}>#{issue.number} {issue.title}</option>)}</select><Button type="submit" variant="primary">Start run</Button></div>
+    {!workflowFilter && <details id="new-run" className="ui-card exec-new" open={!!options?.error || undefined}><summary>New run</summary>
+      {!options ? <p role="status">Loading issues…</p> : options.error ? <Notice tone="danger" role="alert">{options.error}</Notice> : options.issues.length ? <ExecutionForm action="/api/runs" newRun>
+        <input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="repository" value={repository.id}/>
+        <label htmlFor="issue">Open issue · {repository.name}</label>
+        <div className="row"><select id="issue" name="issue" defaultValue="" required><option value="" disabled>Select an issue</option>{options.issues.map(issue => <option key={issue.number} value={issue.number}>#{issue.number} {issue.title}</option>)}</select><Button type="submit" variant="primary">Start run</Button></div>
         <p className="muted">Showing up to the first 100 open items. The worker runs an agent in an offline sandbox, then publishes a branch and opens a pull request.</p>
-      </form> : <p className="muted">No open issues found in the first 100 open items.</p>}
+      </ExecutionForm> : <p className="muted">No open issues found in the first 100 open items.</p>}
     </details>}
   </Page>;
 }
 
-export function RunExtras({ run, proposals, proposal, queued, canApprove, session }: { run: Run; proposals: Awaited<ReturnType<typeof getProposals>> | null; proposal?: string; queued?: string; canApprove: boolean; session: Session | null }): ReactNode {
+function RunExtras({ detail, proposal, queued, workspace, onChanged }: {
+  detail: ExecutionDetail; proposal?: string; queued?: string; workspace: ExecutionWorkspace; onChanged: () => void;
+}): ReactNode {
+  const { run, proposals, canApprove } = detail;
+  const { csrf, userId } = workspace;
   return <>
-    <RunFeedback run={run} proposals={proposals} selected={proposal} csrf={canApprove ? session?.csrf : undefined}/>
+    <RunFeedback run={run} proposals={proposals} selected={proposal} csrf={canApprove ? csrf : undefined}/>
     {queued === run.id && <Notice tone="success">Run #{queued} submitted.</Notice>}
     {run.approval_step && !canApprove && <Notice>Share this execution link with a repository maintainer for approval.</Notice>}
-    {run.approval_step && canApprove && session?.csrf && <form method="post" action="/api/runs/decision" className="ui-card workflow-approval">
+    {run.approval_step && canApprove && csrf && <ExecutionForm action="/api/runs/decision" className="ui-card workflow-approval">
       <h2>Awaiting approval</h2><p>{run.events.findLast(event => event.kind === 'approval')?.message}</p>
       <p className="muted">A repository maintainer can approve and resume this run or reject it.</p>
-      <input type="hidden" name="csrf" value={session.csrf}/><input type="hidden" name="run" value={run.id}/><input type="hidden" name="step" value={run.approval_step}/>
+      <input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="run" value={run.id}/><input type="hidden" name="step" value={run.approval_step}/>
       <div className="workflow-actions"><Button type="submit" variant="primary" name="decision" value="approve">Approve and resume</Button><Button type="submit" name="decision" value="reject">Reject</Button></div>
-    </form>}
-    {['queued', 'inspecting', 'awaiting_approval'].includes(run.status) && run.requester === session?.userId && session?.csrf && <StopRun id={run.id} csrf={session.csrf}/>}
+    </ExecutionForm>}
+    {['queued', 'inspecting', 'awaiting_approval'].includes(run.status) && run.requester === userId && csrf && <StopRun key={run.id} id={run.id} csrf={csrf} onChanged={onChanged}/>}
   </>;
+}
+
+export function ExecutionsView() {
+  const params = useSearchParams();
+  const runId = params.get('run') || null;
+  const workflow = params.get('workflow') ?? '';
+  const workflowFilter = workflowId.test(workflow) ? workflow : undefined;
+  const proposal = params.get('proposal') ?? undefined;
+  const queued = params.get('queued') ?? undefined;
+  const statusFilter = params.get('status') ?? undefined;
+  const query = params.get('q') ?? undefined;
+  const { cache, store, revision, refresh, setLastHref } = useExecutionCache();
+  const [result, setResult] = useState<{ id: string | null; missing?: boolean; error?: boolean }>();
+  const detail = runId ? cache.details.get(runId) : undefined;
+  const includeIssues = !runId && !workflowFilter;
+  const remember = new URLSearchParams(params);
+  remember.delete('queued');
+  remember.set('tab', 'executions');
+  const lastHref = `/?${remember}`;
+
+  useEffect(() => { setLastHref(lastHref); }, [lastHref, setLastHref]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let pending = false, reads = 0;
+    async function load() {
+      if (pending) return;
+      pending = true;
+      const request = new URLSearchParams();
+      if (runId) request.set('run', runId);
+      if (includeIssues && reads++ % 3 === 0) request.set('issues', '1');
+      try {
+        const response = await fetch(`/api/executions?${request}`, { cache: 'no-store', signal: controller.signal });
+        if (!response.ok) throw new Error('Unable to load executions.');
+        const data: ExecutionResponse = await response.json();
+        if (controller.signal.aborted) return;
+        store(data, runId);
+        setResult({ id: runId, missing: data.status === 'ready' && data.detail === null });
+      } catch {
+        if (!controller.signal.aborted) setResult({ id: runId, error: true });
+      } finally {
+        pending = false;
+      }
+    }
+    setResult(undefined);
+    void load();
+    const poll = () => { if (document.visibilityState === 'visible') void load(); };
+    const timer = window.setInterval(poll, pollInterval);
+    document.addEventListener('visibilitychange', poll);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', poll);
+    };
+  }, [runId, includeIssues, revision, store]);
+
+  const loadedRun = detail?.run.id;
+  useEffect(() => {
+    if (!loadedRun) return;
+    if (window.location.hash === '#proposal' || window.location.hash === '#linked-feedback') {
+      document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
+    }
+  }, [loadedRun]);
+
+  const workspace = cache.workspace;
+  const failed = result?.id === runId && result.error;
+  const body = () => {
+    if (runId && detail && workspace) {
+      const { run } = detail;
+      return <RunDetail key={run.id} run={run}
+        details={[
+          { label: 'Repository', value: workspace.repository.name },
+          ...(run.issue_number !== null ? [{ label: 'Issue', value: `#${run.issue_number}` }] : []),
+          ...(run.model ? [{ label: 'Model', value: run.model }] : []),
+          ...(run.workflow_id && run.requester === workspace.userId ? [{ label: 'Workflow', value: <Link href={`/?tab=loops&workflow=${run.workflow_id}&version=${run.workflow_version}`}>{run.workflow_name} · v{run.workflow_version}</Link> }] : []),
+          { label: 'Created', value: new Date(run.created_at).toLocaleString() },
+        ]}
+        actions={run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) ? <Link className="ui-btn ui-btn-secondary ui-btn-md" href={`/feedback/${run.id}`}>Give feedback</Link> : undefined}
+        extras={<RunExtras detail={detail} proposal={proposal} queued={queued} workspace={workspace} onChanged={refresh}/>}/>;
+    }
+    if (!runId && workspace && cache.list) return <ExecutionsList workspace={workspace} workflowFilter={workflowFilter} options={cache.options}
+      runs={workflowFilter ? cache.list.filter(run => run.workflow_id === workflowFilter) : cache.list} queued={queued} statusFilter={statusFilter} query={query}/>;
+    if (failed) return <Page><Notice tone="danger" role="alert">Unable to load {runId ? 'the run' : 'executions'}. Try again.</Notice><Button onClick={refresh}>Retry</Button></Page>;
+    if (runId && (cache.status === 'disconnected' || (result?.id === runId && result.missing))) {
+      return <Page><PageHeader title="Run unavailable" description="This run could not be found in your connected repository."/></Page>;
+    }
+    if (cache.status === 'disconnected') return <Page><PageHeader title="Executions" description="Start a run and follow its progress."/>
+      <EmptyState title="No repository connected" action={<Link className="ui-btn ui-btn-primary ui-btn-md" href="/?tab=connectors">Open Connectors</Link>}>Connect a repository to start an execution.</EmptyState></Page>;
+    return <Page><div role="status" aria-busy="true" aria-label={runId ? 'Loading run' : 'Loading executions'}><div className="skeleton skeleton-title"/><div className="skeleton skeleton-line"/></div></Page>;
+  };
+  return <><WorkspaceHeader activeTab="Executions" detail={loadedRun ? `Run #${loadedRun}` : undefined}/>{body()}</>;
 }

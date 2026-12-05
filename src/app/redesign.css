@@ -288,9 +288,9 @@ aside#main-sidebar { display: flex; flex-direction: column; gap: 2px; width: 232
 
 /* Tab navigation in flight: a progress bar along the top and the old page faded until the new one renders. */
 main[aria-busy="true"] > .content { opacity: .55; transition: opacity 150ms 100ms; pointer-events: none; }
-main[aria-busy="true"]::before { content: ""; position: fixed; z-index: 50; top: 0; left: 0; height: 2px; width: 100%; background: var(--accent); transform-origin: left; animation: tab-progress 2s cubic-bezier(.1, .7, .3, 1) forwards; }
+main[aria-busy="true"]::before { content: ""; position: fixed; z-index: 50; top: 0; left: 0; height: 2px; width: 100%; background: var(--accent); transform-origin: left; animation: tab-progress 2s cubic-bezier(.1, .7, .3, 1) 150ms both; }
 @keyframes tab-progress { from { transform: scaleX(0); } to { transform: scaleX(.85); } }
-@media (prefers-reduced-motion: reduce) { main[aria-busy="true"]::before { animation: none; transform: scaleX(.85); } }
+@media (prefers-reduced-motion: reduce) { main[aria-busy="true"]::before { animation-duration: 0s; } }
 
 /* Home thread: questions about the run, answered by the streaming response */
 .thread-ask { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-6); }

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
 import { encryptCredential, decryptCredential } from './connections.ts';
+import { recentResults } from './recent-results.ts';
 
 export type Repository = { id: number; name: string; installation: number };
 export type Session = { expires: number; state?: string; token?: string; user?: string; userId?: string; csrf?: string; selected?: Repository };
@@ -64,17 +65,29 @@ export type IssueSummary = { number: number; title: string; state: string; body:
 export function issueSummary(issue: Issue, runs: number): IssueSummary {
   return { number: issue.number, title: issue.title, state: issue.state, body: (issue.body ?? '').slice(0, 240), labels: (issue.labels ?? []).map(label => typeof label === 'string' ? label : label.name ?? '').filter(Boolean), author: issue.user?.login ?? '', created: issue.created_at ?? '', runs };
 }
-export async function openIssues(repo: Repository, token: string): Promise<Issue[]> {
-  const data = await github(`/repos/${repo.name}/issues?state=open&per_page=100`, token);
-  if (!Array.isArray(data)) throw new Error('Unexpected GitHub issue response.');
-  return data.filter((issue: Issue) => !issue.pull_request);
+const recentIssues = recentResults<Issue[]>();
+const recentFiles = recentResults<string[]>();
+
+function repositoryReadKey(repo: Repository, token: string) {
+  return JSON.stringify([sessionKey(token), repo.installation, repo.id, repo.name]);
+}
+
+/** Issue suggestions and display lists for an already verified repository. */
+export function openIssues(repo: Repository, token: string): Promise<Issue[]> {
+  return recentIssues(repositoryReadKey(repo, token), async () => {
+    const data = await github(`/repos/${repo.name}/issues?state=open&per_page=100`, token);
+    if (!Array.isArray(data)) throw new Error('Unexpected GitHub issue response.');
+    return data.filter((issue: Issue) => !issue.pull_request);
+  });
 }
 /** File paths on the default branch, for `@file` suggestions in the composer. */
-export async function repositoryFiles(repo: Repository, token: string): Promise<string[]> {
-  const details = await github(`/repos/${repo.name}`, token);
-  const tree = await github(`/repos/${repo.name}/git/trees/${encodeURIComponent(details.default_branch)}?recursive=1`, token);
-  if (!Array.isArray(tree.tree)) throw new Error('Unexpected GitHub tree response.');
-  return tree.tree.filter((item: { type: string }) => item.type === 'blob').map((item: { path: string }) => item.path);
+export function repositoryFiles(repo: Repository, token: string): Promise<string[]> {
+  return recentFiles(repositoryReadKey(repo, token), async () => {
+    const details = await github(`/repos/${repo.name}`, token);
+    const tree = await github(`/repos/${repo.name}/git/trees/${encodeURIComponent(details.default_branch)}?recursive=1`, token);
+    if (!Array.isArray(tree.tree)) throw new Error('Unexpected GitHub tree response.');
+    return tree.tree.filter((item: { type: string }) => item.type === 'blob').map((item: { path: string }) => item.path);
+  });
 }
 export async function snapshotIssue(repo: Repository, number: number, token: string, allowClosed = false) {
   const details = await github(`/repos/${repo.name}`, token);

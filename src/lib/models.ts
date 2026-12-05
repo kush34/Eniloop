@@ -1,3 +1,5 @@
+import { recentResults } from './recent-results.ts';
+
 type Model = { name?: string; state?: string; outputs?: string[]; capabilities?: { tools?: boolean }; aliases?: string[]; profiles?: Record<string, unknown> };
 export async function availableModels(): Promise<string[]> {
   const base = process.env.SIE_BASE_URL?.trim();
@@ -14,4 +16,10 @@ export async function availableModels(): Promise<string[]> {
     if (eligible.some(model => (model.name === name || model.aliases?.includes(name)) && (!profile || Object.hasOwn(model.profiles ?? {}, profile))) && !names.includes(configured)) names.unshift(configured);
   }
   return names;
+}
+
+const recentModels = recentResults<string[]>();
+
+export function composerModels(): Promise<string[]> {
+  return recentModels('models', availableModels);
 }

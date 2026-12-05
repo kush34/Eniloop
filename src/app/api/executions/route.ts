@@ -1,0 +1,55 @@
+import { NextResponse, type NextRequest } from 'next/server';
+import { getConnection } from '../../../lib/connections';
+import { canReviewRepository, config, getSession, openIssues, repositories, type Repository } from '../../../lib/github';
+import { getProposals, getRuns, getThreadRun, getThreadRuns } from '../../../lib/runs';
+import type { ExecutionDetail, ExecutionIssues, ExecutionResponse } from '../../../lib/execution-data';
+
+const headers = { 'Cache-Control': 'private, no-store' };
+const validRunId = /^[1-9]\d{0,17}$/;
+
+async function issueOptions(repository: Repository, token: string): Promise<ExecutionIssues> {
+  try {
+    return { issues: (await openIssues(repository, token)).map(({ number, title }) => ({ number, title })) };
+  } catch {
+    return { issues: [], error: 'Unable to load issues. Check repository access and try again.' };
+  }
+}
+
+async function runDetail(repository: Repository, userId: string, token: string, id: string): Promise<ExecutionDetail | null> {
+  if (!validRunId.test(id)) return null;
+  let run = await getThreadRun(userId, repository, id);
+  const canApprove = !run || run.approval_step || run.feedback_run
+    ? await canReviewRepository(repository, token).catch(() => false)
+    : false;
+  if (!run && canApprove) [run] = await getRuns(userId, repository.name, { id, repositoryId: repository.id });
+  if (!run) return null;
+  const proposals = run.feedback_run ? await getProposals(run.id).catch(() => null) : [];
+  return { run: { ...run, created_at: run.created_at.toISOString() }, canApprove,
+    proposals: proposals?.map(item => ({ ...item, created_at: item.created_at.toISOString() })) ?? null };
+}
+
+export async function GET(request: NextRequest) {
+  try {
+    config();
+    const session = await getSession(request.cookies.get('eniloo')?.value);
+    if (!session?.token || !session.userId) return NextResponse.json<ExecutionResponse>({ status: 'disconnected' }, { headers });
+    const saved = await getConnection(session.userId);
+    const repository = saved && (await repositories(session.token)).find(repo =>
+      repo.id === saved.id && repo.installation === saved.installation && repo.name === saved.name);
+    if (!repository) return NextResponse.json<ExecutionResponse>({ status: 'disconnected' }, { headers });
+
+    const params = request.nextUrl.searchParams;
+    const id = params.get('run');
+    const [runs, detail, options] = await Promise.all([
+      id === null ? getThreadRuns(session.userId, repository) : undefined,
+      id !== null ? runDetail(repository, session.userId, session.token, id) : undefined,
+      id === null && params.has('issues') ? issueOptions(repository, session.token) : undefined,
+    ]);
+    return NextResponse.json<ExecutionResponse>({ status: 'ready', workspace: {
+      scope: `${session.userId}:${repository.id}`, userId: session.userId, csrf: session.csrf,
+      repository: { id: repository.id, name: repository.name },
+    }, list: runs?.map(({ own, created_at, ...run }) => ({ ...run, created_at: created_at.toISOString() })), detail, options }, { headers });
+  } catch {
+    return NextResponse.json({ error: 'Unable to load executions. Try again.' }, { status: 502, headers });
+  }
+}

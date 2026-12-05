@@ -1,8 +1,5 @@
-import Link from 'next/link';
-import type { getProposals, getRuns } from '../lib/runs';
-
-type Run = Awaited<ReturnType<typeof getRuns>>[number];
-type Proposals = Awaited<ReturnType<typeof getProposals>> | null;
+import { ExecutionForm, ExecutionLink } from './execution-cache';
+import type { ExecutionProposals as Proposals, ExecutionRun as Run } from '../lib/execution-data';
 
 // Server-written snapshot data, checked anyway so a malformed row cannot break the page.
 function excerptsOf(value: unknown): { body: string; path?: string; line?: number }[] {
@@ -23,7 +20,7 @@ export function RunFeedback({ run, proposals, selected, csrf }: { run: Run; prop
   return <section id="feedback" className="workflow-feedback">
     <h2>Feedback &amp; improvement</h2>
     <h3 id="linked-feedback">Linked feedback</h3>
-    <p>Continues <Link href={`/?tab=executions&run=${run.feedback_run}`}>run #{run.feedback_run}</Link>.</p>
+    <p>Continues <ExecutionLink href={`/?tab=executions&run=${run.feedback_run}`}>run #{run.feedback_run}</ExecutionLink>.</p>
     {(run.feedback_author || run.feedback_submitted_by) && <p>{run.feedback_author && `Feedback from ${run.feedback_author}`}{run.feedback_submitted_by && run.feedback_author !== run.feedback_submitted_by && `${run.feedback_author ? ' · ' : ''}Submitted by ${run.feedback_submitted_by}`}</p>}
     {run.feedback_notes && <p>{run.feedback_notes}</p>}
     <p className="muted">Source: {run.feedback_url?.startsWith('https://github.com/') ? <a href={run.feedback_url} target="_blank" rel="noreferrer">{run.feedback_url}</a> : 'unknown'} · Affected commit: {commit ? <code>{commit.slice(0, 7)}</code> : 'unknown'}</p>
@@ -49,11 +46,11 @@ export function RunFeedback({ run, proposals, selected, csrf }: { run: Run; prop
           </div>}
           {shown.decision && <p>{shown.decision.decision} by {shown.decision.decided_by} · {new Date(shown.decision.decided_at).toLocaleString()}{shown.decision.reason && ` · ${shown.decision.reason}`}</p>}
           {csrf && !shown.decision && shown.version === proposals[0].version && ['completed', 'failed', 'stopped'].includes(run.status) && <>
-            {shown.test_path && <form method="post" action="/api/runs/proposal"><input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="run" value={run.id}/><input type="hidden" name="version" value={shown.version}/><button name="action" value="replay" disabled={shown.pending || !shown.expected_failure}>Run replay</button></form>}
-            <form method="post" action="/api/runs/proposal"><input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="run" value={run.id}/><input type="hidden" name="version" value={shown.version}/><button name="action" value="approve" disabled={!shown.rule_title || !shown.rule_instructions || shown.pending || (!!shown.test_path && (!shown.replay || shown.stale || shown.replay.result !== 'reproduced'))}>Approve rule</button></form>
-            <form method="post" action="/api/runs/proposal"><input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="run" value={run.id}/><input type="hidden" name="version" value={shown.version}/><label>Reason for rejection <input name="reason" maxLength={1000} required/></label><button name="action" value="reject">Reject</button></form>
+            {shown.test_path && <ExecutionForm action="/api/runs/proposal"><input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="run" value={run.id}/><input type="hidden" name="version" value={shown.version}/><button name="action" value="replay" disabled={shown.pending || !shown.expected_failure}>Run replay</button></ExecutionForm>}
+            <ExecutionForm action="/api/runs/proposal"><input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="run" value={run.id}/><input type="hidden" name="version" value={shown.version}/><button name="action" value="approve" disabled={!shown.rule_title || !shown.rule_instructions || shown.pending || (!!shown.test_path && (!shown.replay || shown.stale || shown.replay.result !== 'reproduced'))}>Approve rule</button></ExecutionForm>
+            <ExecutionForm action="/api/runs/proposal"><input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="run" value={run.id}/><input type="hidden" name="version" value={shown.version}/><label>Reason for rejection <input name="reason" maxLength={1000} required/></label><button name="action" value="reject">Reject</button></ExecutionForm>
           </>}
-          {proposals.length > 1 && <p className="muted">Other versions: {proposals.filter(item => item !== shown).map((item, index) => <span key={item.version}>{index > 0 && ', '}<Link href={`/?tab=executions&run=${run.id}&proposal=${item.version}#proposal`}>v{item.version}</Link></span>)}</p>}
+          {proposals.length > 1 && <p className="muted">Other versions: {proposals.filter(item => item !== shown).map((item, index) => <span key={item.version}>{index > 0 && ', '}<ExecutionLink href={`/?tab=executions&run=${run.id}&proposal=${item.version}#proposal`}>v{item.version}</ExecutionLink></span>)}</p>}
         </>}
     </div>
   </section>;

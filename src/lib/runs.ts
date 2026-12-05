@@ -37,7 +37,34 @@ export async function attentionRunIds(userId: string, repository: string) {
   return result.rows.map(row => row.id);
 }
 
-export async function getRuns(userId: string, repository: string, review?: { id: string; repositoryId: number }) {
+const threadAccess = `(r.requester=$1 OR EXISTS (
+  SELECT 1 FROM runs source WHERE source.id::text=r.issue_snapshot->'_eniloo_feedback'->>'run'
+    AND source.requester=$1 AND source.repository=r.repository
+    AND source.issue_snapshot->>'_eniloo_repository_id'=r.issue_snapshot->>'_eniloo_repository_id'
+))`;
+
+export async function getThreadRuns(userId: string, repository: Repository) {
+  const result = await pool.query<{ id: string; issue_number: number | null; title: string | null; status: string; created_at: Date; has_pull_request: boolean; own: boolean; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null }>(`
+    SELECT r.id::text, r.issue_number, r.issue_snapshot->>'title' AS title, r.status, r.created_at, r.requester=$1 AS own,
+      r.issue_snapshot->'_eniloo_workflow'->>'id' AS workflow_id,
+      r.issue_snapshot->'_eniloo_workflow'->>'name' AS workflow_name,
+      r.issue_snapshot->'_eniloo_workflow'->>'version' AS workflow_version,
+      EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='pull_request') AS has_pull_request
+    FROM runs r WHERE r.repository=$2 AND COALESCE(r.issue_snapshot->>'_eniloo_repository_id',$3)=$3
+      AND ${threadAccess} ORDER BY r.id DESC`, [userId, repository.name, String(repository.id)]);
+  return result.rows;
+}
+
+export async function getThreadRun(userId: string, repository: Repository, id: string) {
+  const rows = await readRuns(userId, repository.name, undefined, { id, repositoryId: repository.id });
+  return rows[0];
+}
+
+export function getRuns(userId: string, repository: string, review?: { id: string; repositoryId: number }) {
+  return readRuns(userId, repository, review);
+}
+
+async function readRuns(userId: string, repository: string, review?: { id: string; repositoryId: number }, thread?: { id: string; repositoryId: number }) {
   const result = await pool.query(`SELECT r.id::text, r.requester, r.issue_number, r.issue_snapshot->>'title' AS title, r.issue_snapshot->>'body' AS issue_body, r.issue_snapshot->>'_eniloo_prompt' AS prompt, r.status, r.created_at,
     r.issue_snapshot->'_eniloo_workflow' AS workflow,
     r.issue_snapshot->>'_eniloo_model' AS model,
@@ -54,15 +81,11 @@ export async function getRuns(userId: string, repository: string, review?: { id:
     CASE WHEN r.status='awaiting_approval' THEN (SELECT workflow_checkpoint->>'approval' FROM jobs WHERE run_id=r.id) END AS approval_step,
     COALESCE((SELECT json_agg(json_build_object('id', e.id::text, 'attempt', e.attempt, 'kind', e.kind, 'message', e.message, 'created_at', e.created_at) ORDER BY e.id)
       FROM run_events e WHERE e.run_id=r.id), '[]'::json) AS events
-    FROM runs r WHERE r.repository=$2 AND (
-      ($3::bigint IS NULL AND (r.requester=$1 OR EXISTS (
-        SELECT 1 FROM runs source WHERE source.id::text=r.issue_snapshot->'_eniloo_feedback'->>'run'
-          AND source.requester=$1 AND source.repository=r.repository
-          AND source.issue_snapshot->>'_eniloo_repository_id'=r.issue_snapshot->>'_eniloo_repository_id'
-      ))) OR
+    FROM runs r WHERE r.repository=$2 AND ($5::bigint IS NULL OR (r.id=$5 AND COALESCE(r.issue_snapshot->>'_eniloo_repository_id',$6)=$6)) AND (
+      ($3::bigint IS NULL AND ${threadAccess}) OR
       (r.id=$3 AND r.issue_snapshot->>'_eniloo_repository_id'=$4
         AND (r.issue_snapshot->'_eniloo_feedback' IS NOT NULL OR EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='approval')))
-    ) ORDER BY r.id DESC`, [userId, repository, review?.id ?? null, review ? String(review.repositoryId) : null]);
+    ) ORDER BY r.id DESC`, [userId, repository, review?.id ?? null, review ? String(review.repositoryId) : null, thread?.id ?? null, thread ? String(thread.repositoryId) : null]);
   return result.rows as { id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; prompt: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; feedback_url: string | null; feedback_commit: string | null; feedback_author: string | null; feedback_submitted_by: string | null; feedback_excerpts: unknown; approval_step: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
 }
 

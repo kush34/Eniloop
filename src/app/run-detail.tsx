@@ -1,9 +1,7 @@
 import type { ReactNode } from 'react';
 import { Card, Page, StatusPill, type Tone } from '../components/ui';
 import { isPullRequestUrl, threadState } from '../lib/threads';
-import type { getRuns } from '../lib/runs';
-
-type Run = Awaited<ReturnType<typeof getRuns>>[number];
+import type { ExecutionRun as Run } from '../lib/execution-data';
 type RunEvent = Run['events'][number];
 type Step = { key: string; title: string; tone: 'ok' | 'error' | 'pr' | 'wait'; at: Date; seconds: number | null; events: RunEvent[] };
 

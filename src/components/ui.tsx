@@ -60,8 +60,11 @@ export function Notice({ children, tone = 'warning', ...props }: { children: Rea
 }
 
 /** Links styled as filter chips; `count` shows after the label. */
-export function FilterChips({ items, label }: { label: string; items: { label: string; count?: number; href: string; active: boolean }[] }) {
-  return <nav className="ui-chips" aria-label={label}>{items.map(item => <Link key={item.label} href={item.href} className="ui-chip" aria-current={item.active ? 'page' : undefined}>{item.label}{item.count !== undefined && <span>{item.count}</span>}</Link>)}</nav>;
+export function FilterChips({ items, label, navigate }: { label: string; items: { label: string; count?: number; href: string; active: boolean }[]; navigate?: (href: string) => void }) {
+  return <nav className="ui-chips" aria-label={label}>{items.map(item => <Link key={item.label} href={item.href} className="ui-chip" aria-current={item.active ? 'page' : undefined} onNavigate={navigate ? event => {
+    event.preventDefault();
+    navigate(item.href);
+  } : undefined}>{item.label}{item.count !== undefined && <span>{item.count}</span>}</Link>)}</nav>;
 }
 
 /** Controlled button chips, for client-side filtering. */

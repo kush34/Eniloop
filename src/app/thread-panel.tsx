@@ -6,16 +6,15 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { matchesThread, threadHref, type ThreadSummary } from '../lib/threads';
 import { Icon } from './sidebar';
 import { ThreadActions, useDispositions } from './thread-preferences';
-import { useThreadNavigation } from './thread-navigation';
+import { navigateThread, NewThreadLink } from './thread-navigation';
 import { StatusPill } from '../components/ui';
 
 type Fold = 'working' | 'settled' | 'snoozed';
 const storageKey = 'eniloo-thread-folds';
 
 function ThreadCard({ thread, repository, active, scope, naturallySettled }: { thread: ThreadSummary; repository: string; active: boolean; scope: string; naturallySettled: boolean }) {
-  const navigation = useThreadNavigation();
   const href = threadHref(thread);
-  return <div className="thread-card-wrap"><Link className="thread-card" href={href} onNavigate={event => { if (navigation && !active) { event.preventDefault(); navigation.navigate(href); } }} aria-current={active ? 'page' : undefined} title={thread.title}>
+  return <div className="thread-card-wrap"><Link className="thread-card" href={href} onNavigate={event => { event.preventDefault(); if (!active) navigateThread(href); }} aria-current={active ? 'page' : undefined} title={thread.title}>
     <span className="thread-row thread-row-top"><span className="thread-repo">{repository}{thread.issue !== null && ` · #${thread.issue}`}</span><span className="thread-age">{thread.age}</span></span>
     <strong className="thread-title">{thread.title}</strong>
     <span className="thread-row"><span className="thread-repo">{thread.chat ? 'Chat' : `Run #${thread.id}`}</span><StatusPill tone={thread.tone === 'success' ? 'success' : thread.tone === 'danger' ? 'danger' : 'neutral'}>{thread.label}</StatusPill></span>
@@ -67,7 +66,7 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
   return <section className="home-sidebar" aria-label="Home threads">
     <div className="thread-tools">
       <label className="thread-search"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="Search" aria-label="Search threads" autoComplete="off" value={query} onChange={event => setQuery(event.target.value)}/></label>
-      <Link className="thread-new" href="/?tab=home" aria-label="New thread" title="New thread"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-4"/><path d="m17 3 4 4-9 9H8v-4Z"/></svg></Link>
+      <NewThreadLink className="thread-new" aria-label="New thread" title="New thread"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-4"/><path d="m17 3 4 4-9 9H8v-4Z"/></svg></NewThreadLink>
     </div>
     <div className="side-runs">
       {message || !threads.length ? <p className="thread-empty">{message ?? 'No threads yet.'}</p> : searching && !matches.length ? <p className="thread-empty" role="status">No matching threads.</p> : <>

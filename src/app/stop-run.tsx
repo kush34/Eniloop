@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 
-export function StopRun({ id, csrf }: { id: string; csrf: string }) {
+export function StopRun({ id, csrf, onChanged }: { id: string; csrf: string; onChanged?: () => void }) {
   const [state, setState] = useState<'idle' | 'stopping' | 'error'>('idle');
   const router = useRouter();
   async function stop() {
@@ -14,7 +14,8 @@ export function StopRun({ id, csrf }: { id: string; csrf: string }) {
       body.set('csrf', csrf);
       const response = await fetch('/api/runs/stop', { method: 'POST', body });
       if (!response.ok) throw new Error('Unable to stop the run. It may have already finished.');
-      router.refresh();
+      if (onChanged) onChanged();
+      else router.refresh();
     } catch {
       setState('error');
     }

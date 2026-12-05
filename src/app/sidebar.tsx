@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { BrandLogo, Kbd, Segmented, SettingsGroup, SettingsRow } from '../components/ui';
+import { ExecutionLink, useExecutionCache } from './execution-cache';
+import { useHomeCache } from './thread-navigation';
 import { NotificationSettings } from './completion-notifications';
 import { SnoozeSettings, useDispositions } from './thread-preferences';
 import { createContext, useContext, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
@@ -17,12 +19,14 @@ const SidebarContext = createContext<{ mode: Mode; setMode: (mode: Mode) => void
 /** A workspace tab link that is highlighted as soon as it is clicked, while the server renders the new page. */
 function TabLink({ name, activeTab, children }: { name: string; activeTab: string; children: ReactNode }) {
   const { pendingTab, setPendingTab } = useContext(SidebarContext);
+  const { lastHref } = useHomeCache();
+  const { lastHref: lastExecution } = useExecutionCache();
   const current = (pendingTab ?? activeTab) === name;
   function click(event: MouseEvent) {
     if (name === activeTab || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     setPendingTab(name);
   }
-  return <Link href={`/?tab=${name.toLowerCase()}`} aria-current={current ? 'page' : undefined} title={name} onClick={click}>{children}</Link>;
+  return <Link href={name === 'Home' ? lastHref : name === 'Executions' ? lastExecution : `/?tab=${name.toLowerCase()}`} aria-current={current ? 'page' : undefined} title={name} onClick={click}>{children}</Link>;
 }
 
 export function SidebarProvider({ children, initialMode }: { children: ReactNode; initialMode: Mode }) {
@@ -82,9 +86,11 @@ const groups = [['Home', 'Loops', 'Executions', 'Tickets'], ['Rules', 'Connector
 
 export function Sidebar({ activeTab, user, repository, attention = [], scope = '' }: { activeTab: string; user?: string; repository?: string; attention?: string[]; scope?: string }) {
   const { setMode } = useContext(SidebarContext);
+  const { cache } = useHomeCache();
   const router = useRouter();
   const { values, now } = useDispositions();
-  const count = attention.filter(id => { const state = values[`${scope}:${id}`]; return !(state?.settled === true || (state?.until && state.until > now)); }).length;
+  const liveAttention = activeTab === 'Home' && cache.workspace?.scope === scope ? cache.list?.attention ?? attention : attention;
+  const count = liveAttention.filter(id => { const state = values[`${scope}:${id}`]; return !(state?.settled === true || (state?.until && state.until > now)); }).length;
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); search(); }
@@ -118,7 +124,7 @@ export function WorkspaceHeader({ activeTab, detail }: { activeTab: string; deta
   const { mode, setMode } = useContext(SidebarContext);
   const next = modes[(modes.indexOf(mode) + 1) % modes.length];
   const label = `Sidebar: ${mode}. Switch to ${next} (Ctrl+B)`;
-  return <><header><button type="button" className="sidebar-toggle" onClick={() => setMode(next)} aria-label={label} title={label} aria-controls="main-sidebar"><Icon name="Toggle"/></button><Link href="/?tab=home" className="crumb-root">EniLoo</Link><span className="crumb">/</span>{detail ? <><Link href={`/?tab=${activeTab.toLowerCase()}`} className="crumb-link">{activeTab}</Link><span className="crumb">/</span><span className="crumb-current">{detail}</span></> : <span className="crumb-current">{activeTab}</span>}</header><Navigation activeTab={activeTab} mobile/></>;
+  return <><header><button type="button" className="sidebar-toggle" onClick={() => setMode(next)} aria-label={label} title={label} aria-controls="main-sidebar"><Icon name="Toggle"/></button><Link href="/?tab=home" className="crumb-root">EniLoo</Link><span className="crumb">/</span>{detail ? <><ExecutionLink href="/?tab=executions" className="crumb-link">{activeTab}</ExecutionLink><span className="crumb">/</span><span className="crumb-current">{detail}</span></> : <span className="crumb-current">{activeTab}</span>}</header><Navigation activeTab={activeTab} mobile/></>;
 }
 export function SidebarSettings() {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);

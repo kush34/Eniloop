@@ -9,23 +9,31 @@ type Shown = ThreadMessage & { status?: StreamingResponseStatus };
 
 /**
  * Talk to a thread; answers stream in. `endpoint` is a run's questions or a chat's messages.
- * History is seeded once, so a page refresh never interrupts a reply. `opening` is sent once when there is no history yet.
+ * Server history refreshes while idle, and a reply in progress stays visible.
+ * `opening` is sent once after the server confirms there is no history yet.
  */
-export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[] }) {
+export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions, onChanged }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[]; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void }) {
   const [messages, setMessages] = useState<Shown[]>(initial);
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const attemptedOpening = useRef(false);
   useEffect(() => () => abort.current?.abort(), []);
+  useEffect(() => {
+    if (!busy) setMessages(current => initial.length >= current.length ? initial : current);
+  }, [initial, busy]);
   // Scheduled rather than sent inline, so a mount that is immediately undone (React's dev double mount) cancels it.
   useEffect(() => {
-    if (!opening || initial.length) return;
-    const timer = window.setTimeout(() => void ask(opening), 0);
+    if (!opening || attemptedOpening.current || initial.length || messages.length || busy) return;
+    const timer = window.setTimeout(() => {
+      attemptedOpening.current = true;
+      void ask(opening);
+    }, 0);
     return () => window.clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [opening, initial.length, messages.length, busy]);
   const sequence = useRef(0);
 
   async function ask(question: string) {
@@ -51,8 +59,9 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
         update({ content: text });
       }
       update({ content: text, status: 'done' });
+      onChanged(text ? { exchange: [{ id: userId, role: 'user', content: question }, { id: replyId, role: 'assistant', content: text }], previousCount: messages.length } : undefined);
     } catch (failure) {
-      if (controller.signal.aborted && text) update({ status: 'stopped' });
+      if (controller.signal.aborted && text) { update({ status: 'stopped' }); onChanged(); }
       else {
         // Nothing arrived: take the question back so it can be sent again.
         setMessages(current => current.filter(message => message.id !== userId && message.id !== replyId));

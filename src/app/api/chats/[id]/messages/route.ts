@@ -17,7 +17,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!question || question.length > QUESTION_LIMIT) return new NextResponse(`Write a message of up to ${QUESTION_LIMIT.toLocaleString()} characters.`, { status: 400 });
     const connection = await getConnection(session.userId);
     if (!connection) return new NextResponse('Connect the chat’s repository first.', { status: 403 });
-    const chat = await getChat(id, session.userId, connection.name);
+    const chat = await getChat(id, session.userId, connection);
     if (!chat) return new NextResponse('Chat not found.', { status: 404 });
     const userId = session.userId;
     const history = await threadMessages({ chat: id });

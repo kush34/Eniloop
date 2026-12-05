@@ -33,13 +33,13 @@ export async function createChat(userId: string, repository: { id: number; name:
   return result.rows[0].id as string;
 }
 
-export async function getChats(userId: string, repository: string): Promise<Chat[]> {
-  const result = await pool.query("SELECT id::text, title, prompt, model, repository, created_at FROM chats WHERE requester=$1 AND repository=$2 ORDER BY id DESC LIMIT 100", [userId, repository]);
+export async function getChats(userId: string, repository: { name: string; id: number }): Promise<Pick<Chat, 'id' | 'title' | 'model' | 'created_at'>[]> {
+  const result = await pool.query("SELECT id::text, title, model, created_at FROM chats WHERE requester=$1 AND repository=$2 AND repository_id=$3 ORDER BY id DESC LIMIT 100", [userId, repository.name, repository.id]);
   return result.rows;
 }
 
-export async function getChat(id: string, userId: string, repository: string): Promise<Chat | undefined> {
-  const result = await pool.query("SELECT id::text, title, prompt, model, repository, created_at FROM chats WHERE id=$1 AND requester=$2 AND repository=$3", [id, userId, repository]);
+export async function getChat(id: string, userId: string, repository: { name: string; id: number }): Promise<Chat | undefined> {
+  const result = await pool.query("SELECT id::text, title, prompt, model, repository, created_at FROM chats WHERE id=$1 AND requester=$2 AND repository=$3 AND repository_id=$4", [id, userId, repository.name, repository.id]);
   return result.rows[0];
 }
 

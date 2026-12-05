@@ -1,12 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import type { SavedWorkflow } from '../../milestone/workflows.ts';
 import { PromptBox } from '../components/prompt-box';
 
-export function ThreadSteer({ runId, workflow, csrf, repository, issue, model, status }: { runId: string; workflow: SavedWorkflow; csrf: string; repository: string; issue: number | null; model: string; status: string }) {
-  const router = useRouter();
+export function ThreadSteer({ runId, workflow, csrf, repository, issue, model, status, onChanged }: { runId: string; workflow: SavedWorkflow; csrf: string; repository: string; issue: number | null; model: string; status: string; onChanged: () => void }) {
   const stages = workflow.nodes.filter(node => node.type === 'agent');
   const [value, setValue] = useState('');
   const [selected, setSelected] = useState('');
@@ -25,7 +23,7 @@ export function ThreadSteer({ runId, workflow, csrf, repository, issue, model, s
     try {
       const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/steer`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf, stepId: stage.id, text }) });
       if (!response.ok) throw new Error(await response.text());
-      setSelected(''); setNotice(`Instruction queued for ${stage.name}.`); router.refresh();
+      setSelected(''); setNotice(`Instruction queued for ${stage.name}.`); onChanged();
     } catch (error) { setValue(prompt); setNotice(error instanceof Error ? error.message : 'Unable to send the instruction.'); }
     finally { setPending(false); }
   }

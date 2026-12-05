@@ -1,16 +1,21 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as Select from '@radix-ui/react-select';
 import { useRouter } from 'next/navigation';
 import { ComposerField } from './composer-field';
 import { Button, GitHubIcon, ProviderLogo } from '../components/ui';
 import type { IssueSummary } from '../lib/github';
 import { ModelPicker } from '../components/model-picker';
+import { useExecutionCache } from './execution-cache';
+import { navigateThread, useHomeCache } from './thread-navigation';
 
-type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; requestKey: string; issues: IssueSummary[]; files?: string[]; defaultIssue?: string };
+type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string };
 
-export function Composer({ models, defaultModel, csrf, repository, repositories, requestKey, issues, files = [], defaultIssue = '' }: Props) {
+export function Composer({ models, defaultModel, csrf, repository, repositories, issues, files = [], defaultIssue = '' }: Props) {
+  const { refresh, reset } = useHomeCache();
+  const { reset: resetExecutions } = useExecutionCache();
+  const request = useRef<{ prompt: string; model: string; key: string } | null>(null);
   const [model, setModel] = useState(models.includes(defaultModel) ? defaultModel : models[0] ?? '');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -23,7 +28,7 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     try {
       const response = await fetch('/api/repository', { method: 'POST', body: data });
       if (!response.ok || !response.redirected || new URL(response.url).origin !== window.location.origin) throw new Error();
-      setValue(''); router.refresh();
+      setValue(''); reset(); resetExecutions(); router.refresh();
     } catch { setSwitching(null); setError('Unable to switch repositories. Please try again.'); }
   }
   const router = useRouter();
@@ -37,9 +42,14 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
       setValue(prompt); setError(`#${number} is not an open issue in ${repository.name}. Choose one below, or remove the number to chat instead.`); return;
     }
     if (instructions.length > 4000) { setValue(prompt); setError('Keep your instructions under 4000 characters.'); return; }
+    const search = window.location.search;
     setPending(true); setError('');
     const data = new FormData();
-    data.set('csrf', csrf); data.set('repository', String(repository.id)); data.set('request_key', requestKey);
+    if (request.current?.prompt !== prompt || request.current.model !== model) {
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      request.current = { prompt, model, key: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('') };
+    }
+    data.set('csrf', csrf); data.set('repository', String(repository.id)); data.set('request_key', request.current.key);
     data.set('return_to', 'home'); data.set('issue', number); data.set('model', model);
     if (instructions) data.set('prompt', instructions);
     try {
@@ -47,19 +57,24 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
       if (!response.ok || !response.redirected) throw new Error();
       const destination = new URL(response.url);
       if (destination.origin !== window.location.origin) throw new Error();
-      router.push(destination.pathname + destination.search);
+      request.current = null;
+      if (window.location.search === search) navigateThread(destination.pathname + destination.search);
+      refresh();
     } catch { setError('Unable to start the loop. Please try again.'); }
     finally { setPending(false); }
   }
   async function startChat(prompt: string) {
     if (prompt.length > 2000) { setValue(prompt); setError('Keep your message under 2000 characters.'); return; }
+    const search = window.location.search;
     setPending(true); setError('');
     try {
       const response = await fetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf, repository: repository.id, model, prompt }) });
       if (!response.ok) throw new Error(response.status >= 500 ? 'Unable to start the chat. Please try again.' : await response.text());
       const { id } = await response.json();
-      router.push(`/?tab=home&chat=${encodeURIComponent(id)}`);
-    } catch (failure) { setValue(prompt); setError(failure instanceof Error && failure.message ? failure.message : 'Unable to start the chat. Please try again.'); setPending(false); }
+      if (window.location.search === search) navigateThread(`/?tab=home&chat=${encodeURIComponent(id)}`);
+      refresh();
+    } catch (failure) { setValue(prompt); setError(failure instanceof Error && failure.message ? failure.message : 'Unable to start the chat. Please try again.'); }
+    finally { setPending(false); }
   }
   const chatting = !parseRequest(value).number;
   const blocked = pending || !!switching || !model || !value.trim() || (!chatting && !issues.length);
