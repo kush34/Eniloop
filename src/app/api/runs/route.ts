@@ -1,10 +1,12 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { after, NextResponse, type NextRequest } from 'next/server';
 import { getConnection } from '../../../lib/connections';
 import { config, equal, feedbackPullHead, getSession, repositories, reviewFeedback, snapshotIssue } from '../../../lib/github';
 import { availableModels } from '../../../lib/models';
-import { enqueueRun, feedbackSource, workflowRunSources } from '../../../lib/runs';
+import { enqueueRun, feedbackSource, scheduleQueuedRun, workflowRunSources } from '../../../lib/runs';
 import { getWorkflow, workflowId, workflowVersion } from '../../../lib/workflows';
 import { validateWorkflow } from '../../../../milestone/workflows.ts';
+
+export const maxDuration = 300;
 
 export async function POST(request: NextRequest) {
   // Set once a Home submission is authenticated and valid, so later failures go back to the composer.
@@ -68,6 +70,7 @@ export async function POST(request: NextRequest) {
     }
     const snapshot = { ...issue, ...(prompt && { _eniloo_prompt: prompt }), ...(feedback && { _eniloo_feedback: feedback }) };
     const id = await enqueueRun(session.userId, repo, snapshot, sha, requestKey, model, workflow);
+    scheduleQueuedRun(id, after);
     const done = encodeURIComponent(id);
     return NextResponse.redirect(home ? `${origin}/?tab=home&run=${done}&queued=${done}` : `${origin}/?tab=executions&${workflow ? `run=${done}&` : ''}queued=${done}`, 303);
   } catch {

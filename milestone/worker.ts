@@ -226,11 +226,12 @@ async function inspect(pool: Pool, job: Job, sandboxState: RunState): Promise<vo
   } finally { if (sandboxState.sandbox) await sandboxState.sandbox.kill().catch(() => {}); }
 }
 
-export async function claimJob(pool: Db): Promise<Job | undefined> {
+export async function claimJob(pool: Db, runId: string | null = null): Promise<Job | undefined> {
   const token = randomUUID();
   const result = await pool.query<Job>(`WITH candidate AS (
       SELECT jobs.id FROM jobs JOIN runs ON runs.id=jobs.run_id
       WHERE jobs.finished_at IS NULL AND jobs.attempts < jobs.max_attempts AND runs.status IN ('queued', 'inspecting')
+        AND ($2::bigint IS NULL OR jobs.run_id=$2)
         AND (jobs.lease_until IS NULL OR jobs.lease_until < now())
       ORDER BY jobs.id FOR UPDATE OF jobs SKIP LOCKED LIMIT 1
     ), claimed AS (
@@ -240,7 +241,7 @@ export async function claimJob(pool: Db): Promise<Job | undefined> {
       UPDATE job_attempts SET status='expired', finished_at=now() FROM claimed WHERE job_attempts.job_id=claimed.id AND job_attempts.attempt=claimed.attempts-1 AND job_attempts.status='running'
     ), recorded AS (
       INSERT INTO job_attempts (job_id, attempt, status) SELECT id, attempts, 'running' FROM claimed
-    ) SELECT claimed.*, runs.requester, runs.repository, runs.base_sha, runs.issue_number, runs.issue_snapshot FROM claimed JOIN runs ON runs.id=claimed.run_id`, [token]);
+    ) SELECT claimed.*, runs.requester, runs.repository, runs.base_sha, runs.issue_number, runs.issue_snapshot FROM claimed JOIN runs ON runs.id=claimed.run_id`, [token, runId]);
   return result.rows[0];
 }
 

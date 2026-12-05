@@ -31,6 +31,19 @@ export async function enqueueRun(userId: string, repo: Repository, issue: { numb
   } finally { client.release(); }
 }
 
+export function scheduleQueuedRun(runId: string, schedule: (task: () => Promise<void>) => void) {
+  if (process.env.VERCEL !== '1') return;
+  schedule(async () => {
+    try {
+      const { claimJob, runJob } = await import('../../milestone/worker.ts');
+      const job = await claimJob(pool, runId);
+      if (job) await runJob(pool, job);
+    } catch (error) {
+      console.error(`Unable to start queued run ${runId}:`, error instanceof Error ? error.message : 'unknown error');
+    }
+  });
+}
+
 /** Ids of the user's runs that need them (failed or awaiting approval); settle and snooze are applied in the browser. */
 export async function attentionRunIds(userId: string, repository: string) {
   const result = await pool.query<{ id: string }>("SELECT id::text FROM runs WHERE requester=$1 AND repository=$2 AND status IN ('failed','awaiting_approval')", [userId, repository]);
