@@ -47,7 +47,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
   const saved = session?.selected;
   const selected = saved && repos.find(r => r.id === saved.id && r.installation === saved.installation && r.name === saved.name);
   const body = activeTab === 'Settings' ? <div className="panel"><SidebarSettings/></div>
-    : connectors ? <ConnectorsView error={error} session={session} repos={repos} selected={selected || undefined}/>
+    : connectors ? <ConnectorsView error={error} session={session} repos={repos} selected={selected || undefined} manageUrl={(selected ?? repos[0])?.manageUrl ?? `https://github.com/apps/${process.env.GITHUB_APP_SLUG}/installations/new`}/>
       : <Page><PageHeader title={activeTab} description="Coming soon."/></Page>;
   return <SidebarProvider initialMode={initialMode}>
     <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>

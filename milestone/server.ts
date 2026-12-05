@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { dig, errorMessage } from './shared.ts';
 
 export type ServerConfig = { baseUrl: string; clientId: string; clientSecret: string; appSlug: string };
-export type Repository = { id: number; name: string; installation: number };
+export type Repository = { id: number; name: string; installation: number; manageUrl?: string };
 type Session = { state?: string; token?: string; user?: string; csrf?: string; expires: number; selected?: Repository | null };
 
 const sessions = new Map<string, Session>();
@@ -39,10 +39,11 @@ export async function repositories(token: string): Promise<Repository[]> {
   for (const installation of installations) {
     const installationId = dig(installation, 'id');
     if (typeof installationId !== 'number') throw new Error('Unexpected GitHub response.');
+    const url = dig(installation, 'html_url'), manageUrl = typeof url === 'string' && url.startsWith('https://github.com/') ? url : undefined;
     for (const repo of await pages(`/user/installations/${installationId}/repositories`, token, 'repositories')) {
       const id = dig(repo, 'id'), name = dig(repo, 'full_name');
       if (typeof id !== 'number' || typeof name !== 'string') throw new Error('Unexpected GitHub response.');
-      repos.push({ id, name, installation: installationId });
+      repos.push({ id, name, installation: installationId, manageUrl });
     }
   }
   return repos;
@@ -110,7 +111,8 @@ export function createServer(config: ServerConfig): http.Server {
       if (current && !repos.some(r => r.id === current.id && r.installation === current.installation)) session.selected = null;
       const chosen = session.selected;
       const options = repos.map(r => `<option value="${r.id}"${chosen?.id === r.id ? ' selected' : ''}>${escape(r.name)}</option>`).join('');
-      return send(200, `<h2>GitHub connection</h2><p>Signed in as ${escape(session.user)}.</p><p><a href="https://github.com/settings/installations">Manage repository access</a>, then reload this page.</p>${options ? `<form method="post" action="/select"><input type="hidden" name="csrf" value="${session.csrf}"><label for="repository">Repository</label> <select id="repository" name="repository">${options}</select> <button>Connect repository</button></form>` : '<p>No repositories available. Install the app and grant repository access.</p>'}${chosen ? `<p>Connected for this session: <strong>${escape(chosen.name)}</strong></p>` : ''}<p>Repository access is read-only. This connection is not yet linked to the worker.</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="${session.csrf}"><button>Sign out</button></form>`);
+      const manageUrl = (repos.find(r => r.id === chosen?.id && r.installation === chosen?.installation) ?? repos[0])?.manageUrl ?? `https://github.com/apps/${config.appSlug}/installations/new`;
+      return send(200, `<h2>GitHub connection</h2><p>Signed in as ${escape(session.user)}.</p><p><a href="${escape(manageUrl)}">Manage repository access</a>, then reload this page.</p>${options ? `<form method="post" action="/select"><input type="hidden" name="csrf" value="${session.csrf}"><label for="repository">Repository</label> <select id="repository" name="repository">${options}</select> <button>Connect repository</button></form>` : '<p>No repositories available. Install the app and grant repository access.</p>'}${chosen ? `<p>Connected for this session: <strong>${escape(chosen.name)}</strong></p>` : ''}<p>Repository access is read-only. This connection is not yet linked to the worker.</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="${session.csrf}"><button>Sign out</button></form>`);
     } catch (error) { return send(502, `${escape(errorMessage(error))} <a href="/">Return home</a>`); }
   });
 }

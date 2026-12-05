@@ -3,7 +3,7 @@ import pg from 'pg';
 import { encryptCredential, decryptCredential } from './connections.ts';
 import { recentResults } from './recent-results.ts';
 
-export type Repository = { id: number; name: string; installation: number };
+export type Repository = { id: number; name: string; installation: number; manageUrl?: string };
 export type Session = { expires: number; state?: string; token?: string; user?: string; userId?: string; csrf?: string; selected?: Repository };
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const sessionKey = (id: string) => createHash('sha256').update(id).digest('hex');
@@ -39,7 +39,7 @@ export async function github(path: string, token: string) {
   return response.json();
 }
 async function pages(path: string, token: string, key: string) {
-  const results: { id: number; full_name: string }[] = [];
+  const results: { id: number; full_name: string; html_url?: string }[] = [];
   for (let page = 1; page <= 100; page++) {
     const data = await github(`${path}?per_page=100&page=${page}`, token);
     const batch = data[key];
@@ -53,8 +53,9 @@ export async function repositories(token: string) {
   const installations = await pages('/user/installations', token, 'installations');
   const repos: Repository[] = [];
   for (const installation of installations) {
+    const manageUrl = typeof installation.html_url === 'string' && installation.html_url.startsWith('https://github.com/') ? installation.html_url : undefined;
     const list = await pages(`/user/installations/${installation.id}/repositories`, token, 'repositories');
-    repos.push(...list.map(repo => ({ id: repo.id, name: repo.full_name, installation: installation.id })));
+    repos.push(...list.map(repo => ({ id: repo.id, name: repo.full_name, installation: installation.id, manageUrl })));
   }
   return repos;
 }
