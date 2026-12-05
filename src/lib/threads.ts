@@ -1,8 +1,10 @@
-// A "thread" on Home is a run. These helpers decide how a run is shown there.
+// A "thread" on Home is a run, or a chat with a model that has no run. These helpers decide how one is shown there.
 export type ThreadTone = 'muted' | 'success' | 'danger';
 export type ThreadGroup = 'attention' | 'working' | 'settled' | 'snoozed';
 export type ThreadState = { label: string; tone: ThreadTone; group: ThreadGroup };
-export type ThreadSummary = ThreadState & { id: string; issue: number | null; title: string; age: string };
+export type ThreadSummary = ThreadState & { id: string; issue: number | null; title: string; age: string; chat?: boolean };
+
+export const threadHref = (thread: Pick<ThreadSummary, 'id' | 'chat'>) => thread.chat ? `/?tab=home&chat=${thread.id.replace(/^chat-/, '')}` : `/?tab=home&run=${thread.id}`;
 
 export const isPullRequestUrl = (value: string) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(value);
 
@@ -25,5 +27,5 @@ export function threadAge(created: Date, now: number) {
 }
 
 export function matchesThread(thread: ThreadSummary, query: string) {
-  return `${thread.title} ${thread.issue === null ? '' : `#${thread.issue}`} run #${thread.id} ${thread.label}`.toLowerCase().includes(query.trim().toLowerCase());
+  return `${thread.title} ${thread.issue === null ? '' : `#${thread.issue}`} ${thread.chat ? 'chat' : `run #${thread.id}`} ${thread.label}`.toLowerCase().includes(query.trim().toLowerCase());
 }

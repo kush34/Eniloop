@@ -3,7 +3,7 @@
 import Link from 'next/link';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { matchesThread, type ThreadSummary } from '../lib/threads';
+import { matchesThread, threadHref, type ThreadSummary } from '../lib/threads';
 import { Icon } from './sidebar';
 import { ThreadActions, useDispositions } from './thread-preferences';
 import { useThreadNavigation } from './thread-navigation';
@@ -14,11 +14,11 @@ const storageKey = 'eniloo-thread-folds';
 
 function ThreadCard({ thread, repository, active, scope, naturallySettled }: { thread: ThreadSummary; repository: string; active: boolean; scope: string; naturallySettled: boolean }) {
   const navigation = useThreadNavigation();
-  const href = `/?tab=home&run=${thread.id}`;
+  const href = threadHref(thread);
   return <div className="thread-card-wrap"><Link className="thread-card" href={href} onNavigate={event => { if (navigation && !active) { event.preventDefault(); navigation.navigate(href); } }} aria-current={active ? 'page' : undefined} title={thread.title}>
     <span className="thread-row thread-row-top"><span className="thread-repo">{repository}{thread.issue !== null && ` · #${thread.issue}`}</span><span className="thread-age">{thread.age}</span></span>
     <strong className="thread-title">{thread.title}</strong>
-    <span className="thread-row"><span className="thread-repo">Run #{thread.id}</span><StatusPill tone={thread.tone === 'success' ? 'success' : thread.tone === 'danger' ? 'danger' : 'neutral'}>{thread.label}</StatusPill></span>
+    <span className="thread-row"><span className="thread-repo">{thread.chat ? 'Chat' : `Run #${thread.id}`}</span><StatusPill tone={thread.tone === 'success' ? 'success' : thread.tone === 'danger' ? 'danger' : 'neutral'}>{thread.label}</StatusPill></span>
   </Link><ThreadActions id={`${scope}:${thread.id}`} naturallySettled={naturallySettled} compact/></div>;
 }
 

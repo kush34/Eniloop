@@ -7,6 +7,8 @@ import { ButtonLink, Card, ChipButtons, EmptyState, Page, PageHeader, Table, Tag
 import type { SavedWorkflow } from '../../milestone/workflows.ts';
 
 const loops = '/?tab=loops';
+const tableIcon = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>;
+const cardsIcon = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>;
 
 export const WorkflowEditor = dynamic(() => import('./workflow-editor').then(module => module.WorkflowEditor), {
   loading: () => <p className="loops-list" role="status">Loading workflow editor…</p>
@@ -17,7 +19,7 @@ export function WorkflowList({ workflows }: { workflows: SavedWorkflow[] }) {
   const workflowLink = ({ id, name }: SavedWorkflow) => <Link className="workflow-link" href={`${loops}&workflow=${id}`}>{name}</Link>;
   return <Page>
     <PageHeader title="Loops" description="Design the workflow. Follow every execution." actions={<ButtonLink variant="primary" href={`${loops}&workflow=new`}>+ New workflow</ButtonLink>}/>
-    {!!workflows.length && <ChipButtons label="Workflow view" value={layout} onChange={setLayout} items={[{ id: 'table', label: 'Table' }, { id: 'cards', label: 'Cards' }]}/>}
+    {!!workflows.length && <ChipButtons label="Workflow view" value={layout} onChange={setLayout} items={[{ id: 'table', label: 'Table', icon: tableIcon }, { id: 'cards', label: 'Cards', icon: cardsIcon }]}/>}
     {!workflows.length ? <EmptyState title="No workflows yet" action={<ButtonLink variant="primary" href={`${loops}&workflow=new&version=starter`}>Use the issue-to-draft-PR template</ButtonLink>}>Start with an empty canvas or the issue-to-draft-PR template.</EmptyState>
       : layout === 'table' ? <Table label="Workflows"><thead><tr><th scope="col">Workflow</th><th scope="col">Steps</th><th scope="col">Connections</th><th scope="col">Version</th></tr></thead>
         <tbody>{workflows.map(workflow => <tr className="workflow-list-item" key={workflow.id}>

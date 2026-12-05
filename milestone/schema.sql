@@ -37,6 +37,30 @@ CREATE TABLE run_events (
   message text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Home threads you can talk to: questions about a run, or a plain chat with a model that has no run.
+CREATE TABLE chats (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  requester text NOT NULL,
+  repository text NOT NULL,
+  repository_id bigint NOT NULL,
+  model text NOT NULL,
+  title text NOT NULL,
+  prompt text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX chats_owner ON chats (requester, repository, id);
+CREATE TABLE thread_messages (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_id bigint REFERENCES runs(id),
+  chat_id bigint REFERENCES chats(id),
+  author text NOT NULL,
+  role text NOT NULL CHECK (role IN ('user', 'assistant')),
+  content text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT thread_messages_one_thread CHECK ((run_id IS NULL) <> (chat_id IS NULL))
+);
+CREATE INDEX thread_messages_run ON thread_messages (run_id, id);
+CREATE INDEX thread_messages_chat ON thread_messages (chat_id, id);
 -- Versioned rule (and, for bugs, regression test) proposals made by the agent for feedback runs. Rows are insert-only.
 CREATE TABLE regression_proposals (
   run_id bigint NOT NULL REFERENCES runs(id),
