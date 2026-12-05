@@ -48,7 +48,15 @@ Prefer targeted commands such as:
 - lint for touched files
 - a focused build only when needed
 
-Do not run full test suites or long builds unless the change risk justifies it.
+Once your changes are complete, run every pre-commit check locally before committing or pushing. Use the checks in `.github/workflows/ci.yml` as the baseline and run any configured pre-commit hooks as well.
+
+- `npm run lint`
+- `npm run typecheck`
+- `npm test` with `DATABASE_URL` and `TEST_DATABASE_URL` pointing to the same disposable PostgreSQL database initialized with `milestone/schema.sql`
+- `npm test --prefix milestone`
+- `node prototype/check.cjs`
+
+Fix local failures before pushing. If a check cannot run locally, report the blocker and the checks that did run.
 
 ## Final Response
 
