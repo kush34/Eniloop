@@ -5,6 +5,7 @@ import type { ExecutionRun as Run } from '../lib/execution-data';
 import { formatRunLogs } from '../lib/run-logs';
 import { parseUnifiedDiff } from '../lib/unified-diff';
 import { CopyRunLogs } from './copy-run-logs';
+import type { PullRequestView } from '../lib/github';
 type RunEvent = Run['events'][number];
 type Step = { key: string; kind: string; title: string; tone: 'ok' | 'error' | 'pr' | 'wait'; at: Date; seconds: number | null; events: RunEvent[] };
 
@@ -85,8 +86,9 @@ function Changes({ files }: { files: ReturnType<typeof parseUnifiedDiff> }) {
   </section>;
 }
 
-export function RunDetail({ run, extras, actions, details, onRefresh, refreshing, refreshFailed }: {
+export function RunDetail({ run, extras, actions, details, pullRequest, onRefresh, refreshing, refreshFailed }: {
   run: Run; extras?: ReactNode; actions?: ReactNode; details?: { label: string; value: ReactNode }[];
+  pullRequest?: PullRequestView | null;
   onRefresh: () => void; refreshing: boolean; refreshFailed: boolean;
 }) {
   const state = threadState(run);
@@ -156,6 +158,13 @@ export function RunDetail({ run, extras, actions, details, onRefresh, refreshing
       </section>
       <div className="run-aside">
         <Card title="Details"><dl className="run-details">{(details ?? []).map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl></Card>
+        {pullRequest && <Card title="Pull request checks">
+          {pullRequest.checks.length ? <ul className="run-checks">{pullRequest.checks.map(check => <li key={check.name}>
+            <span className={`run-check-dot run-check-${check.status}`} aria-hidden="true"/>
+            {check.url ? <a href={check.url} target="_blank" rel="noreferrer">{check.name}</a> : <span>{check.name}</span>}
+            <span>{check.status === 'passed' ? 'Passed' : check.status === 'failed' ? 'Failed' : check.status === 'running' ? 'Running' : 'Queued'}{check.duration !== null && ` · ${duration(check.duration)}`}</span>
+          </li>)}</ul> : <p className="run-step-note">No GitHub Actions checks found.</p>}
+        </Card>}
       </div>
     </div>
   </Page>;

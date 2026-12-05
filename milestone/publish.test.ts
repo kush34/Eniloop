@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { autoMergeIssueMatches, enableAutoMerge, publish } from './publish.ts';
+import { autoMergeIssueMatches, enableAutoMerge, mergePullRequest, publish } from './publish.ts';
 import { dig, type HttpFetch, type HttpInit, type Job } from './shared.ts';
 import { reply } from './test-support.ts';
 
@@ -140,4 +140,27 @@ test('clean unprotected pull requests merge only at the verified head and base u
   protectedBranch = false; baseSha = 'd'.repeat(40);
   await assert.rejects(enableAutoMerge(job, 'token', url, 'basic', async () => {}, request, undefined, 'c'.repeat(40)), /base branch changed/);
   assert.equal(mergeCalls, 1);
+});
+
+test('manual merge requires maintainer access and merges the current clean head', async () => {
+  let mergeCalls = 0;
+  const url = 'https://github.com/owner/repo/pull/12';
+  const pr = { state: 'open', draft: false, mergeable: true, mergeable_state: 'clean', head: { sha: 'b'.repeat(40), repo: { full_name: 'owner/repo' } }, base: { ref: 'main', repo: { full_name: 'owner/repo' } } };
+  const request: HttpFetch = async (path, options) => {
+    if (path.endsWith('/pulls/12/merge')) {
+      mergeCalls++;
+      assert.deepEqual(bodyOf(options), { sha: pr.head.sha, merge_method: 'squash' });
+      return response(200, { merged: true });
+    }
+    if (path.endsWith('/pulls/12')) return response(200, pr);
+    if (path.includes('/collaborators/copilot/permission')) return response(200, { user: { id: 42 }, permission: 'maintain', role_name: 'maintain' });
+    return response(200, { allow_merge_commit: false, allow_squash_merge: true });
+  };
+  assert.deepEqual(await mergePullRequest('owner/repo', url, 'token', 'copilot', '42', request), { headSha: pr.head.sha });
+  assert.equal(mergeCalls, 1);
+  await assert.rejects(mergePullRequest('owner/repo', url, 'token', 'copilot', '99', async (path) => {
+    if (path.endsWith('/pulls/12')) return response(200, pr);
+    if (path.includes('/collaborators/copilot/permission')) return response(200, { user: { id: 42 }, permission: 'maintain', role_name: 'maintain' });
+    return response(200, { allow_merge_commit: false, allow_squash_merge: true });
+  }), /maintainer/);
 });

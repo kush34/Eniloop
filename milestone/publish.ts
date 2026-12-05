@@ -82,6 +82,50 @@ export async function enableAutoMerge(
   return 'enabled';
 }
 
+export async function mergePullRequest(
+  repository: string,
+  pullRequestUrl: string,
+  token: string,
+  maintainer: string,
+  requesterId: string,
+  request: HttpFetch = fetch,
+): Promise<{ headSha: string }> {
+  if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(repository)) throw new Error('Invalid repository.');
+  const prefix = `https://github.com/${repository}/pull/`;
+  const number = pullRequestUrl.startsWith(prefix) ? pullRequestUrl.slice(prefix.length) : '';
+  if (!/^[1-9]\d*$/.test(number)) throw new Error('Invalid pull request URL.');
+  if (!/^[A-Za-z0-9-]{1,39}$/.test(maintainer)) throw new Error('Invalid maintainer identity.');
+  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker', 'Content-Type': 'application/json' };
+  const get = async (path: string): Promise<unknown> => {
+    const response = await request(`https://api.github.com/repos/${repository}${path}`, { headers, signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(`Unable to verify pull request (HTTP ${response.status}).`);
+    return response.json();
+  };
+  const [repo, pr, permission] = await Promise.all([
+    get(''), get(`/pulls/${number}`), get(`/collaborators/${maintainer}/permission`),
+  ]);
+  const allowed = String(dig(permission, 'user', 'id')) === requesterId &&
+    (dig(permission, 'permission') === 'admin' || dig(permission, 'role_name') === 'maintain');
+  if (!allowed) throw new Error('Only a repository maintainer can merge this pull request.');
+  const headSha = dig(pr, 'head', 'sha'), baseRef = dig(pr, 'base', 'ref');
+  if (dig(pr, 'state') !== 'open' || dig(pr, 'draft') || typeof headSha !== 'string' ||
+      !/^[0-9a-f]{40}$/.test(headSha) || dig(pr, 'head', 'repo', 'full_name') !== repository ||
+      dig(pr, 'base', 'repo', 'full_name') !== repository || typeof baseRef !== 'string') {
+    throw new Error('Pull request is closed, draft, or unavailable.');
+  }
+  if (dig(pr, 'mergeable') !== true || dig(pr, 'mergeable_state') !== 'clean') {
+    throw new Error('Pull request is not mergeable or required checks are not passing.');
+  }
+  const method = dig(repo, 'allow_merge_commit') ? 'MERGE' : dig(repo, 'allow_squash_merge') ? 'SQUASH' : dig(repo, 'allow_rebase_merge') ? 'REBASE' : null;
+  if (!method) throw new Error('The repository has no supported merge method enabled.');
+  const response = await request(`https://api.github.com/repos/${repository}/pulls/${number}/merge`, {
+    method: 'PUT', headers, body: JSON.stringify({ sha: headSha, merge_method: method.toLowerCase() }), signal: AbortSignal.timeout(15000),
+  });
+  const data = await response.json();
+  if (!response.ok || !dig(data, 'merged')) throw new Error('GitHub could not merge the pull request.');
+  return { headSha };
+}
+
 // Keep credentials on the worker and never expose Git's authenticated output.
 export async function publish(job: Job, token: string, patch: string, checkLease: () => Promise<void>, request: HttpFetch = fetch): Promise<string> {
   if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(job.repository) || !/^[0-9a-f]{40}$/.test(job.base_sha) || !/^\d+$/.test(String(job.run_id)) || (job.issue_number != null && !/^[1-9]\d*$/.test(String(job.issue_number)))) throw new Error('Invalid publication details.');

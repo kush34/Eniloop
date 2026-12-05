@@ -94,6 +94,30 @@ function RunExtras({ detail, proposal, queued, workspace, onChanged }: {
   </>;
 }
 
+function MergePullRequest({ run, csrf, onChanged }: { run: ExecutionDetail['run']; csrf: string; onChanged: () => void }) {
+  const [state, setState] = useState<'idle' | 'merging' | 'error'>('idle');
+  const [error, setError] = useState('');
+  async function merge() {
+    setState('merging');
+    setError('');
+    try {
+      const body = new FormData();
+      body.set('run', run.id);
+      body.set('csrf', csrf);
+      const response = await fetch('/api/runs/merge', { method: 'POST', body });
+      if (!response.ok) throw new Error(await response.text() || 'Unable to merge the pull request.');
+      onChanged();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Unable to merge the pull request.');
+      setState('error');
+    }
+  }
+  return <div>
+    <Button type="button" variant="primary" onClick={merge} disabled={state === 'merging'}>{state === 'merging' ? 'Merging…' : 'Merge'}</Button>
+    {state === 'error' && <Notice tone="danger" role="alert">{error}</Notice>}
+  </div>;
+}
+
 export function ExecutionsView() {
   const params = useSearchParams();
   const runId = params.get('run') || null;
@@ -175,15 +199,18 @@ export function ExecutionsView() {
     if (runId && detail && workspace) {
       const { run } = detail;
       return <RunDetail key={run.id} run={run} refreshing={refreshingId === run.id} refreshFailed={failed}
+        pullRequest={detail.pullRequest}
         onRefresh={() => { setRefreshingId(run.id); refresh(); }}
         details={[
-          { label: 'Repository', value: workspace.repository.name },
-          ...(run.issue_number !== null ? [{ label: 'Issue', value: `#${run.issue_number}` }] : []),
+          { label: 'Repository', value: <a href={`https://github.com/${workspace.repository.name}`} target="_blank" rel="noreferrer">{workspace.repository.name}</a> },
+          ...(run.issue_number !== null ? [{ label: 'Issue', value: <a href={`https://github.com/${workspace.repository.name}/issues/${run.issue_number}`} target="_blank" rel="noreferrer">#{run.issue_number}</a> }] : []),
           ...(run.model ? [{ label: 'Model', value: run.model }] : []),
           ...(run.workflow_id && run.requester === workspace.userId ? [{ label: 'Workflow', value: <Link href={`/?tab=loops&workflow=${run.workflow_id}&version=${run.workflow_version}`}>{run.workflow_name} · v{run.workflow_version}</Link> }] : []),
           { label: 'Created', value: new Date(run.created_at).toLocaleString() },
         ]}
         actions={<>
+          {detail.canMerge && detail.pullRequest?.state === 'open' && detail.pullRequest.mergeable && workspace.csrf &&
+            <MergePullRequest run={run} csrf={workspace.csrf} onChanged={refreshRun}/>}
           {run.retry_finished_at && workspace.csrf && <RetryRun key={run.retry_finished_at} id={run.id} finishedAt={run.retry_finished_at} csrf={workspace.csrf} onChanged={refreshRun}/>}
           {run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) && <Link className="ui-btn ui-btn-secondary ui-btn-md" href={`/feedback/${run.id}`}>Give feedback</Link>}
         </>}
