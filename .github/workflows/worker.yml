@@ -8,4 +8,5 @@ jobs:
   tick:
     runs-on: ubuntu-latest
     steps:
-      - run: curl --fail --max-time 310 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ secrets.APP_URL }}/api/worker"
+      - run: |
+          curl --fail --max-time 310 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ secrets.APP_URL }}/api/worker"
