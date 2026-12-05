@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto';
-import { NextResponse, type NextRequest } from 'next/server';
+import { after, NextResponse, type NextRequest } from 'next/server';
 import { installationToken } from '../../../../../milestone/github-app.ts';
 import { readWebhookBody, verifyWebhook } from '../../../../../milestone/webhook.ts';
 import { validateWorkflow } from '../../../../../milestone/workflows.ts';
 import { getConnection } from '../../../../lib/connections';
 import { github } from '../../../../lib/github';
-import { enqueueRun } from '../../../../lib/runs';
+import { enqueueRun, scheduleQueuedRun } from '../../../../lib/runs';
 import { getWorkflow, workflowId } from '../../../../lib/workflows';
 import pg from 'pg';
 
+export const maxDuration = 300;
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 export async function POST(request: NextRequest) {
@@ -25,8 +26,12 @@ export async function POST(request: NextRequest) {
     const repo = await getConnection(owner), workflow = await getWorkflow(owner, id, version);
     if (!repo || !workflow || validateWorkflow(workflow).length || !workflow.nodes.some(node => node.type === 'trigger' && node.config === `webhook:task:${repo.id}:${repo.installation}`)) return new NextResponse('Workflow unavailable.', { status: 404 });
     const key = createHash('sha256').update(JSON.stringify([source, eventId, owner, id])).digest('hex');
-    const existing = await pool.query('SELECT id::text FROM runs WHERE request_key=$1 AND requester=$2 AND repository=$3 AND issue_number IS NULL', [key, owner, repo.name]);
-    if (existing.rowCount) return NextResponse.json({ run: existing.rows[0].id }, { status: 202 });
+    const existing = await pool.query<{ id: string }>('SELECT id::text FROM runs WHERE request_key=$1 AND requester=$2 AND repository=$3 AND issue_number IS NULL', [key, owner, repo.name]);
+    if (existing.rows[0]) {
+      const run = existing.rows[0].id;
+      scheduleQueuedRun(run, after);
+      return NextResponse.json({ run }, { status: 202 });
+    }
     const latest = await pool.query('SELECT MAX(version) AS version FROM workflow_versions WHERE owner=$1 AND id=$2', [owner, id]);
     if (Number(latest.rows[0]?.version) !== version) return new NextResponse('Workflow version changed.', { status: 409 });
     if (!process.env.SIE_CODE_MODEL?.trim()) return new NextResponse('Worker model not configured.', { status: 503 });
@@ -40,6 +45,7 @@ export async function POST(request: NextRequest) {
     if (typeof branch.sha !== 'string' || !/^[0-9a-f]{40}$/.test(branch.sha)) throw new Error('Invalid default branch.');
     const task = { number: null, title: title.trim(), body, _eniloo_source: { source, eventId }, _eniloo_installation_id: repo.installation };
     const run = await enqueueRun(owner, repo, task, branch.sha, key, process.env.SIE_CODE_MODEL.trim(), workflow, true);
+    scheduleQueuedRun(run, after);
     return NextResponse.json({ run }, { status: 202 });
   } catch (error) {
     console.error('Task webhook could not enqueue workflow:', error instanceof Error ? error.message : 'unknown error');

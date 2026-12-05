@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import pg from 'pg';
 import { snapshotIssue } from './github.ts';
-import { enqueueRun, stopRun } from './runs.ts';
+import { enqueueRun, scheduleQueuedRun, stopRun } from './runs.ts';
 import { randomUUID } from 'node:crypto';
 
 test('stop revokes a run lease only for its owner and prevents retry', { skip: !process.env.TEST_DATABASE_URL }, async () => {
@@ -66,4 +66,37 @@ test('enqueue is atomic and idempotent', { skip: !process.env.TEST_DATABASE_URL 
     await assert.rejects(enqueueRun('42', { ...repo, id: 8 }, { number: 5 }, 'a'.repeat(40), 'other'), /changed/);
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM runs WHERE requester=$1', ['42'])).rows[0].n, 1);
   } finally { await pool.end(); }
+});
+
+test('Vercel wake-ups claim only the requested run, once', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  if (process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL) throw new Error('The test and application database must match.');
+  const pool = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  const oldVercel = process.env.VERCEL;
+  const ids: string[] = [];
+  try {
+    for (let i = 0; i < 2; i++) {
+      const { rows } = await pool.query<{ run_id: string }>(`WITH run AS (
+        INSERT INTO runs (request_key, requester, repository, issue_snapshot, base_sha)
+        VALUES ($1, $1, 'test/repo', '{}', $2) RETURNING id
+      ) INSERT INTO jobs (run_id, max_attempts) SELECT id, 1 FROM run RETURNING run_id::text`, [randomUUID(), 'a'.repeat(40)]);
+      ids.push(rows[0].run_id);
+    }
+    process.env.VERCEL = '1';
+    const scheduled: (() => Promise<void>)[] = [];
+    scheduleQueuedRun(ids[1], task => { scheduled.push(task); });
+    scheduleQueuedRun(ids[1], task => { scheduled.push(task); });
+    const attempts = () => pool.query('SELECT attempts FROM jobs WHERE run_id=ANY($1::bigint[]) ORDER BY run_id', [ids]);
+    assert.deepEqual((await attempts()).rows.map(row => row.attempts), [0, 0]);
+    assert.equal(scheduled.length, 2);
+    await Promise.all(scheduled.map(task => task()));
+    assert.deepEqual((await attempts()).rows.map(row => row.attempts), [0, 1]);
+  } finally {
+    if (oldVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = oldVercel;
+    await pool.query('DELETE FROM run_events WHERE run_id=ANY($1::bigint[])', [ids]);
+    await pool.query('DELETE FROM job_attempts WHERE job_id IN (SELECT id FROM jobs WHERE run_id=ANY($1::bigint[]))', [ids]);
+    await pool.query('DELETE FROM jobs WHERE run_id=ANY($1::bigint[])', [ids]);
+    await pool.query('DELETE FROM runs WHERE id=ANY($1::bigint[])', [ids]);
+    await pool.end();
+  }
 });
