@@ -83,3 +83,24 @@
 .ui-search:focus-within { border-color: var(--border-focus); }
 .ui-section-title { margin: 0 0 var(--space-3); font-size: var(--text-lg); font-weight: 600; }
 .ui-footnote { margin: 0; color: var(--faint); font-size: var(--text-sm); }
+
+.ui-logo { display: block; flex: none; fill: var(--logo); }
+.ui-kbd { padding: 1px 5px; border: 1px solid var(--border-strong); border-radius: 4px; background: none; color: inherit; font: inherit; font-size: var(--text-xs); }
+.ui-settings-group { display: flex; flex-direction: column; gap: var(--space-3); }
+.ui-settings-group h2 { margin: 0; font-size: var(--text-base); font-weight: 600; color: var(--muted); }
+.ui-settings-group p { margin: 4px 0 0; color: var(--faint); font-size: var(--text-sm); }
+.ui-settings-card { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.ui-settings-row { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: center; justify-content: space-between; margin: 0; padding: var(--space-4) 18px; color: var(--text); font-size: var(--text-md); }
+.ui-settings-row + .ui-settings-row { border-top: 1px solid var(--border); }
+.ui-settings-label { font-weight: 500; }
+.ui-settings-desc { margin-top: 2px; color: var(--muted); font-size: var(--text-base); font-weight: 400; }
+.ui-settings-control { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-base); }
+.ui-settings-control input[type="time"], .ui-settings-control input[type="number"] { height: 32px; padding: 0 10px; background: var(--bg); }
+.ui-segmented { display: inline-flex; padding: 3px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg); font-size: var(--text-base); }
+.ui-segmented button { height: 28px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted); font: inherit; font-weight: 400; cursor: pointer; }
+.ui-segmented button:hover { color: var(--text); background: none; }
+.ui-segmented button[aria-checked="true"] { background: var(--surface-3); color: var(--text-strong); }
+.ui-segmented button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.ui-brand { display: inline-block; flex: none; background: center / contain no-repeat; }
+.ui-brand-mono { background: currentColor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }

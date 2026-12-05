@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import Link from 'next/link';
 import { HomeSkeleton, HomeView } from './home';
 import { SidebarProvider, Sidebar, WorkspaceHeader, SidebarSettings } from './sidebar';
+import { AppSidebar } from './sidebar-data';
 import { getConnection } from '../lib/connections';
 import { getProposals, getRuns } from '../lib/runs';
 import { cookies } from 'next/headers';
@@ -24,14 +25,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
   const activeTab = tabs.find(name => name.toLowerCase() === tab) ?? 'Home';
   // Home loads its own data inside Suspense so a skeleton shows while it does.
   // The header stays outside Suspense: hydrating it later, after the saved sidebar view has loaded, causes a mismatch.
-  if (activeTab === 'Home') return <SidebarProvider initialMode={initialMode}><Sidebar activeTab={activeTab}/><section className="content home-content"><WorkspaceHeader activeTab={activeTab}/><ThreadNavigation><Suspense fallback={<HomeSkeleton/>}><HomeView runId={run} queued={queued} startError={startError} issue={issue}/></Suspense></ThreadNavigation></section></SidebarProvider>;
+  if (activeTab === 'Home') return <SidebarProvider initialMode={initialMode}><Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense><section className="content home-content"><WorkspaceHeader activeTab={activeTab}/><ThreadNavigation><Suspense fallback={<HomeSkeleton/>}><HomeView runId={run} queued={queued} startError={startError} issue={issue}/></Suspense></ThreadNavigation></section></SidebarProvider>;
   if (activeTab === 'Rules') return <SidebarProvider initialMode={initialMode}>
-    <Sidebar activeTab={activeTab}/>
+    <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
     <section className="content"><WorkspaceHeader activeTab={activeTab}/>
       <Suspense fallback={<RulesSkeleton/>}><RulesView/></Suspense>
     </section>
   </SidebarProvider>;
-  if (activeTab === 'Loops') return <SidebarProvider initialMode={initialMode}><Sidebar activeTab={activeTab}/>
+  if (activeTab === 'Loops') return <SidebarProvider initialMode={initialMode}><Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
     <section className="content loops-content"><WorkspaceHeader activeTab={activeTab}/><Loops id={workflow} version={version}/></section>
   </SidebarProvider>;
   const workflowFilter = workflow && workflowId.test(workflow) ? workflow : undefined;
@@ -92,7 +93,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
       </>)
     : <ExecutionsList error={error} selected={selected || undefined} session={session} workflowFilter={workflowFilter} issues={issues} issueError={issueError} runs={displayedRuns} runsError={runsError} queued={queued} requestKey={requestKey} statusFilter={statusFilter} query={query}/>;
   return <SidebarProvider initialMode={initialMode}>
-    <Sidebar activeTab={activeTab}/>
+    <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
     <section className="content"><WorkspaceHeader activeTab={activeTab} detail={runPage && selectedRun ? `Run #${selectedRun.id}` : undefined}/>{execution && selected && !runPage && <RunPoller/>}{body}</section>
   </SidebarProvider>;
 }
