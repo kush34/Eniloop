@@ -58,7 +58,12 @@ export async function repositories(token: string) {
   return repos;
 }
 
-export type Issue = { number: number; title: string; body: string | null; html_url: string; state: string; pull_request?: unknown };
+export type Issue = { number: number; title: string; body: string | null; html_url: string; state: string; pull_request?: unknown; labels?: ({ name?: string } | string)[]; user?: { login?: string } | null; created_at?: string };
+/** What the composer needs to show an issue chip's hover card. */
+export type IssueSummary = { number: number; title: string; state: string; body: string; labels: string[]; author: string; created: string; runs: number };
+export function issueSummary(issue: Issue, runs: number): IssueSummary {
+  return { number: issue.number, title: issue.title, state: issue.state, body: (issue.body ?? '').slice(0, 240), labels: (issue.labels ?? []).map(label => typeof label === 'string' ? label : label.name ?? '').filter(Boolean), author: issue.user?.login ?? '', created: issue.created_at ?? '', runs };
+}
 export async function openIssues(repo: Repository, token: string): Promise<Issue[]> {
   const data = await github(`/repos/${repo.name}/issues?state=open&per_page=100`, token);
   if (!Array.isArray(data)) throw new Error('Unexpected GitHub issue response.');

@@ -1,56 +1,6 @@
 @import "tailwindcss/theme.css";
 @import "tailwindcss/utilities.css";
-:root {
-    --background: #171716;
-    --foreground: #eee;
-    --secondary: #20201f;
-    --secondary-foreground: #aaa;
-    --border: #343433;
-    --foreground-strong: #fff;
-    --secondary-active: #383735;
-    --muted-foreground: #999;
-    --primary-muted: #ef9364;
-    --body-foreground: #bcbcb8;
-    --primary-foreground: #f5a577;
-    --primary: #ee9c6d;
-    --on-primary: #1b1715;
-    --input-background: #282827;
-    --input-border: #52514f;
-    --notice-background: #38302b;
-    --success: #b2d3b3;
-    --border-strong: #454440;
-    --status-border: #666;
-    --destructive: #ffaaa0;
-    --warning: #f5c77b;
-    --secondary-hover: #242423;
-}
-
-:root { color-scheme: dark; }
-:root[data-theme="light"] {
-    color-scheme: light;
-    --background: #faf9f7;
-    --foreground: #242321;
-    --secondary: #f0efec;
-    --secondary-foreground: #514e49;
-    --border: #d8d5d0;
-    --foreground-strong: #171614;
-    --secondary-active: #e2ded8;
-    --muted-foreground: #625e58;
-    --primary-muted: #99420f;
-    --body-foreground: #514e49;
-    --primary-foreground: #9a3e0a;
-    --primary: #a34715;
-    --on-primary: #fff;
-    --input-background: #fff;
-    --input-border: #77716a;
-    --notice-background: #fff0e3;
-    --success: #276339;
-    --border-strong: #8c857d;
-    --status-border: #77716a;
-    --destructive: #ab3029;
-    --warning: #835600;
-    --secondary-hover: #e9e6e1;
-}
+@import "./theme.css";
 
 * {
     box-sizing: border-box
@@ -575,7 +525,7 @@ aside nav a,
         height: 100dvh;
         transform: translateX(calc(-100% + 10px));
         transition: transform 200ms cubic-bezier(0.32, 0.72, 0, 1);
-        box-shadow: 4px 0 18px #0003;
+        box-shadow: var(--shadow-edge);
     }
     .sidebar-hover > #main-sidebar > * { visibility: hidden; transition: visibility 0s linear 200ms; }
     .sidebar-hover > #main-sidebar:is(:hover, :focus-within) { transform: translateX(0); }
@@ -896,7 +846,7 @@ button:disabled { opacity: .65; cursor: progress; }
 .thread-action-buttons button, .thread-action-buttons summary { margin: 0; }
 .thread-action-buttons details { position: relative; }
 .thread-action-buttons summary { cursor: pointer; list-style: none; }
-.snooze-menu { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; display: grid; gap: 8px; width: 250px; padding: 12px; background: var(--background); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px #0003; }
+.snooze-menu { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; display: grid; gap: 8px; width: 250px; padding: 12px; background: var(--background); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-float); }
 .snooze-menu button { text-align: left; }
 .snooze-menu label { display: grid; gap: 5px; }
 .snooze-settings input {
@@ -913,7 +863,7 @@ html.sidebar-pending body { visibility: hidden; }
 .rare-toast {
     position: relative;
     width: 100%;
-    filter: drop-shadow(0 2px 5px #0003);
+    filter: drop-shadow(0 2px 5px var(--overlay));
 }
 
 .rare-toast-card {
@@ -1025,7 +975,7 @@ button.composer-select-trigger:disabled { opacity: .5; cursor: not-allowed; }
 .composer-select-value { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .composer-select-leading { flex: none; color: var(--secondary-foreground); }
 .composer-select-icon { display: flex; flex: none; color: var(--secondary-foreground); }
-.composer-select-content { z-index: 100; width: max(var(--radix-select-trigger-width), 220px); max-width: min(440px, calc(100vw - 24px)); max-height: min(320px, var(--radix-select-content-available-height)); overflow: hidden; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--background); color: var(--foreground); box-shadow: 0 8px 24px #0003; }
+.composer-select-content { z-index: 100; width: max(var(--radix-select-trigger-width), 220px); max-width: min(440px, calc(100vw - 24px)); max-height: min(320px, var(--radix-select-content-available-height)); overflow: hidden; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--background); color: var(--foreground); box-shadow: var(--shadow-float); }
 .composer-select-viewport { padding: 4px; }
 .composer-select-item { position: relative; display: flex; align-items: center; min-height: 34px; padding: 7px 30px 7px 10px; border-radius: 4px; font-size: 13px; line-height: 1.4; cursor: default; outline: none; overflow-wrap: anywhere; }
 .composer-select-item[data-highlighted] { background: var(--secondary-active); color: var(--foreground-strong); }
@@ -1039,7 +989,7 @@ button.composer-select-trigger:disabled { opacity: .5; cursor: not-allowed; }
 .thread-card-actions > button:hover { background: var(--secondary-active); }
 .thread-card-actions > button:focus-visible { outline: 2px solid var(--primary); }
 .thread-snooze-dialog { width: min(340px, calc(100vw - 32px)); padding: 18px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--background); color: var(--foreground); }
-.thread-snooze-dialog::backdrop { background: #0008; }
+.thread-snooze-dialog::backdrop { background: var(--overlay); }
 .snooze-dialog-heading { display: flex; align-items: center; justify-content: space-between; }
 .snooze-dialog-heading button { background: transparent; color: var(--foreground); padding: 2px 6px; font-size: 20px; }
 .snooze-dialog-options { display: grid; gap: 8px; margin-top: 12px; }
@@ -1183,7 +1133,7 @@ button.composer-select-trigger:disabled { opacity: .5; cursor: not-allowed; }
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--secondary);
-    box-shadow: 0 6px 20px rgb(0 0 0 / 22%);
+    box-shadow: var(--shadow-float);
     font-size: 13px;
 }
 .workflow-inspector-heading {
@@ -1306,7 +1256,7 @@ button.composer-select-trigger:disabled { opacity: .5; cursor: not-allowed; }
         inset: 0 0 0 auto;
         width: min(340px, 100%);
         z-index: 2;
-        box-shadow: -8px 0 24px rgb(0 0 0 / 20%);
+        box-shadow: var(--shadow-edge);
     }
 }
 @media (max-width: 700px) {
@@ -1316,3 +1266,4 @@ button.composer-select-trigger:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 600px) {
     .loops-list { padding: 20px 16px; }
 }
+
