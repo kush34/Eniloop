@@ -8,9 +8,9 @@ import { Button, GitHubIcon, ProviderLogo } from '../components/ui';
 import type { IssueSummary } from '../lib/github';
 import { ModelPicker } from '../components/model-picker';
 
-type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; requestKey: string; issues: IssueSummary[]; defaultIssue?: string };
+type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; requestKey: string; issues: IssueSummary[]; files?: string[]; defaultIssue?: string };
 
-export function Composer({ models, defaultModel, csrf, repository, repositories, requestKey, issues, defaultIssue = '' }: Props) {
+export function Composer({ models, defaultModel, csrf, repository, repositories, requestKey, issues, files = [], defaultIssue = '' }: Props) {
   const [model, setModel] = useState(models.includes(defaultModel) ? defaultModel : models[0] ?? '');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -53,7 +53,7 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   return <div className="home-prompt">
     <div className="composer-box">
       <label htmlFor="home-issue" className="sr-only">Start a loop from an open GitHub issue</label>
-      <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={issues} repository={repository.name} disabled={pending || !!switching} describedBy="issue-help" placeholder="#123 and what the agent should do, for example: #123 add unit tests"/>
+      <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={issues} files={files} repository={repository.name} disabled={pending || !!switching} describedBy="issue-help" placeholder="#123 and what the agent should do, for example: #123 add unit tests"/>
       <p id="issue-help" className="composer-hint">Type <b className="hint-issue">#</b> to tag an issue · <b className="hint-file">@</b> to mention a file</p>
       <div className="composer-bar">
     <div className="composer-selects">

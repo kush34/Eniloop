@@ -69,6 +69,13 @@ export async function openIssues(repo: Repository, token: string): Promise<Issue
   if (!Array.isArray(data)) throw new Error('Unexpected GitHub issue response.');
   return data.filter((issue: Issue) => !issue.pull_request);
 }
+/** File paths on the default branch, for `@file` suggestions in the composer. */
+export async function repositoryFiles(repo: Repository, token: string): Promise<string[]> {
+  const details = await github(`/repos/${repo.name}`, token);
+  const tree = await github(`/repos/${repo.name}/git/trees/${encodeURIComponent(details.default_branch)}?recursive=1`, token);
+  if (!Array.isArray(tree.tree)) throw new Error('Unexpected GitHub tree response.');
+  return tree.tree.filter((item: { type: string }) => item.type === 'blob').map((item: { path: string }) => item.path);
+}
 export async function snapshotIssue(repo: Repository, number: number, token: string, allowClosed = false) {
   const details = await github(`/repos/${repo.name}`, token);
   if (details.id !== repo.id || typeof details.default_branch !== 'string' || !details.default_branch) throw new Error('Repository has changed or has no default branch.');
