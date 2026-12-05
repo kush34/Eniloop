@@ -255,6 +255,34 @@ export async function claimJob(pool: Db): Promise<Job | undefined> {
   return result.rows[0];
 }
 
+export async function expireJobs(pool: Pool): Promise<void> {
+  await pool.query(`WITH expired AS (UPDATE jobs SET finished_at=now(), lease_token=NULL, workflow_checkpoint=NULL WHERE finished_at IS NULL AND attempts >= max_attempts AND lease_until < now() RETURNING id, run_id, attempts), recorded AS (UPDATE job_attempts SET status='expired', finished_at=now() FROM expired WHERE job_attempts.job_id=expired.id AND job_attempts.attempt=expired.attempts), logged AS (INSERT INTO run_events (run_id, attempt, kind, message) SELECT run_id, attempts, 'error', 'Worker lease expired after the final attempt.' FROM expired) UPDATE runs SET status='failed', updated_at=now() WHERE id IN (SELECT run_id FROM expired)`);
+}
+
+export async function runJob(pool: Pool, job: Job): Promise<void> {
+  const sandboxState: RunState = { sandbox: null, lost: false };
+  const stopRenewal = renewLease(pool, job, 2000, async () => { sandboxState.lost = true; if (sandboxState.sandbox) await sandboxState.sandbox.kill().catch(() => {}); });
+  try {
+    await pool.query("UPDATE runs SET status='inspecting', updated_at=now() WHERE id=$1 AND status='queued' AND EXISTS (SELECT 1 FROM jobs WHERE id=$2 AND lease_token=$3 AND lease_until > now())", [job.run_id, job.id, job.lease_token]);
+    await event(pool, job, 'progress', 'Inspection started.');
+    await inspect(pool, job, sandboxState);
+  } catch (error) {
+    if (!sandboxState.lost) console.error(`Unable to start job ${job.id}: ${errorMessage(error)}`);
+  } finally { await stopRenewal(); }
+}
+
+/** One pass of every worker loop, for serverless hosts that cannot keep a process running. */
+export async function tick(pool: Pool): Promise<void> {
+  await processOneGithubDelivery(pool).catch(error => { if (errorField(error, 'code') !== '42P01') console.error(`GitHub webhook inbox failed: ${errorMessage(error)}`); });
+  try {
+    const request = await claimReplay(pool);
+    if (request) await processReplay(pool, request, item => credential(pool, { requester: item.requested_by, repository: item.repository, issue_snapshot: item.issue_snapshot }));
+  } catch (error) { if (errorField(error, 'code') !== '42P01') console.error(`Proposal replay worker: ${errorMessage(error)}`); }
+  await expireJobs(pool);
+  const job = await claimJob(pool);
+  if (job) await runJob(pool, job);
+}
+
 async function main(): Promise<void> {
   if (!process.env.DATABASE_URL || !process.env.CREDENTIAL_ENCRYPTION_KEY) throw new Error('DATABASE_URL and CREDENTIAL_ENCRYPTION_KEY are required.');
   await checkModels();
@@ -288,18 +316,10 @@ async function main(): Promise<void> {
     }
   })();
   for (;;) {
-    await pool.query(`WITH expired AS (UPDATE jobs SET finished_at=now(), lease_token=NULL, workflow_checkpoint=NULL WHERE finished_at IS NULL AND attempts >= max_attempts AND lease_until < now() RETURNING id, run_id, attempts), recorded AS (UPDATE job_attempts SET status='expired', finished_at=now() FROM expired WHERE job_attempts.job_id=expired.id AND job_attempts.attempt=expired.attempts), logged AS (INSERT INTO run_events (run_id, attempt, kind, message) SELECT run_id, attempts, 'error', 'Worker lease expired after the final attempt.' FROM expired) UPDATE runs SET status='failed', updated_at=now() WHERE id IN (SELECT run_id FROM expired)`);
+    await expireJobs(pool);
     const job = await claimJob(pool);
     if (!job) { await new Promise(resolve => setTimeout(resolve, 2000)); continue; }
-    const sandboxState: RunState = { sandbox: null, lost: false };
-    const stopRenewal = renewLease(pool, job, 2000, async () => { sandboxState.lost = true; if (sandboxState.sandbox) await sandboxState.sandbox.kill().catch(() => {}); });
-    try {
-      await pool.query("UPDATE runs SET status='inspecting', updated_at=now() WHERE id=$1 AND status='queued' AND EXISTS (SELECT 1 FROM jobs WHERE id=$2 AND lease_token=$3 AND lease_until > now())", [job.run_id, job.id, job.lease_token]);
-      await event(pool, job, 'progress', 'Inspection started.');
-      await inspect(pool, job, sandboxState);
-    } catch (error) {
-      if (!sandboxState.lost) console.error(`Unable to start job ${job.id}: ${errorMessage(error)}`);
-    } finally { await stopRenewal(); }
+    await runJob(pool, job);
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(error => { console.error(errorMessage(error)); process.exitCode = 1; });
