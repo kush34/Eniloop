@@ -10,6 +10,7 @@ import { workflowId } from '../lib/workflow-identifiers';
 import { isFresh, pollInterval } from '../lib/view-cache';
 import { RunFeedback } from './run-feedback';
 import { StopRun } from './stop-run';
+import { RetryRun } from './retry-run';
 import { NewRunButton } from './new-run-button';
 import { PagedTable } from '../components/pagination';
 import { RunDetail } from './run-detail';
@@ -179,7 +180,10 @@ export function ExecutionsView() {
           ...(run.workflow_id && run.requester === workspace.userId ? [{ label: 'Workflow', value: <Link href={`/?tab=loops&workflow=${run.workflow_id}&version=${run.workflow_version}`}>{run.workflow_name} · v{run.workflow_version}</Link> }] : []),
           { label: 'Created', value: new Date(run.created_at).toLocaleString() },
         ]}
-        actions={run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) ? <Link className="ui-btn ui-btn-secondary ui-btn-md" href={`/feedback/${run.id}`}>Give feedback</Link> : undefined}
+        actions={<>
+          {run.retry_attempt != null && workspace.csrf && <RetryRun key={run.retry_attempt} id={run.id} attempt={run.retry_attempt} csrf={workspace.csrf} onChanged={refreshRun}/>}
+          {run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) && <Link className="ui-btn ui-btn-secondary ui-btn-md" href={`/feedback/${run.id}`}>Give feedback</Link>}
+        </>}
         extras={<RunExtras detail={detail} proposal={proposal} queued={queued} workspace={workspace} onChanged={refreshRun}/>}/>;
     }
     if (!runId && workspace && list) return <ExecutionsList workspace={workspace} workflowFilter={workflowFilter} options={cache.options?.data}

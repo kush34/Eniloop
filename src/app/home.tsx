@@ -10,6 +10,7 @@ import { isFresh, pollInterval } from '../lib/view-cache';
 import { CompletionNotifications } from './completion-notifications';
 import { Composer } from './composer';
 import { StopRun } from './stop-run';
+import { RetryRun } from './retry-run';
 import { ThreadPanel } from './thread-panel';
 import { ThreadActions } from './thread-preferences';
 import { homeHref, NewThreadLink, useHomeCache } from './thread-navigation';
@@ -78,6 +79,7 @@ function Thread({ run, csrf, queued, threadKey, repository, chat, defaultModel, 
     <ThreadActions id={threadKey} naturallySettled={state.group === 'settled'}/>
     {queued && run.status === 'queued' && <p className="success" role="status">Run #{run.id} queued. This thread updates as the worker reports progress.</p>}
     {state.group === 'working' && csrf && <StopRun key={run.id} id={run.id} csrf={csrf} onChanged={refresh}/>}
+    {run.retry_attempt != null && csrf && <RetryRun key={run.retry_attempt} id={run.id} attempt={run.retry_attempt} csrf={csrf} onChanged={refresh}/>}
     {run.workflow ? <><WorkflowProgress workflow={run.workflow} events={run.events} status={run.status}/><div className="conversation" aria-label="Worker activity">{run.events.length ? run.events.filter(event => event.kind !== 'step_id' && event.kind !== 'steer_ready').map(event => <Message key={event.id} event={event}/>) : <p className="muted">Waiting for worker activity.</p>}</div></> : <RunConversation run={run}/>}
     {chat}
     {run.workflow && csrf && activeStatuses.includes(run.status) && <ThreadSteer key={run.id} runId={run.id} workflow={run.workflow} csrf={csrf} repository={repository} issue={run.issue_number} model={run.model ?? defaultModel} status={run.status} onChanged={refresh}/>}
