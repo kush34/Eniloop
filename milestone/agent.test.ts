@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ChatMessage } from '@superlinked/sie-sdk';
 import { runAgent, type ChatReply, type ChatRequest } from './agent.ts';
 import { checkout, WORKSPACE } from './checkout.ts';
@@ -18,6 +21,18 @@ const text = (message: ChatMessage | undefined): string => typeof message?.conte
 test('checkout rejects invalid repository and commit before executing Git', async () => {
   await assert.rejects(checkout(idle, '../bad', 'a'.repeat(40), 'token'), /Invalid repository/);
   await assert.rejects(checkout(idle, 'owner/repo', 'bad', 'token'), /Invalid repository/);
+});
+
+test('checkout reports when the worker cannot find Git', async t => {
+  const path = process.env.PATH;
+  const emptyPath = await mkdtemp(join(tmpdir(), 'eniloo-test-path-'));
+  t.after(async () => {
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+    await rm(emptyPath, { recursive: true, force: true });
+  });
+  process.env.PATH = emptyPath;
+  await assert.rejects(checkout(idle, 'owner/repo', 'a'.repeat(40), 'token'), /Git is missing from the worker PATH/);
 });
 
 test('agent executes sandbox commands and returns the model result', async () => {
