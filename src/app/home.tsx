@@ -25,6 +25,7 @@ const startErrors: Record<string, string> = {
   failed: 'Unable to queue the run. Check repository access and try again.',
 };
 const eventLabels: Record<string, string> = { progress: 'Progress', plan: 'Plan', step: 'Workflow step', handoff: 'Step inputs', check: 'Verification', replay: 'Replay verdict', rules: 'Approved rules applied', approval: 'Approval requested', approved: 'Approved', rejected: 'Rejected', agent: 'Agent', diff: 'Changes', pull_request: 'Pull request', error: 'Error', stopped: 'Stopped' };
+const activeStatuses = ['queued', 'inspecting', 'awaiting_approval'];
 
 function Layout({ panel, children }: { panel: ReactNode; children: ReactNode }) {
   return <div className="home-layout">{panel}<div className="home-main">{children}</div></div>;
@@ -67,7 +68,7 @@ function RunConversation({ run }: { run: HomeRun }) {
   </div>;
 }
 
-function Thread({ run, csrf, queued, threadKey, repository, composer, chat, defaultModel, refresh }: { run: HomeRun; csrf?: string; queued: boolean; threadKey: string; repository: string; composer: ReactNode; chat: ReactNode; defaultModel: string; refresh: () => void }) {
+function Thread({ run, csrf, queued, threadKey, repository, chat, defaultModel, refresh }: { run: HomeRun; csrf?: string; queued: boolean; threadKey: string; repository: string; chat: ReactNode; defaultModel: string; refresh: () => void }) {
   const state = threadState(run);
   return <div className="thread-chat">
     <div className="thread-header">
@@ -79,13 +80,12 @@ function Thread({ run, csrf, queued, threadKey, repository, composer, chat, defa
     {state.group === 'working' && csrf && <StopRun key={run.id} id={run.id} csrf={csrf} onChanged={refresh}/>}
     {run.workflow ? <><WorkflowProgress workflow={run.workflow} events={run.events} status={run.status}/><div className="conversation" aria-label="Worker activity">{run.events.length ? run.events.filter(event => event.kind !== 'step_id' && event.kind !== 'steer_ready').map(event => <Message key={event.id} event={event}/>) : <p className="muted">Waiting for worker activity.</p>}</div></> : <RunConversation run={run}/>}
     {chat}
-    {run.workflow && csrf && ['queued', 'inspecting', 'awaiting_approval'].includes(run.status) ? <ThreadSteer key={run.id} runId={run.id} workflow={run.workflow} csrf={csrf} repository={repository} issue={run.issue_number} model={run.model ?? defaultModel} status={run.status} onChanged={refresh}/> : composer}
+    {run.workflow && csrf && activeStatuses.includes(run.status) && <ThreadSteer key={run.id} runId={run.id} workflow={run.workflow} csrf={csrf} repository={repository} issue={run.issue_number} model={run.model ?? defaultModel} status={run.status} onChanged={refresh}/>}
   </div>;
 }
 
 const composerLifetime = 30_000;
 const validId = /^[1-9]\d{0,17}$/;
-const activeStatuses = ['queued', 'inspecting', 'awaiting_approval'];
 
 async function requestHome(params: URLSearchParams, signal: AbortSignal): Promise<HomeResponse> {
   const response = await fetch(`/api/home?${params}`, { signal, cache: 'no-store' });
@@ -164,7 +164,7 @@ export function HomeView() {
     };
   }, [chatId, runId, key, revision, store]);
 
-  const needsComposer = !!workspace && (!key || (detail?.kind === 'run' && (!detail.run.workflow || !activeStatuses.includes(detail.run.status))));
+  const needsComposer = !!workspace && !key;
   const workspaceScope = workspace?.scope;
   const csrf = workspace?.csrf;
   const [composerError, setComposerError] = useState(false);
@@ -205,7 +205,7 @@ export function HomeView() {
     <Composer models={options.models} defaultModel={workspace.defaultModel} csrf={workspace.csrf} repository={workspace.repository}
       repositories={workspace.repositories} issues={options.issues.map(item => ({ ...item, runs: counts[item.number] ?? 0 }))}
       files={options.files} defaultIssue={issue}/>
-    {options.issueError ? <p className="notice" role="alert">Unable to load issues. Check repository access and try again.</p> : !key && !options.issues.length && <p className="notice">No open issues found in the first 100 open items of {workspace.repository.name}.</p>}
+    {options.issueError ? <p className="notice" role="alert">Unable to load issues. Check repository access and try again.</p> : !options.issues.length && <p className="notice">No open issues found in the first 100 open items of {workspace.repository.name}.</p>}
   </> : composerError ? <><p className="notice" role="alert">Unable to load the composer.</p>{retry}</> : <p role="status">Loading composer…</p>;
 
   const renderContent = () => {
@@ -219,10 +219,8 @@ export function HomeView() {
     }
     if (detail?.kind === 'run') {
       const { run, messages } = detail;
-      const issue = options?.issues.some(item => item.number === run.issue_number) ? String(run.issue_number) : undefined;
       return <Thread key={key} run={run} csrf={workspace.csrf} repository={workspace.repository.name} threadKey={`${workspace.scope}:${run.id}`}
         queued={params.get('queued') === run.id} defaultModel={workspace.defaultModel} refresh={refreshRun}
-        composer={<div className="thread-steer"><p>Start another run</p>{composer(issue)}</div>}
         chat={<ThreadChat endpoint={`/api/runs/${run.id}/chat`} title="Ask about this run" suggestions={['Why did this run fail?', 'What changed in this run?', 'Summarize the agent’s progress']} csrf={workspace.csrf} initial={messages} onChanged={refreshMessages}/>}/>;
     }
     if (key) {
