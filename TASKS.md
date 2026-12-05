@@ -9,20 +9,20 @@
 [ ] Choose the demo repository and one real bug that passed existing CI.
 
 ### Day 1 afternoon — feedback and proposal
-- [ ] Feedback: link a PR review comment or bug report to a run, with its source URL and the affected commit (store "unknown" if it can't be identified).
-- [ ] Proposal: have the agent write a regression test for the feedback and save it as a numbered version.
-- [ ] Show the feedback and proposal on the run page.
+- [x] Feedback: link a PR review comment or bug report to a run, with its source URL and the affected commit (store "unknown" if it can't be identified).
+- [x] Proposal: have the agent write a regression test for the feedback and save it as a numbered version.
+- [x] Show the feedback and proposal on the run page.
 
 ### Day 2 morning — replay
-- [ ] Run the proposed test on the buggy commit; it must fail on the intended check.
-- [ ] Run it on the fixed commit; it must pass.
-- [ ] Store the commands, output, commits and result for each case. Show "setup failed" and "inconclusive" separately from "failure reproduced".
-- [ ] Mark the replay out of date when the proposal or commits change.
+- [x] Run the proposed test on the buggy commit; it must fail on the intended check.
+- [x] Run it on the fixed commit; it must pass.
+- [x] Store the commands, output, commits and result for each case. Show "setup failed" and "inconclusive" separately from "failure reproduced".
+- [x] Mark the replay out of date when the proposal or commits change.
 
 ### Day 2 afternoon — approval and rule
-- [ ] Approve or reject one exact proposal version; record who and when, and the reason for a rejection.
-- [ ] Block approval on the server when the replay is missing, failed or out of date.
-- [ ] Turn an approved proposal into a rule (existing Rules tab) and confirm the next run picks it up.
+- [x] Approve or reject one exact proposal version; record who and when, and the reason for a rejection.
+- [x] Block approval on the server when the replay is missing, failed or out of date.
+- [x] Turn an approved proposal into a rule (existing Rules tab) and confirm the next run picks it up.
 
 ### Day 2 evening — demo
 - [ ] Run the full flow once: ticket → PR → feedback → proposal → replay → approval → rule applied on the next run.
