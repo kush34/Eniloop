@@ -31,8 +31,10 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   async function submit(prompt: string) {
     if (pending) return;
     const { number, instructions } = parseRequest(prompt);
-    if (!number || !issues.some(issue => String(issue.number) === number)) {
-      setValue(prompt); setError('Include the number of an open issue, for example #123, or choose one below.'); return;
+    // No issue number: talk to the model in a chat thread instead of starting a run.
+    if (!number) { if (prompt.trim()) await startChat(prompt.trim()); return; }
+    if (!issues.some(issue => String(issue.number) === number)) {
+      setValue(prompt); setError(`#${number} is not an open issue in ${repository.name}. Choose one below, or remove the number to chat instead.`); return;
     }
     if (instructions.length > 4000) { setValue(prompt); setError('Keep your instructions under 4000 characters.'); return; }
     setPending(true); setError('');
@@ -49,18 +51,29 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     } catch { setError('Unable to start the loop. Please try again.'); }
     finally { setPending(false); }
   }
-  const blocked = pending || !!switching || !issues.length || !model;
+  async function startChat(prompt: string) {
+    if (prompt.length > 2000) { setValue(prompt); setError('Keep your message under 2000 characters.'); return; }
+    setPending(true); setError('');
+    try {
+      const response = await fetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf, repository: repository.id, model, prompt }) });
+      if (!response.ok) throw new Error(response.status >= 500 ? 'Unable to start the chat. Please try again.' : await response.text());
+      const { id } = await response.json();
+      router.push(`/?tab=home&chat=${encodeURIComponent(id)}`);
+    } catch (failure) { setValue(prompt); setError(failure instanceof Error && failure.message ? failure.message : 'Unable to start the chat. Please try again.'); setPending(false); }
+  }
+  const chatting = !parseRequest(value).number;
+  const blocked = pending || !!switching || !model || !value.trim() || (!chatting && !issues.length);
   return <div className="home-prompt">
     <div className="composer-box">
-      <label htmlFor="home-issue" className="sr-only">Start a loop from an open GitHub issue</label>
-      <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={issues} files={files} repository={repository.name} disabled={pending || !!switching} describedBy="issue-help" placeholder="#123 and what the agent should do, for example: #123 add unit tests"/>
-      <p id="issue-help" className="composer-hint">Type <b className="hint-issue">#</b> to tag an issue · <b className="hint-file">@</b> to mention a file</p>
+      <label htmlFor="home-issue" className="sr-only">Chat with the model, or start a run from an open GitHub issue</label>
+      <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={issues} files={files} repository={repository.name} disabled={pending || !!switching} describedBy="issue-help" placeholder="Ask anything, or #123 and what the agent should do"/>
+      <p id="issue-help" className="composer-hint">Type <b className="hint-issue">#</b> to start a run on an issue, or just chat · <b className="hint-file">@</b> to mention a file</p>
       <div className="composer-bar">
     <div className="composer-selects">
       <Picker label="Repository" value={String(repository.id)} disabled={pending || !!switching} onChange={switchRepository} options={repositories.map(repo => ({ value: String(repo.id), label: repo.name }))}/>
       {models.length ? <ModelPicker className="home-model-picker" models={models.map(name => ({ id: name, name, provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={model} onChange={setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>}
     </div>
-      <span className="composer-spacer"/><Button variant="primary" disabled={blocked} onClick={() => void submit(value)}>{pending ? 'Starting…' : 'Start run'}</Button>
+      <span className="composer-spacer"/><Button variant="primary" disabled={blocked} onClick={() => void submit(value)}>{pending ? 'Starting…' : chatting ? 'Start chat' : 'Start run'}</Button>
       </div>
     </div>
     {!models.length && <p className="notice" role="alert">No tool-capable models available. Check the SIE connection.</p>}
