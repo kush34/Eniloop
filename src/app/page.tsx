@@ -1,12 +1,11 @@
 import { Suspense } from 'react';
-import { HomeView } from './home';
 import { SidebarProvider, Sidebar, WorkspaceHeader, SidebarSettings } from './sidebar';
 import { AppSidebar } from './sidebar-data';
 import { getConnection } from '../lib/connections';
 import { cookies } from 'next/headers';
 import { RulesSkeleton, RulesView } from './rules-view';
 import { Loops } from './loops';
-import { ExecutionsView } from './executions-view';
+import { WorkspaceView } from './workspace-view';
 import { ConnectorsView } from './connectors-view';
 import { Page, PageHeader } from '../components/ui';
 import { config, getSession, githubAppInstallUrl, repositories, type Session, type Repository } from '../lib/github';
@@ -17,7 +16,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
   const savedMode = (await cookies()).get('eniloo-sidebar')?.value;
   const initialMode = savedMode === 'collapsed' || savedMode === 'hidden' || savedMode === 'hover' ? savedMode : 'full';
   const activeTab = tabs.find(name => name.toLowerCase() === tab) ?? 'Home';
-  if (activeTab === 'Home') return <SidebarProvider initialMode={initialMode}><Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense><section className="content home-content"><WorkspaceHeader activeTab={activeTab}/><HomeView/></section></SidebarProvider>;
+  if (activeTab === 'Home' || activeTab === 'Executions') return <SidebarProvider initialMode={initialMode}>
+    <Suspense fallback={<Sidebar/>}><AppSidebar/></Suspense>
+    <WorkspaceView/>
+  </SidebarProvider>;
   if (activeTab === 'Rules') return <SidebarProvider initialMode={initialMode}>
     <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
     <section className="content"><WorkspaceHeader activeTab={activeTab}/>
@@ -27,11 +29,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
   if (activeTab === 'Loops') return <SidebarProvider initialMode={initialMode}><Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
     <section className="content loops-content"><WorkspaceHeader activeTab={activeTab}/><Loops id={workflow} version={version}/></section>
   </SidebarProvider>;
-  if (activeTab === 'Executions') return <SidebarProvider initialMode={initialMode}>
-    <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
-    <section className="content"><ExecutionsView/></section>
-  </SidebarProvider>;
-
   const connectors = activeTab === 'Connectors';
   let error: string | undefined, installUrl: string | undefined, repos: Repository[] = [], session: Session | null = null;
   if (connectors) {

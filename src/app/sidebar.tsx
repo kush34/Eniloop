@@ -7,6 +7,7 @@ import { ExecutionLink, useExecutionCache } from './execution-cache';
 import { useHomeCache } from './thread-navigation';
 import { NotificationSettings } from './completion-notifications';
 import { SnoozeSettings, useDispositions } from './thread-preferences';
+import { isWorkspaceTab, navigateWorkspace, WorkspaceLink } from './workspace-navigation';
 import { createContext, useContext, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Connectors', 'Settings'];
@@ -23,10 +24,11 @@ function TabLink({ name, activeTab, children }: { name: string; activeTab: strin
   const { lastHref: lastExecution } = useExecutionCache();
   const current = (pendingTab ?? activeTab) === name;
   function click(event: MouseEvent) {
-    if (name === activeTab || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    if (name === activeTab || (isWorkspaceTab(activeTab.toLowerCase()) && isWorkspaceTab(name.toLowerCase())) ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     setPendingTab(name);
   }
-  return <Link href={name === 'Home' ? lastHref : name === 'Executions' ? lastExecution : `/?tab=${name.toLowerCase()}`} aria-current={current ? 'page' : undefined} title={name} onClick={click}>{children}</Link>;
+  return <WorkspaceLink href={name === 'Home' ? lastHref : name === 'Executions' ? lastExecution : `/?tab=${name.toLowerCase()}`} aria-current={current ? 'page' : undefined} title={name} onClick={click}>{children}</WorkspaceLink>;
 }
 
 export function SidebarProvider({ children, initialMode }: { children: ReactNode; initialMode: Mode }) {
@@ -84,12 +86,14 @@ function Navigation({ activeTab, mobile = false }: { activeTab: string; mobile?:
 }
 const groups = [['Home', 'Loops', 'Executions', 'Tickets'], ['Rules', 'Connectors', 'Settings']];
 
-export function Sidebar({ activeTab, user, repository, attention = [], scope = '' }: { activeTab: string; user?: string; repository?: string; attention?: string[]; scope?: string }) {
+export function Sidebar({ activeTab: serverTab, user, repository, attention = [], scope = '' }: { activeTab?: string; user?: string; repository?: string; attention?: string[]; scope?: string }) {
+  const params = useSearchParams();
+  const activeTab = serverTab ?? (params.get('tab') === 'executions' ? 'Executions' : 'Home');
   const { setMode } = useContext(SidebarContext);
   const { cache } = useHomeCache();
   const router = useRouter();
   const { values, now } = useDispositions();
-  const liveAttention = activeTab === 'Home' && cache.workspace?.scope === scope ? cache.list?.attention ?? attention : attention;
+  const liveAttention = activeTab === 'Home' && cache.workspace?.scope === scope ? cache.list?.data.attention ?? attention : attention;
   const count = liveAttention.filter(id => { const state = values[`${scope}:${id}`]; return !(state?.settled === true || (state?.until && state.until > now)); }).length;
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -101,11 +105,16 @@ export function Sidebar({ activeTab, user, repository, attention = [], scope = '
   // Search lives in the Home thread list.
   function search() {
     const focus = () => document.querySelector<HTMLInputElement>('.thread-search input')?.focus();
-    if (document.querySelector('.thread-search input')) focus(); else { router.push('/?tab=home'); window.setTimeout(focus, 600); }
+    if (document.querySelector('.thread-search input')) focus();
+    else {
+      if (isWorkspaceTab(activeTab.toLowerCase())) navigateWorkspace('/?tab=home');
+      else router.push('/?tab=home');
+      window.setTimeout(focus, 600);
+    }
   }
   return <aside id="main-sidebar">
     <div className="side-brand">
-      <Link href="/?tab=home" className="side-logo" aria-label="EniLoop home"><BrandLogo height={16}/><span className="side-wordmark">EniLoop</span></Link>
+      <WorkspaceLink href="/?tab=home" className="side-logo" aria-label="EniLoop home"><BrandLogo height={16}/><span className="side-wordmark">EniLoop</span></WorkspaceLink>
       <button type="button" className="side-collapse" onClick={() => setMode('collapsed')} aria-label="Collapse sidebar" title="Collapse sidebar"><Icon name="Toggle"/></button>
     </div>
     <button type="button" className="side-search" onClick={search} aria-label="Search threads"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span><Kbd>⌘K</Kbd></button>
@@ -124,7 +133,7 @@ export function WorkspaceHeader({ activeTab, detail }: { activeTab: string; deta
   const { mode, setMode } = useContext(SidebarContext);
   const next = modes[(modes.indexOf(mode) + 1) % modes.length];
   const label = `Sidebar: ${mode}. Switch to ${next} (Ctrl+B)`;
-  return <><header><button type="button" className="sidebar-toggle" onClick={() => setMode(next)} aria-label={label} title={label} aria-controls="main-sidebar"><Icon name="Toggle"/></button><Link href="/?tab=home" className="crumb-root">EniLoo</Link><span className="crumb">/</span>{detail ? <><ExecutionLink href="/?tab=executions" className="crumb-link">{activeTab}</ExecutionLink><span className="crumb">/</span><span className="crumb-current">{detail}</span></> : <span className="crumb-current">{activeTab}</span>}</header><Navigation activeTab={activeTab} mobile/></>;
+  return <><header><button type="button" className="sidebar-toggle" onClick={() => setMode(next)} aria-label={label} title={label} aria-controls="main-sidebar"><Icon name="Toggle"/></button><WorkspaceLink href="/?tab=home" className="crumb-root">EniLoo</WorkspaceLink><span className="crumb">/</span>{detail ? <><ExecutionLink href="/?tab=executions" className="crumb-link">{activeTab}</ExecutionLink><span className="crumb">/</span><span className="crumb-current">{detail}</span></> : <span className="crumb-current">{activeTab}</span>}</header><Navigation activeTab={activeTab} mobile/></>;
 }
 export function SidebarSettings() {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);
