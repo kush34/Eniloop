@@ -4,6 +4,7 @@ import { useId, useRef, useState, type FormEvent } from 'react';
 import type { Repository } from '../lib/github';
 import type { ApprovedRule } from '../lib/rules';
 import styles from './rules.module.css';
+import { Button, EmptyState, Notice, PageHeader, StatusPill, Tabs, Tag, Toggle } from '../components/ui';
 
 export function RulesTable({ initialRules, repository, csrf }: {
   initialRules: ApprovedRule[];
@@ -14,6 +15,7 @@ export function RulesTable({ initialRules, repository, csrf }: {
   const [pending, setPending] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>({ message: '' });
 
+  const [tab, setTab] = useState<'all' | 'enabled' | 'feedback'>('all');
   const [adding, setAdding] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
   const addFormId = useId();
@@ -79,65 +81,48 @@ export function RulesTable({ initialRules, repository, csrf }: {
     }
   }
 
-  return <section className={`runs ${styles.rules}`} aria-label="Repository rules">
-    <div className={styles.toolbar}>
-      <p className="muted">{rules.filter(rule => rule.enabled).length} enabled · {repository.name}</p>
-      <div className={styles.toolbarActions}>
-        <details>
-          <summary>How rules are added</summary>
-          <p>Maintainers can add rules manually or approve a rule version after reviewing replay evidence from a run.</p>
-        </details>
-        {csrf && <button type="button" ref={addButton} aria-expanded={showAddForm} aria-controls={addFormId}
-          onClick={() => setShowAddForm(open => !open)}>Add rule</button>}
-      </div>
-    </div>
+  const shown = rules.filter(rule => tab === 'all' || (tab === 'enabled' ? rule.enabled : rule.source_run_id !== null));
+  return <section className={styles.rules} aria-label="Repository rules">
+    <PageHeader title="Rules" description={`Instructions the agent follows on ${repository.name}. Approved feedback adds new ones.`}
+      actions={csrf ? <Button variant="primary" ref={addButton} aria-expanded={showAddForm} aria-controls={addFormId} onClick={() => setShowAddForm(open => !open)}>Add rule</Button> : undefined}/>
     {csrf && <form id={addFormId} className={styles.addPanel} hidden={!showAddForm}
       onSubmit={addRule} onChange={() => { requestId.current = null; }}>
       <fieldset disabled={adding}>
         <label>Title<input name="title" required maxLength={120}/></label>
         <label>When it applies<input name="trigger" required maxLength={240}/></label>
         <label>Instructions<textarea name="instructions" required maxLength={4000} rows={4}/></label>
-        <button type="submit">{adding ? 'Adding…' : 'Add rule'}</button>
+        <Button type="submit" variant="primary">{adding ? 'Adding…' : 'Add rule'}</Button>
       </fieldset>
     </form>}
-    {rules.length === 0 ? <section className={styles.empty}>
-      <h2>No rules yet</h2>
-      <p>Rules for this repository will appear here.</p>
-    </section> : <>
-      {!csrf && <p className="muted">Repository maintainers can change whether a rule is enabled.</p>}
-      <div className="table-scroll" role="region" aria-label="Repository rules table" tabIndex={0}>
-        <table>
-          <thead><tr><th scope="col">Rule</th><th scope="col">Applies to</th><th scope="col">Approval</th><th scope="col" className={styles.enabledCell}>Enabled</th></tr></thead>
-          <tbody>{rules.map(rule => <tr key={rule.id}>
-            <td>
-              <strong>{rule.title}</strong>
-              <small>{rule.source_run_id === null ? 'Manual · ' : `${rule.rule_key} · `}Version {rule.version}</small>
-              <p className={styles.instructions}>{rule.instructions}</p>
-            </td>
-            <td>{rule.trigger}</td>
-            <td>
-              <details>
-                <summary>{rule.source_run_id === null ? 'Manually added' : 'Approved'}</summary>
-                {[rule, ...rule.earlier_approvals].map(approval => <div className={styles.approval} key={approval.version}>
-                  <small>Version {approval.version} · {approval.approved_by} · <time dateTime={approval.approved_at}>{approval.approved_at.slice(0, 10)}</time></small>
-                  {approval.source_run_id !== null && <>
-                    <small>Source execution #{approval.source_run_id}</small>
-                    <p className={styles.instructions}>{approval.replay_summary}</p>
-                  </>}
-                </div>)}
-              </details>
-            </td>
-            <td className={styles.enabledCell}>{csrf ? <label className={styles.switchLabel}>
-              {pending.includes(rule.id) ? 'Saving…' : rule.enabled ? 'On' : 'Off'}
-              <input type="checkbox" role="switch" className={styles.switch} aria-label={`Enable ${rule.title}`}
-                checked={rule.enabled} disabled={pending.includes(rule.id)} onChange={event => void toggle(rule, event.target.checked)}/>
-            </label> : rule.enabled ? 'On' : 'Off'}</td>
-          </tr>)}</tbody>
-        </table>
-      </div>
-      <p className="muted">Enablement changes preserve approval history. Applying rules to executions is pending.</p>
-    </>}
+    <Tabs label="Rule filter" value={tab} onChange={setTab} items={[
+      { id: 'all', label: 'All', count: rules.length },
+      { id: 'enabled', label: 'Enabled', count: rules.filter(rule => rule.enabled).length },
+      { id: 'feedback', label: 'From feedback', count: rules.filter(rule => rule.source_run_id !== null).length },
+    ]}/>
+    {!csrf && rules.length > 0 && <p className="muted">Repository maintainers can change whether a rule is enabled.</p>}
+    {shown.length === 0 ? <EmptyState title={rules.length ? 'No rules in this view' : 'No rules yet'}>{rules.length ? 'Try another tab.' : 'Rules for this repository will appear here.'}</EmptyState>
+      : <ul className={styles.list}>{shown.map(rule => <li key={rule.id} className={styles.rule}>
+        <div className={styles.ruleMain}>
+          <div className={styles.ruleMeta}><Tag>{rule.rule_key}</Tag><span>v{rule.version}</span><span>{rule.source_run_id === null ? 'Added manually' : `From run #${rule.source_run_id}`}</span></div>
+          <div className={styles.ruleTitle}>{rule.title}</div>
+          <div className={styles.ruleApplies}>Applies when {rule.trigger}</div>
+          <p className={styles.instructions}>{rule.instructions}</p>
+          <details className={styles.history}><summary>History</summary>
+            {[rule, ...rule.earlier_approvals].map(approval => <div className={styles.approval} key={approval.version}>
+              <small>Version {approval.version} · {approval.approved_by} · <time dateTime={approval.approved_at}>{approval.approved_at.slice(0, 10)}</time></small>
+              {approval.source_run_id !== null && <><small>Source execution #{approval.source_run_id}</small><p className={styles.instructions}>{approval.replay_summary}</p></>}
+            </div>)}
+          </details>
+        </div>
+        <div className={styles.ruleSwitch}>
+          {csrf ? <label className={styles.switchLabel}>{pending.includes(rule.id) ? 'Saving…' : rule.enabled ? 'On' : 'Off'}
+            <Toggle label={`Enable ${rule.title}`} checked={rule.enabled} disabled={pending.includes(rule.id)} onChange={event => void toggle(rule, event.target.checked)}/></label>
+            : <StatusPill tone={rule.enabled ? 'success' : 'neutral'}>{rule.enabled ? 'On' : 'Off'}</StatusPill>}
+        </div>
+      </li>)}</ul>}
+    <div className={styles.info}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h0"/></svg>
+      <div>Rules come from you or from approved feedback on a run. Turning a rule on or off keeps its approval history. Applying rules to executions is pending.</div></div>
     <p role="status" className={feedback.error ? undefined : 'success'}>{feedback.error ? '' : feedback.message}</p>
-    {feedback.error && <p className="notice" role="alert">{feedback.message} <a href="/?tab=rules">Refresh Rules</a></p>}
+    {feedback.error && <Notice tone="danger" role="alert">{feedback.message} <a href="/?tab=rules">Refresh Rules</a></Notice>}
   </section>;
 }

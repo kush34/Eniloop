@@ -1,0 +1,9 @@
+node_modules
+milestone/node_modules
+.next
+.git
+.env*
+*.tsbuildinfo
+reports
+research_notes
+prototype

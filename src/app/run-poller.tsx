@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 
-export function RunPoller() {
+export function RunPoller({ quiet = false }: { quiet?: boolean }) {
   const router = useRouter();
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === 'visible') router.refresh(); };
@@ -11,5 +11,5 @@ export function RunPoller() {
     document.addEventListener('visibilitychange', refresh);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [router]);
-  return <span className="muted">Updates automatically</span>;
+  return quiet ? null : <span className="muted">Updates automatically</span>;
 }

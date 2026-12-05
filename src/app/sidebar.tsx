@@ -1,26 +1,37 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { BrandLogo, Kbd, Segmented, SettingsGroup, SettingsRow } from '../components/ui';
 import { NotificationSettings } from './completion-notifications';
-import { SnoozeSettings } from './thread-preferences';
+import { SnoozeSettings, useDispositions } from './thread-preferences';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 
-const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Settings'];
-const modes = ['full', 'collapsed', 'hidden'] as const;
+const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Connectors', 'Settings'];
+const modes = ['full', 'collapsed', 'hidden', 'hover'] as const;
 type Mode = typeof modes[number];
-type Theme = 'light' | 'dark';
+type Theme = 'light' | 'dark' | 'system';
+const resolveTheme = (theme: Theme) => theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : theme;
 const SidebarContext = createContext<{ mode: Mode; setMode: (mode: Mode) => void; theme: Theme; setTheme: (theme: Theme) => void }>({ mode: 'full', setMode: () => {}, theme: 'dark', setTheme: () => {} });
 
 export function SidebarProvider({ children, initialMode }: { children: ReactNode; initialMode: Mode }) {
   const [mode, setModeState] = useState<Mode>(initialMode);
   const [theme, setThemeState] = useState<Theme>('dark');
   useEffect(() => {
-    setThemeState(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+    const saved = document.cookie.match(/(?:^|; )eniloo-theme=([^;]*)/)?.[1];
+    setThemeState(saved === 'system' ? 'system' : document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
     try { const saved = localStorage.getItem('eniloo-sidebar'); if (modes.includes(saved as Mode)) { setModeState(saved as Mode); document.cookie = `eniloo-sidebar=${saved}; Path=/; Max-Age=31536000; SameSite=Lax`; } } catch {}
     document.documentElement.classList.remove('sidebar-pending');
   }, []);
-  function setTheme(value: Theme) { setThemeState(value); document.documentElement.dataset.theme = value; document.cookie = `eniloo-theme=${value}; Path=/; Max-Age=31536000; SameSite=Lax`; }
+  function setTheme(value: Theme) { setThemeState(value); document.documentElement.dataset.theme = resolveTheme(value); document.cookie = `eniloo-theme=${value}; Path=/; Max-Age=31536000; SameSite=Lax`; }
   function setMode(value: Mode) { setModeState(value); document.cookie = `eniloo-sidebar=${value}; Path=/; Max-Age=31536000; SameSite=Lax`; try { localStorage.setItem('eniloo-sidebar', value); } catch {} }
+  useEffect(() => {
+    if (theme !== 'system') return;
+    const query = matchMedia('(prefers-color-scheme: light)');
+    const apply = () => { document.documentElement.dataset.theme = query.matches ? 'light' : 'dark'; };
+    query.addEventListener('change', apply);
+    return () => query.removeEventListener('change', apply);
+  }, [theme]);
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
@@ -52,53 +63,65 @@ export function Icon({ name }: { name: string }) {
 function Navigation({ activeTab, mobile = false }: { activeTab: string; mobile?: boolean }) {
   return <nav className={mobile ? 'mobile-nav' : undefined} aria-label="Workspace">{tabs.map(name => <Link key={name} href={`/?tab=${name.toLowerCase()}`} aria-current={activeTab === name ? 'page' : undefined} title={name}><Icon name={name}/><span>{name}</span></Link>)}</nav>;
 }
-export function Sidebar({ activeTab }: { activeTab: string }) {
-  return <aside id="main-sidebar"><div className="logo" aria-label="EniLoo"><svg viewBox="0 0 673 306" role="img" aria-hidden="true"><path fill="currentColor" d="M132 0h104l92 95-50 51-94-95-93 99 98 109L433 0h107l133 150-130 156H429l-84-84 52-55 91 91 94-108-94-98L247 306H130L0 150z"/></svg></div><p>Workspace</p><Navigation activeTab={activeTab}/></aside>;
+const groups = [['Home', 'Loops', 'Executions', 'Tickets'], ['Rules', 'Connectors', 'Settings']];
+
+export function Sidebar({ activeTab, user, repository, attention = [], scope = '' }: { activeTab: string; user?: string; repository?: string; attention?: string[]; scope?: string }) {
+  const { setMode } = useContext(SidebarContext);
+  const router = useRouter();
+  const { values, now } = useDispositions();
+  const count = attention.filter(id => { const state = values[`${scope}:${id}`]; return !(state?.settled === true || (state?.until && state.until > now)); }).length;
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); search(); }
+    }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
+  // Search lives in the Home thread list.
+  function search() {
+    const focus = () => document.querySelector<HTMLInputElement>('.thread-search input')?.focus();
+    if (document.querySelector('.thread-search input')) focus(); else { router.push('/?tab=home'); window.setTimeout(focus, 600); }
+  }
+  return <aside id="main-sidebar">
+    <div className="side-brand">
+      <Link href="/?tab=home" className="side-logo" aria-label="EniLoop home"><BrandLogo height={16}/><span className="side-wordmark">EniLoop</span></Link>
+      <button type="button" className="side-collapse" onClick={() => setMode('collapsed')} aria-label="Collapse sidebar" title="Collapse sidebar"><Icon name="Toggle"/></button>
+    </div>
+    <button type="button" className="side-search" onClick={search} aria-label="Search threads"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span><Kbd>⌘K</Kbd></button>
+    <nav aria-label="Workspace">{groups.map((group, index) => <div className="side-group-links" key={index}>
+      {index === 1 && <div className="side-label">Configure</div>}
+      {group.map(name => <Link key={name} href={`/?tab=${name.toLowerCase()}`} aria-current={activeTab === name ? 'page' : undefined} title={name}><Icon name={name}/><span>{name}</span>{name === 'Home' && count > 0 && <span className="side-badge" aria-label={`${count} need attention`}>{count}</span>}</Link>)}
+    </div>)}</nav>
+    <div className="side-foot">
+      <Link href="/?tab=connectors" className="side-repo"><span className="side-repo-label">Repository</span><span className="side-repo-name"><span className={`ui-dot ${repository ? 'ui-tone-success' : 'ui-tone-neutral'}`} aria-hidden="true"/><span>{repository ?? 'Not connected'}</span></span></Link>
+      {user ? <div className="side-user"><span className="side-avatar" aria-hidden="true">{user.charAt(0).toUpperCase()}</span><span className="side-user-text"><span>{user}</span><small>GitHub</small></span></div>
+        : <a className="side-user" href="/api/auth/login"><span className="side-avatar" aria-hidden="true">?</span><span className="side-user-text"><span>Sign in</span><small>GitHub</small></span></a>}
+    </div>
+  </aside>;
 }
-export function WorkspaceHeader({ activeTab }: { activeTab: string }) {
+export function WorkspaceHeader({ activeTab, detail }: { activeTab: string; detail?: string }) {
   const { mode, setMode } = useContext(SidebarContext);
   const next = modes[(modes.indexOf(mode) + 1) % modes.length];
   const label = `Sidebar: ${mode}. Switch to ${next} (Ctrl+B)`;
-  return <><header><button type="button" className="sidebar-toggle" onClick={() => setMode(next)} aria-label={label} title={label} aria-controls="main-sidebar"><Icon name="Toggle"/></button>EniLoo <span> / {activeTab}</span></header><Navigation activeTab={activeTab} mobile/></>;
+  return <><header><button type="button" className="sidebar-toggle" onClick={() => setMode(next)} aria-label={label} title={label} aria-controls="main-sidebar"><Icon name="Toggle"/></button><Link href="/?tab=home" className="crumb-root">EniLoo</Link><span className="crumb">/</span>{detail ? <><Link href={`/?tab=${activeTab.toLowerCase()}`} className="crumb-link">{activeTab}</Link><span className="crumb">/</span><span className="crumb-current">{detail}</span></> : <span className="crumb-current">{activeTab}</span>}</header><Navigation activeTab={activeTab} mobile/></>;
 }
 export function SidebarSettings() {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);
-  const descriptions = {
-    full: 'Icons and labels.',
-    collapsed: 'Icons only, leaving more room for your work.',
-    hidden: 'Use the top-bar button to bring the sidebar back.',
-  };
-  return <div className="settings-panel">
-    <h1>Settings</h1>
-    <p>Preferences for this browser.</p>
-    <section className="settings-section">
-      <div className="settings-row">
-        <h2 id="theme-setting">Theme</h2>
-        <label className="theme-switch">
-          <span aria-hidden="true">Dark</span>
-          <input type="checkbox" role="switch" className="setting-switch" aria-labelledby="light-theme-label theme-setting" checked={theme === 'light'} onChange={event => setTheme(event.target.checked ? 'light' : 'dark')}/>
-          <span id="light-theme-label">Light</span>
-        </label>
-      </div>
-    </section>
-    <section className="settings-section sidebar-settings">
-      <div className="settings-row">
-        <div>
-          <h2 id="sidebar-setting">Main sidebar</h2>
-          <small>Ctrl+B cycles views</small>
-        </div>
-        <div className="sidebar-mode-options" role="radiogroup" aria-labelledby="sidebar-setting" aria-describedby="sidebar-mode-description">
-          {modes.map(value => <label key={value}>
-            <input type="radio" name="sidebar-mode" value={value} checked={mode === value} onChange={() => setMode(value)}/>
-            <span>{value[0].toUpperCase() + value.slice(1)}</span>
-          </label>)}
-        </div>
-      </div>
-      <p id="sidebar-mode-description" className="settings-details">{descriptions[mode]}</p>
-    </section>
+  const modeLabels: Record<Mode, string> = { full: 'Full', collapsed: 'Collapsed', hidden: 'Hidden', hover: 'On hover' };
+  const themes: { id: Theme; label: string }[] = [{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'System' }];
+  return <div className="settings-page">
+    <div><h1>Settings</h1><p>Preferences saved in this browser.</p></div>
+    <SettingsGroup title="Appearance">
+      <SettingsRow label="Theme" description="Choose how EniLoop looks." labelId="theme-setting">
+        <div className="theme-tiles" role="radiogroup" aria-labelledby="theme-setting">{themes.map(item => <button key={item.id} type="button" role="radio" aria-checked={theme === item.id} className="theme-tile" onClick={() => setTheme(item.id)}><span className={`theme-preview theme-preview-${item.id}`}/>{item.label}</button>)}</div>
+      </SettingsRow>
+      <SettingsRow label="Sidebar" description={<>Full shows icons and labels. <Kbd>Ctrl B</Kbd> cycles views.</>}>
+        <Segmented label="Main sidebar" value={mode} onChange={setMode} items={modes.map(id => ({ id, label: modeLabels[id] }))}/>
+      </SettingsRow>
+    </SettingsGroup>
     <SnoozeSettings/>
     <NotificationSettings/>
-    <p>Composer and toast by <a href="https://www.rareui.com/" target="_blank" rel="noreferrer">Rare UI</a>.</p>
+    <p className="settings-credit">Composer, model picker and toast by <a href="https://www.rareui.com/" target="_blank" rel="noreferrer">Rare UI</a>.</p>
     <p className="sidebar-narrow-note">Sidebar views are available on screens wider than 700px. On this screen, navigation stays at the top.</p>
   </div>;
 }

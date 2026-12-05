@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { SettingsGroup, SettingsRow } from '../components/ui';
 
 type Disposition = { settled?: boolean; until?: number };
 type Presets = { evening: string; morning: string; hours: number };
@@ -62,24 +63,13 @@ export function SnoozeSettings() {
   const presets = useStored<Presets>(settingsKey, defaults);
   const [error, setError] = useState('');
   function update(value: Presets) { try { save(settingsKey, value); setError(''); } catch { setError('Unable to save preferences in this browser.'); } }
-  return <section className="settings-section snooze-settings">
-    <div className="settings-heading"><h2>Snooze defaults</h2></div>
-    <p className="settings-details">Times use your device’s local time and apply in this browser.</p>
-    <label className="settings-row">
-      <span>Evening</span>
-      <input type="time" value={presets.evening} onChange={event => { if (event.target.value) update({ ...presets, evening: event.target.value }); }}/>
-    </label>
-    <label className="settings-row">
-      <span>Morning</span>
-      <input type="time" value={presets.morning} onChange={event => { if (event.target.value) update({ ...presets, morning: event.target.value }); }}/>
-    </label>
-    <label className="settings-row">
-      <span>Hours from now</span>
-      <input type="number" min="1" max="168" value={presets.hours} onChange={event => {
-        const hours = Number(event.target.value);
-        if (Number.isInteger(hours) && hours >= 1 && hours <= 168) update({ ...presets, hours });
-      }}/>
-    </label>
-    {error && <p className="settings-details" role="alert">{error}</p>}
-  </section>;
+  return <SettingsGroup title="Snooze" description="Default times for snoozing a thread, in your local time.">
+    <SettingsRow label="This evening" htmlFor="snooze-evening"><input id="snooze-evening" type="time" value={presets.evening} onChange={event => { if (event.target.value) update({ ...presets, evening: event.target.value }); }}/></SettingsRow>
+    <SettingsRow label="Tomorrow morning" htmlFor="snooze-morning"><input id="snooze-morning" type="time" value={presets.morning} onChange={event => { if (event.target.value) update({ ...presets, morning: event.target.value }); }}/></SettingsRow>
+    <SettingsRow label="Later today" htmlFor="snooze-hours"><input id="snooze-hours" type="number" min="1" max="168" value={presets.hours} onChange={event => {
+      const hours = Number(event.target.value);
+      if (Number.isInteger(hours) && hours >= 1 && hours <= 168) update({ ...presets, hours });
+    }}/>hours from now</SettingsRow>
+    {error && <p className="settings-error" role="alert">{error}</p>}
+  </SettingsGroup>;
 }
