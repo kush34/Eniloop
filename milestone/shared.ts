@@ -46,6 +46,8 @@ export interface IssueSnapshot {
   _eniloo_model?: string;
   _eniloo_workflow?: SavedWorkflow;
   _eniloo_feedback?: unknown;
+  _eniloo_prompt?: string;
+  _eniloo_github_requester?: { id: number; login: string };
 }
 
 export interface Job {

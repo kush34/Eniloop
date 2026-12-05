@@ -324,7 +324,8 @@ function Editor({ initial, historical, template, csrf, repository, issues, sourc
                 {sources.length && (sourceMode || !issues.length) ? <>
                   <label>Previous execution<select name="source_run" required defaultValue=""><option value="" disabled>Select an execution</option>{sources.map(source =>
                     <option key={source.id} value={source.id}>Run #{source.id} · {source.title || `Issue #${source.number}`}</option>)}</select></label>
-                  <label>Feedback notes, or a GitHub review or issue link<textarea name="feedback_notes" maxLength={2000} rows={4}/></label>
+                  <label>Feedback<textarea name="feedback_notes" maxLength={2000} rows={4} placeholder="Your feedback, a colleague's comments, or a GitHub review or issue link"/></label>
+                  <p className="muted">Write your own feedback or paste what someone told you. You can also add a GitHub link.</p>
                 </> : <label>Open issue<select name="issue" required defaultValue=""><option value="" disabled>Select an issue</option>{issues.map(issue =>
                   <option key={issue.number} value={issue.number}>#{issue.number} {issue.title}</option>)}</select></label>}
                 <button>Start run</button>

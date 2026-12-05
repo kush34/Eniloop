@@ -1,6 +1,7 @@
 import pg from 'pg';
 import type { Repository } from './github';
 import type { SavedWorkflow } from '../../milestone/workflows.ts';
+import { chooseReplayCommits, isReplayOutOfDate, loadCommitInputs, type ReplayResult } from '../../milestone/replay.ts';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 export async function enqueueRun(userId: string, repo: Repository, issue: { number: number | null; _eniloo_installation_id?: number }, sha: string, requestKey: string, model?: string, workflow?: SavedWorkflow, automatic = false) {
@@ -15,7 +16,7 @@ export async function enqueueRun(userId: string, repo: Repository, issue: { numb
       AND (runs.issue_snapshot->'_eniloo_workflow'->'id') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_workflow'->'id')
       AND ($7::boolean OR (runs.issue_snapshot->'_eniloo_workflow'->'version') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_workflow'->'version'))
       AND (runs.issue_snapshot->'_eniloo_feedback'->'run') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_feedback'->'run') RETURNING id`,
-    [requestKey, userId, repo.name, issue.number, JSON.stringify({ ...issue, ...(model ? { _eniloo_model: model } : {}), ...(workflow ? { _eniloo_workflow: workflow, _eniloo_repository_id: repo.id } : {}) }), sha, automatic]);
+    [requestKey, userId, repo.name, issue.number, JSON.stringify({ ...issue, ...(model ? { _eniloo_model: model } : {}), _eniloo_repository_id: repo.id, ...(workflow ? { _eniloo_workflow: workflow } : {}) }), sha, automatic]);
     if (!run.rowCount) throw new Error('Run request has already been used.');
     if (workflow) {
       await client.query('INSERT INTO jobs (run_id, max_attempts) VALUES ($1,$2) ON CONFLICT (run_id) DO NOTHING', [run.rows[0].id, workflow.retries + 1]);
@@ -31,7 +32,7 @@ export async function enqueueRun(userId: string, repo: Repository, issue: { numb
 }
 
 export async function getRuns(userId: string, repository: string, review?: { id: string; repositoryId: number }) {
-  const result = await pool.query(`SELECT r.id::text, r.requester, r.issue_number, r.issue_snapshot->>'title' AS title, r.issue_snapshot->>'body' AS issue_body, r.status, r.created_at,
+  const result = await pool.query(`SELECT r.id::text, r.requester, r.issue_number, r.issue_snapshot->>'title' AS title, r.issue_snapshot->>'body' AS issue_body, r.issue_snapshot->>'_eniloo_prompt' AS prompt, r.status, r.created_at,
     r.issue_snapshot->'_eniloo_workflow' AS workflow,
     r.issue_snapshot->>'_eniloo_model' AS model,
     r.issue_snapshot->'_eniloo_workflow'->>'id' AS workflow_id,
@@ -41,22 +42,48 @@ export async function getRuns(userId: string, repository: string, review?: { id:
     r.issue_snapshot->'_eniloo_feedback'->>'notes' AS feedback_notes,
     r.issue_snapshot->'_eniloo_feedback'->>'source_url' AS feedback_url,
     r.issue_snapshot->'_eniloo_feedback'->>'commit' AS feedback_commit,
+    r.issue_snapshot->'_eniloo_feedback'->>'author' AS feedback_author,
+    r.issue_snapshot->'_eniloo_feedback'->>'submitted_by' AS feedback_submitted_by,
     r.issue_snapshot->'_eniloo_feedback'->'review'->'excerpts' AS feedback_excerpts,
     CASE WHEN r.status='awaiting_approval' THEN (SELECT workflow_checkpoint->>'approval' FROM jobs WHERE run_id=r.id) END AS approval_step,
     COALESCE((SELECT json_agg(json_build_object('id', e.id::text, 'attempt', e.attempt, 'kind', e.kind, 'message', e.message, 'created_at', e.created_at) ORDER BY e.id)
       FROM run_events e WHERE e.run_id=r.id), '[]'::json) AS events
     FROM runs r WHERE r.repository=$2 AND (
-      ($3::bigint IS NULL AND r.requester=$1) OR
+      ($3::bigint IS NULL AND (r.requester=$1 OR EXISTS (
+        SELECT 1 FROM runs source WHERE source.id::text=r.issue_snapshot->'_eniloo_feedback'->>'run'
+          AND source.requester=$1 AND source.repository=r.repository
+          AND source.issue_snapshot->>'_eniloo_repository_id'=r.issue_snapshot->>'_eniloo_repository_id'
+      ))) OR
       (r.id=$3 AND r.issue_snapshot->>'_eniloo_repository_id'=$4
-        AND EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='approval'))
+        AND (r.issue_snapshot->'_eniloo_feedback' IS NOT NULL OR EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='approval')))
     ) ORDER BY r.id DESC`, [userId, repository, review?.id ?? null, review ? String(review.repositoryId) : null]);
-  return result.rows as { id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; feedback_url: string | null; feedback_commit: string | null; feedback_excerpts: unknown; approval_step: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
+  return result.rows as { id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; prompt: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; feedback_url: string | null; feedback_commit: string | null; feedback_author: string | null; feedback_submitted_by: string | null; feedback_excerpts: unknown; approval_step: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
+}
+
+// Call only after verifying the viewer can access the selected GitHub repository.
+export async function feedbackSource(repository: Repository, runId: string) {
+  const result = await pool.query<{ id: string; number: number; title: string | null; pull_request: string | null; workflow: SavedWorkflow }>(`
+    SELECT r.id::text, r.issue_number AS number, r.issue_snapshot->>'title' AS title,
+      r.issue_snapshot->'_eniloo_workflow' AS workflow,
+      (SELECT message FROM run_events WHERE run_id=r.id AND kind='pull_request' ORDER BY id DESC LIMIT 1) AS pull_request
+    FROM runs r WHERE r.id=$1 AND r.repository=$2 AND r.issue_snapshot->>'_eniloo_repository_id'=$3
+      AND r.issue_number IS NOT NULL AND r.issue_snapshot->'_eniloo_workflow' IS NOT NULL
+      AND r.status IN ('completed','failed','stopped')`, [runId, repository.name, String(repository.id)]);
+  return result.rows[0];
 }
 
 // Callers must first load the run through getRuns so access control applies.
 export async function getProposals(runId: string) {
-  const result = await pool.query('SELECT version, test_path, test_code, test_command, rationale, created_at FROM regression_proposals WHERE run_id=$1 ORDER BY version DESC', [runId]);
-  return result.rows as { version: number; test_path: string; test_code: string; test_command: string; rationale: string; created_at: Date }[];
+  const result = await pool.query(`SELECT p.version,p.rule_title,p.rule_instructions,p.test_path,p.test_code,p.test_command,p.expected_failure,p.rationale,p.created_at,
+    (SELECT row_to_json(d) FROM (SELECT decision,decided_by,decided_at,reason FROM proposal_decisions WHERE run_id=p.run_id AND version=p.version) d) AS decision,
+    EXISTS (SELECT 1 FROM proposal_replay_requests q WHERE q.run_id=p.run_id AND q.version=p.version AND q.completed_at IS NULL) AS pending,
+    (SELECT row_to_json(r) FROM (SELECT id,version,result,buggy_ref,fixed_ref,created_at FROM proposal_replays WHERE run_id=p.run_id AND version=p.version ORDER BY id DESC LIMIT 1) r) AS replay,
+    COALESCE((SELECT json_agg(c ORDER BY c.case_name) FROM proposal_replay_cases c WHERE c.replay_id=(SELECT id FROM proposal_replays WHERE run_id=p.run_id AND version=p.version ORDER BY id DESC LIMIT 1)), '[]'::json) AS cases
+    FROM regression_proposals p WHERE p.run_id=$1 ORDER BY p.version DESC`, [runId]);
+  type ProposalRow = { version: number; rule_title: string | null; rule_instructions: string | null; test_path: string | null; test_code: string | null; test_command: string | null; expected_failure: string | null; rationale: string; created_at: Date; decision: { decision: string; decided_by: string; decided_at: string; reason: string | null } | null; pending: boolean; replay: { version: number; result: ReplayResult; buggy_ref: string | null; fixed_ref: string | null; created_at: string } | null; cases: { case_name: string; result: string; command: string; commit_sha: string | null; exit_code: number | null; output: string }[] };
+  const rows = result.rows as ProposalRow[];
+  const inputs = rows.length ? await loadCommitInputs(pool, runId) : undefined;
+  return rows.map(row => ({ ...row, stale: !!row.replay && (!inputs || isReplayOutOfDate(row.replay, rows[0].version, chooseReplayCommits(inputs.inputs))) }));
 }
 
 export async function stopRun(userId: string, runId: string) {

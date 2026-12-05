@@ -11,6 +11,8 @@ import { publish } from './publish.ts';
 import { runWorkflow, type RunState } from './run-workflow.ts';
 import { installationToken } from './github-app.ts';
 import { processOneGithubDelivery } from './github-events.ts';
+import { loadRules, rulesPrompt } from './rules.ts';
+import { claimReplay, processReplay } from './proposal-replay-worker.ts';
 import { dig, errorField, errorMessage, type CommandSandbox, type Db, type HttpFetch, type IssueSnapshot, type Job, type Pool } from './shared.ts';
 
 export type TreeItem = { type?: string; path: string; sha?: string; size?: number };
@@ -102,6 +104,14 @@ export async function credential(pool: Db, job: Pick<Job, 'requester' | 'reposit
     if (!access.ok) throw new Error('Unable to verify workflow owner permissions.');
     const permission = await access.json();
     if (String(dig(permission, 'user', 'id')) !== job.requester || (dig(permission, 'permission') !== 'admin' && dig(permission, 'role_name') !== 'maintain')) throw new Error('Workflow owner no longer has maintainer access.');
+    const requester = job.issue_snapshot._eniloo_github_requester;
+    if (requester) {
+      if (!Number.isSafeInteger(requester.id) || requester.id < 1 || !/^[A-Za-z0-9-]{1,39}$/.test(requester.login)) throw new Error('Invalid GitHub requester.');
+      const response = await request(`https://api.github.com/repos/${job.repository}/collaborators/${requester.login}/permission`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' }, signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error('Unable to verify GitHub requester permissions.');
+      const current = await response.json();
+      if (String(dig(current, 'user', 'id')) !== String(requester.id) || (dig(current, 'permission') !== 'admin' && dig(current, 'role_name') !== 'maintain')) throw new Error('GitHub requester no longer has maintainer access.');
+    }
     return token;
   }
   // The credential belongs to the requester. A pinned workflow can outlive the selected repository.
@@ -204,7 +214,10 @@ async function inspect(pool: Pool, job: Job, sandboxState: RunState): Promise<vo
     if (sandboxState.lost) throw new Error('Job lease lost.');
     await checkout(sandbox, job.repository, job.base_sha, token);
     await event(pool, job, 'progress', 'Running the SIE coding agent in the sandbox.');
-    const summary = await runAgent(sie, sandbox, job.issue_snapshot, message => event(pool, job, 'progress', message), job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim());
+    const repositoryId = Number(job.issue_snapshot._eniloo_repository_id);
+    const { prompt: rules, applied } = Number.isSafeInteger(repositoryId) && repositoryId > 0 ? rulesPrompt(await loadRules(pool, repositoryId)) : rulesPrompt([]);
+    if (applied.length) await event(pool, job, 'rules', `Applied ${applied.length} approved rules: ${applied.map(rule => `${rule.title} (${rule.id}, v${rule.version})`).join(', ')}`);
+    const summary = await runAgent(sie, sandbox, job.issue_snapshot, message => event(pool, job, 'progress', message), job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim(), undefined, undefined, rules);
     await event(pool, job, 'agent', summary);
     await sandbox.commands.run('git add -A && git -c core.pager=cat diff --no-ext-diff --cached --binary ' + job.base_sha + ' > /tmp/eniloo.patch && test "$(wc -c < /tmp/eniloo.patch)" -le 16000', { cwd: WORKSPACE, timeoutMs: 30000 });
     const diff = await sandbox.files.read('/tmp/eniloo.patch');
@@ -257,6 +270,21 @@ async function main(): Promise<void> {
         } else console.error(`GitHub webhook inbox failed: ${errorMessage(error)}`);
       }
       await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+  })();
+  void (async () => {
+    let missing = false;
+    for (;;) {
+      try {
+        const request = await claimReplay(pool);
+        missing = false;
+        if (request) await processReplay(pool, request, item => credential(pool, { requester: item.requested_by, repository: item.repository, issue_snapshot: item.issue_snapshot }));
+        else await new Promise(resolve => setTimeout(resolve, 2000));
+      } catch (error) {
+        if (errorField(error, 'code') !== '42P01' || !missing) console.error(`Proposal replay worker: ${errorMessage(error)}`);
+        if (errorField(error, 'code') === '42P01') missing = true;
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
     }
   })();
   for (;;) {

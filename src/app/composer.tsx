@@ -28,14 +28,16 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   const [value, setValue] = useState(defaultIssue ? `#${defaultIssue}` : '');
   async function submit(prompt: string) {
     if (pending) return;
-    const match = prompt.trim().match(/^#?(\d+)$/);
-    if (!match || !issues.some(issue => String(issue.number) === match[1])) {
-      setValue(prompt); setError('Enter the number of an open issue.'); return;
+    const { number, instructions } = parseRequest(prompt);
+    if (!number || !issues.some(issue => String(issue.number) === number)) {
+      setValue(prompt); setError('Include the number of an open issue, for example #123, or choose one below.'); return;
     }
+    if (instructions.length > 4000) { setValue(prompt); setError('Keep your instructions under 4000 characters.'); return; }
     setPending(true); setError('');
     const data = new FormData();
     data.set('csrf', csrf); data.set('repository', String(repository.id)); data.set('request_key', requestKey);
-    data.set('return_to', 'home'); data.set('issue', match[1]); data.set('model', model);
+    data.set('return_to', 'home'); data.set('issue', number); data.set('model', model);
+    if (instructions) data.set('prompt', instructions);
     try {
       const response = await fetch('/api/runs', { method: 'POST', body: data });
       if (!response.ok || !response.redirected) throw new Error();
@@ -47,17 +49,30 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   }
   return <div className="home-prompt">
     <label htmlFor="home-issue">Start a loop from an open GitHub issue</label>
-    <PromptBox value={value} onValueChange={setValue} onSubmit={submit} disabled={pending || !!switching || !issues.length || !model} efforts={[{ id: 'quick', label: 'Start' }]} placeholder="Enter an issue number, for example #123" inputProps={{ id: 'home-issue', 'aria-describedby': 'issue-help' }} hint={null}/>
+    <PromptBox value={value} onValueChange={setValue} onSubmit={submit} disabled={pending || !!switching || !issues.length || !model} efforts={[{ id: 'quick', label: 'Start' }]} placeholder="#123 and what the agent should do, for example: #123 add unit tests" inputProps={{ id: 'home-issue', 'aria-describedby': 'issue-help' }} hint={null}/>
     <div className="composer-selects">
       <Picker label="Repository" value={String(repository.id)} disabled={pending || !!switching} onChange={switchRepository} options={repositories.map(repo => ({ value: String(repo.id), label: repo.name }))}/>
-      <Picker label="Issue" value={issues.some(issue => `#${issue.number}` === value) ? value.slice(1) : ''} disabled={pending || !!switching || !issues.length} onChange={number => setValue(`#${number}`)} options={issues.map(issue => ({ value: String(issue.number), label: `#${issue.number} ${issue.title}` }))}/>
+      <Picker label="Issue" value={selectedIssue(value, issues)} disabled={pending || !!switching || !issues.length} onChange={number => setValue(current => `#${number} ${parseRequest(current).instructions}`)} options={issues.map(issue => ({ value: String(issue.number), label: `#${issue.number} ${issue.title}` }))}/>
       {models.length ? <ModelPicker className="home-model-picker" models={models.map(name => ({ id: name, name, provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9zM9 2v2m6-2v2M9 20v2m6-2v2M2 9h2m-2 6h2m16-6h2m-2 6h2"/></svg> }))} value={model} onChange={setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>}
     </div>
     {!models.length && <p className="notice" role="alert">No tool-capable models available. Check the SIE connection.</p>}
     {error && <p className="notice" role="alert">{error}</p>}
-    <p id="issue-help" className="composer-hint">Choose an issue or enter its number · {repository.name}</p>
+    <p id="issue-help" className="composer-hint">Choose an issue or enter its number, then add your instructions · {repository.name}</p>
     {(pending || switching) && <p role="status">{switching ? 'Loading repository…' : 'Starting loop…'}</p>}
   </div>;
+}
+
+// The issue is "#123" anywhere in the text, or a bare number at the start; the rest is instructions for the agent.
+const issueReference = /^\s*#?(\d+)(?=\s|$)|(?:^|\s)#(\d+)(?=\s|$)/;
+export function parseRequest(text: string) {
+  const match = text.match(issueReference);
+  if (!match) return { number: '', instructions: text.trim() };
+  return { number: match[1] ?? match[2], instructions: (text.slice(0, match.index) + ' ' + text.slice(match.index! + match[0].length)).replace(/[ \t]+/g, ' ').trim() };
+}
+
+function selectedIssue(value: string, issues: { number: number }[]) {
+  const { number } = parseRequest(value);
+  return number && issues.some(issue => String(issue.number) === number) ? number : '';
 }
 
 function Picker({ label, value, options, disabled, onChange }: { label: string; value: string; options: { value: string; label: string }[]; disabled: boolean; onChange: (value: string) => void }) {

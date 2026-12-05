@@ -84,3 +84,13 @@ test('agent asks for a regression test and manifest only when the run has feedba
   assert.match(prompts[1], /regression test/);
   assert.match(prompts[1], /\/tmp\/eniloo-proposal\.json/);
 });
+
+test('requester instructions sent with an issue reach the agent', async () => {
+  const sent: ChatRequest['messages'][] = [];
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => { sent.push(messages); return stop('Done.'); } };
+  await runAgent(client, idle, { title: 'Fix' });
+  await runAgent(client, idle, { title: 'Fix', _eniloo_prompt: 'Add unit tests for the parser.' });
+  assert.doesNotMatch(text(sent[0][0]), /_eniloo_prompt/);
+  assert.match(text(sent[1][0]), /issue\._eniloo_prompt/);
+  assert.match(text(sent[1][1]), /Add unit tests for the parser\./);
+});

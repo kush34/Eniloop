@@ -58,7 +58,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ q
     try {
       runs = await getRuns(session.userId, selected.name);
       const ownRun = runs.find(item => item.id === run);
-      if (run && /^[1-9]\d{0,17}$/.test(run) && (!ownRun || ownRun.approval_step) && session.token) {
+      if (run && /^[1-9]\d{0,17}$/.test(run) && (!ownRun || ownRun.approval_step || ownRun.feedback_run) && session.token) {
         canApprove = await canReviewRepository(selected, session.token).catch(() => false);
         if (!ownRun && canApprove) runs = await getRuns(session.userId, selected.name, { id: run, repositoryId: selected.id });
       }
@@ -76,7 +76,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ q
       {execution && selected && <RunPoller/>}
       {activeTab === 'Settings' ? <SidebarSettings/> : !execution && !connectors ? <><h1>{activeTab}</h1><p>Coming soon.</p></> : execution && run ? <><Link href="/?tab=executions">← All executions</Link>{runsError ? <p className="notice" role="alert">Unable to load the run. Try again.</p> : !selectedRun ? <><h1>Run unavailable</h1><p>This run could not be found in your connected repository.</p></> : <><h1>Run #{selectedRun.id}</h1><p>{selectedRun.issue_number === null ? 'Task' : `Issue #${selectedRun.issue_number}`} · <span className={`status status-${selectedRun.status}`}>{threadState(selectedRun).label}</span></p><p className="muted">Created {new Date(selectedRun.created_at).toLocaleString()}</p>
       {selectedRun.workflow_id && selectedRun.requester === session?.userId && <p><Link href={`/?tab=loops&workflow=${selectedRun.workflow_id}&version=${selectedRun.workflow_version}`}>{selectedRun.workflow_name} · v{selectedRun.workflow_version}</Link></p>}
-      <RunFeedback run={selectedRun} proposals={proposals} selected={proposal}/>
+      {selectedRun.workflow && selectedRun.issue_number !== null && ['completed', 'failed', 'stopped'].includes(selectedRun.status) && <p><Link href={`/feedback/${selectedRun.id}`}>Give or share feedback</Link></p>}
+      <RunFeedback run={selectedRun} proposals={proposals} selected={proposal} csrf={canApprove ? session?.csrf : undefined}/>
       {queued === selectedRun.id && <p className="success">Run #{queued} submitted.</p>}
       {selectedRun.approval_step && !canApprove && <p className="notice">Share this execution link with a repository maintainer for approval.</p>}
       {selectedRun.approval_step && canApprove && session?.csrf && <form method="post" action="/api/runs/decision" className="workflow-approval">
