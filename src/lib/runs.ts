@@ -13,9 +13,9 @@ export async function enqueueRun(userId: string, repo: Repository, issue: { numb
       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (request_key) DO UPDATE SET request_key=EXCLUDED.request_key
       WHERE runs.requester=EXCLUDED.requester AND runs.repository=EXCLUDED.repository AND runs.issue_number IS NOT DISTINCT FROM EXCLUDED.issue_number
       AND (runs.issue_snapshot->'_eniloo_workflow'->'id') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_workflow'->'id')
-      AND (runs.issue_snapshot->'_eniloo_workflow'->'version') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_workflow'->'version')
+      AND ($7::boolean OR (runs.issue_snapshot->'_eniloo_workflow'->'version') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_workflow'->'version'))
       AND (runs.issue_snapshot->'_eniloo_feedback'->'run') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_feedback'->'run') RETURNING id`,
-    [requestKey, userId, repo.name, issue.number, JSON.stringify({ ...issue, ...(model ? { _eniloo_model: model } : {}), ...(workflow ? { _eniloo_workflow: workflow, _eniloo_repository_id: repo.id } : {}) }), sha]);
+    [requestKey, userId, repo.name, issue.number, JSON.stringify({ ...issue, ...(model ? { _eniloo_model: model } : {}), ...(workflow ? { _eniloo_workflow: workflow, _eniloo_repository_id: repo.id } : {}) }), sha, automatic]);
     if (!run.rowCount) throw new Error('Run request has already been used.');
     if (workflow) {
       await client.query('INSERT INTO jobs (run_id, max_attempts) VALUES ($1,$2) ON CONFLICT (run_id) DO NOTHING', [run.rows[0].id, workflow.retries + 1]);

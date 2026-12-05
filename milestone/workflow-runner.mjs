@@ -38,9 +38,9 @@ export async function executeWorkflow(workflow, checkpoint, actions) {
       const summary = await actions.agent(instruction ? { ...step, config: `${step.config}\n\nPS: ${instruction}` } : step, outputs);
       result = { type: 'agent', summary: outputExcerpt(summary, 800) };
     } else if (step.type === 'check') {
-      const { exitCode, output } = await actions.check(step);
+      const { exitCode, output, unchanged } = await actions.check(step);
       workspaceFailed = exitCode !== 0;
-      verified = !workspaceFailed;
+      verified = !workspaceFailed && unchanged !== false;
       result = { type: 'check', passed: !workspaceFailed, exitCode, excerpt: outputExcerpt(output) };
       port = workspaceFailed ? 'fail' : 'pass';
     } else if (step.type === 'replay') {
@@ -56,7 +56,7 @@ export async function executeWorkflow(workflow, checkpoint, actions) {
         await actions.event('error', 'The draft pull request was blocked because verification failed.');
         return 'failed';
       }
-      await actions.publish(step, verified);
+      if (await actions.publish(step, verified) === false) return 'failed';
     }
     if (result) outputs = [...outputs, { stepId: step.id, stepName: step.name, ...result }].slice(-contextLimit);
     id = edges.get(`${id}:${port}`);

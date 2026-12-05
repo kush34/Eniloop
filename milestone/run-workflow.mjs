@@ -2,9 +2,17 @@ import { Sandbox } from 'e2b';
 import { SIEClient } from '@superlinked/sie-sdk';
 import { checkout, WORKSPACE } from './checkout.mjs';
 import { runAgent } from './agent.mjs';
-import { enableAutoMerge, publish } from './publish.mjs';
+import { autoMergeIssueMatches, enableAutoMerge, publish } from './publish.mjs';
 import { executeWorkflow, outputExcerpt, replayRegression } from './workflow-runner.mjs';
 import { validateWorkflow } from './workflows.mjs';
+
+export async function workspaceTree(sandbox, timeoutMs) {
+  // Use a separate index so inspecting the tree does not stage the agent's files.
+  const result = await sandbox.commands.run("index=$(mktemp) && trap 'rm -f \"$index\"' EXIT && cp .git/index \"$index\" && GIT_INDEX_FILE=\"$index\" git add -A && GIT_INDEX_FILE=\"$index\" git write-tree", { cwd: WORKSPACE, timeoutMs });
+  const sha = result.stdout.trim();
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('Unable to inspect the workspace tree.');
+  return sha;
+}
 
 export async function runWorkflow(pool, job, state, token, log) {
   const { _eniloo_workflow: workflow, _eniloo_model: model, ...issue } = job.issue_snapshot;
@@ -115,7 +123,10 @@ export async function runWorkflow(pool, job, state, token, log) {
         return summary;
       },
       async check(step) {
-        return check(await getWorkspace(), step.config, step.name);
+        const sandbox = await getWorkspace();
+        const before = await workspaceTree(sandbox, Math.min(30000, remaining()));
+        const result = await check(sandbox, step.config, step.name);
+        return { ...result, unchanged: before === await workspaceTree(sandbox, Math.min(30000, remaining())) };
       },
       async replay(step) {
         const result = await replayRegression(step.config, async (sha, command) => {
@@ -154,8 +165,12 @@ export async function runWorkflow(pool, job, state, token, log) {
         const url = await publish({ ...job, draft: true }, token, patch, assertActive);
         await event('pull_request', url);
         if (step.config.startsWith('auto-merge:')) {
-          if (!verified) { await event('error', 'Auto-merge skipped: run a passing verification after the last agent step.'); return; }
           try {
+            if (!await autoMergeIssueMatches(job, token, step.config.slice(11))) {
+              await event('progress', 'Auto-merge skipped: the issue does not match the configured label.');
+              return true;
+            }
+            if (!verified) { await event('error', 'Auto-merge skipped: run a passing verification that leaves the workspace unchanged after the last agent step.'); return false; }
             const current = await pool.query('SELECT definition FROM workflow_versions WHERE owner=$1 AND id=$2 ORDER BY version DESC LIMIT 1', [job.requester, workflow.id]);
             const currentPr = current.rows[0]?.definition?.nodes?.find(node => node.id === step.id && node.type === 'pr');
             if (currentPr?.config !== step.config) throw new Error('The workflow auto-merge policy has changed.');
@@ -171,9 +186,15 @@ export async function runWorkflow(pool, job, state, token, log) {
             const result = await enableAutoMerge(job, token, url, step.config.slice(11), assertActive, fetch, maintainer, treeSha);
             await event('progress', result === 'merged' ? 'Verified pull request merged by GitHub.' : 'GitHub auto-merge enabled; repository rules and required checks still apply.');
           } catch (error) {
+            if (error.message?.startsWith('Auto-merge skipped:')) {
+              await event('progress', error.message);
+              return true;
+            }
             await event('error', `Auto-merge was not enabled: ${error.message}`);
+            return false;
           }
         }
+        return true;
       }
     });
   } finally {

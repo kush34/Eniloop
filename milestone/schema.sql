@@ -40,6 +40,19 @@ CREATE TABLE run_events (
 CREATE INDEX jobs_pending ON jobs (id) WHERE finished_at IS NULL;
 CREATE INDEX run_events_run ON run_events (run_id, id);
 
+-- Durable GitHub webhook inbox; processing can continue after the HTTP response.
+CREATE TABLE github_deliveries (
+  delivery_id uuid PRIMARY KEY,
+  payload jsonb NOT NULL,
+  attempts integer NOT NULL DEFAULT 0,
+  available_at timestamptz NOT NULL DEFAULT now(),
+  lease_token uuid,
+  lease_until timestamptz,
+  completed_at timestamptz,
+  last_error text
+);
+CREATE INDEX github_deliveries_pending ON github_deliveries (available_at) WHERE completed_at IS NULL;
+
 -- One selected repository per GitHub user. Credentials are AES-256-GCM encrypted by the application.
 CREATE TABLE repository_connections (
   github_user_id text PRIMARY KEY,

@@ -6,6 +6,16 @@ import { promisify } from 'node:util';
 
 const execFile = promisify(execFileCallback);
 
+export async function autoMergeIssueMatches(job, token, label, request = fetch) {
+  if (job.issue_number == null) return false;
+  if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(job.repository) || !/^[1-9]\d*$/.test(String(job.issue_number))) throw new Error('Invalid auto-merge issue.');
+  const response = await request(`https://api.github.com/repos/${job.repository}/issues/${job.issue_number}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' }, signal: AbortSignal.timeout(15000) });
+  if (!response.ok) throw new Error('Unable to check the issue label.');
+  const issue = await response.json();
+  if (!Array.isArray(issue.labels)) throw new Error('Invalid issue label response.');
+  return issue.state === 'open' && issue.labels.some(item => item.name === label);
+}
+
 // GitHub enforces its branch rules when auto-merge is enabled.
 export async function enableAutoMerge(job, token, url, label, checkLease, request = fetch, maintainer, expectedTree) {
   if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(job.repository) || !/^[1-9]\d*$/.test(String(job.issue_number)) || typeof label !== 'string' || !label.trim()) throw new Error('Invalid auto-merge policy.');
@@ -31,6 +41,10 @@ export async function enableAutoMerge(job, token, url, label, checkLease, reques
   if (!/^[0-9a-f]{40}$/.test(expectedTree || '')) throw new Error('Verified workspace tree is unavailable.');
   const head = await get(`/git/commits/${pr.head.sha}`);
   if (head.tree?.sha !== expectedTree || head.parents?.length !== 1 || head.parents[0].sha !== job.base_sha) throw new Error('Pull request does not match the verified workspace.');
+  const base = await get(`/branches/${encodeURIComponent(pr.base.ref)}`);
+  if (base.commit?.sha !== job.base_sha) throw new Error('The base branch changed since verification; run the workflow again.');
+  const method = repo.allow_merge_commit ? 'MERGE' : repo.allow_squash_merge ? 'SQUASH' : repo.allow_rebase_merge ? 'REBASE' : null;
+  if (!method) throw new Error('The repository has no supported merge method enabled.');
   const graphql = async (query, variables, field) => {
     await checkLease();
     const response = await request('https://api.github.com/graphql', { method: 'POST', headers, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(15000) });
@@ -43,12 +57,12 @@ export async function enableAutoMerge(job, token, url, label, checkLease, reques
     return true;
   };
   if (pr.draft) await graphql('mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id}}}', { id: pr.node_id }, 'markPullRequestReadyForReview');
-  const enabled = await graphql('mutation($id:ID!,$sha:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,expectedHeadOid:$sha}){pullRequest{id}}}', { id: pr.node_id, sha: pr.head.sha }, 'enablePullRequestAutoMerge');
+  const enabled = await graphql('mutation($id:ID!,$sha:GitObjectID!,$method:PullRequestMergeMethod!){enablePullRequestAutoMerge(input:{pullRequestId:$id,expectedHeadOid:$sha,mergeMethod:$method}){pullRequest{id}}}', { id: pr.node_id, sha: pr.head.sha, method }, 'enablePullRequestAutoMerge');
   if (!enabled) {
     const [current, branch] = await Promise.all([get(`/pulls/${number}`), get(`/branches/${encodeURIComponent(pr.base.ref)}`)]);
-    if (branch.protected !== false || current.state !== 'open' || current.draft || current.mergeable !== true || current.mergeable_state !== 'clean' || current.head?.sha !== pr.head.sha || current.base?.ref !== pr.base.ref || current.base?.repo?.full_name !== job.repository) throw new Error('Pull request is no longer eligible for an immediate merge.');
+    if (branch.protected !== false || branch.commit?.sha !== job.base_sha || current.state !== 'open' || current.draft || current.mergeable !== true || current.mergeable_state !== 'clean' || current.head?.sha !== pr.head.sha || current.base?.ref !== pr.base.ref || current.base?.repo?.full_name !== job.repository) throw new Error('Pull request is no longer eligible for an immediate merge; the base branch may have changed.');
     await checkLease();
-    const response = await request(`https://api.github.com/repos/${job.repository}/pulls/${number}/merge`, { method: 'PUT', headers, body: JSON.stringify({ sha: pr.head.sha, merge_method: 'merge' }), signal: AbortSignal.timeout(15000) });
+    const response = await request(`https://api.github.com/repos/${job.repository}/pulls/${number}/merge`, { method: 'PUT', headers, body: JSON.stringify({ sha: pr.head.sha, merge_method: method.toLowerCase() }), signal: AbortSignal.timeout(15000) });
     if (!response.ok || !(await response.json()).merged) throw new Error('GitHub could not merge the verified pull request.');
     return 'merged';
   }
