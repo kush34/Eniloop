@@ -6,6 +6,7 @@ import type { getProposals, getRuns } from '../lib/runs';
 import type { Issue, Repository, Session } from '../lib/github';
 import { RunFeedback } from './run-feedback';
 import { StopRun } from './stop-run';
+import { NewRunButton } from './new-run-button';
 
 type Run = Awaited<ReturnType<typeof getRuns>>[number];
 const filters = [
@@ -37,14 +38,14 @@ export function ExecutionsList({ error, selected, session, workflowFilter, issue
       <form className="ui-search" action="/" method="get" role="search"><input type="hidden" name="tab" value="executions"/>{workflowFilter && <input type="hidden" name="workflow" value={workflowFilter}/>}{statusFilter && <input type="hidden" name="status" value={statusFilter}/>}
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <input name="q" placeholder="Search runs" aria-label="Search runs" defaultValue={query}/></form>
-      <a className="ui-btn ui-btn-primary ui-btn-md" href="#new-run">New run</a></>}/>
+      {!workflowFilter && <NewRunButton/>}</>}/>
     {workflowFilter && <p className="muted"><Link href={`/?tab=loops&workflow=${workflowFilter}`}>Back to workflow</Link> · <Link href="/?tab=executions">All executions</Link></p>}
     {queued && /^\d+$/.test(queued) && <Notice tone="success">Run #{queued} submitted.</Notice>}
     <FilterChips label="Filter runs" items={filters.map(item => ({ label: item.label, count: runs.filter(item.match).length, href: base(item.id), active: item.id === active.id }))}/>
     {runsError ? <Notice tone="danger" role="alert">Unable to load runs. Refresh to try again.</Notice>
       : !shown.length ? <EmptyState title={runs.length ? 'No matching runs' : 'No runs yet'}>{runs.length ? 'Try another filter or search.' : 'Start a run from an open issue below.'}</EmptyState>
       : <Table label="Runs"><thead><tr><th scope="col">Run</th><th scope="col">Issue</th><th scope="col">Workflow</th><th scope="col">Status</th><th scope="col" className="ui-num">Started</th></tr></thead>
-        <tbody>{shown.map(run => { const state = threadState(run); return <tr key={run.id}>
+        <tbody>{shown.map(run => { const state = threadState(run); return <tr className="execution-row" key={run.id}>
           <td><Link className="run-link" href={`/?tab=executions&run=${run.id}`}>#{run.id}</Link></td>
           <td>{run.issue_number === null ? <span className="muted">{run.title || 'Task'}</span> : <>#{run.issue_number} <span className="muted">{run.title}</span></>}</td>
           <td className="muted">{run.workflow_name ? `${run.workflow_name} · v${run.workflow_version}` : 'Default'}</td>
