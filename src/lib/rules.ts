@@ -47,21 +47,24 @@ export async function getApprovedRules(repositoryId: number): Promise<ApprovedRu
 export async function addManualRule(userId: string, repo: Repository, rule: {
   id: string; title: string; trigger: string; instructions: string;
 }): Promise<ApprovedRule | undefined> {
-  const { rows } = await pool.query<Omit<ApprovedRule, 'approved_at' | 'earlier_approvals'> & { approved_at: Date }>(`
-    WITH connection AS (
-      SELECT repository_id FROM repository_connections WHERE github_user_id=$1 AND repository_id=$2
-        AND installation_id=$3 AND repository_name=$4 AND credential_expires_at > now() FOR SHARE
-    )
+  type SavedRule = Omit<ApprovedRule, 'approved_at' | 'earlier_approvals'> & { approved_at: Date };
+  const params = [userId, repo.id, repo.installation, repo.name, rule.id, rule.title, rule.trigger, rule.instructions];
+  const connection = `WITH connection AS (
+    SELECT repository_id FROM repository_connections WHERE github_user_id=$1 AND repository_id=$2
+      AND installation_id=$3 AND repository_name=$4 AND credential_expires_at > now() FOR SHARE
+  )`;
+  const fields = `id, rule_key, version, title, instructions, trigger, source_run_id::text, replay_summary,
+    approved_by, approved_at, enabled, activation_revision`;
+  const inserted = await pool.query<SavedRule>(`${connection}
     INSERT INTO approved_rules (id, repository_id, rule_key, version, title, trigger, instructions, approved_by, approved_at)
     SELECT $5::uuid, repository_id, 'manual-' || $5::uuid::text, 1, $6, $7, $8, $1, now() FROM connection
-    ON CONFLICT (id) DO UPDATE SET title=approved_rules.title
-    WHERE approved_rules.repository_id=EXCLUDED.repository_id AND approved_rules.approved_by=EXCLUDED.approved_by
-      AND approved_rules.source_run_id IS NULL AND approved_rules.title=EXCLUDED.title
-      AND approved_rules.trigger=EXCLUDED.trigger AND approved_rules.instructions=EXCLUDED.instructions
-    RETURNING id, rule_key, version, title, instructions, trigger, source_run_id::text, replay_summary,
-      approved_by, approved_at, enabled, activation_revision`,
-  [userId, repo.id, repo.installation, repo.name, rule.id, rule.title, rule.trigger, rule.instructions]);
-  const saved = rows[0];
+    ON CONFLICT DO NOTHING RETURNING ${fields}`, params);
+
+  // A separate statement can see the row committed by a concurrent insert.
+  const saved = inserted.rows[0] ?? (await pool.query<SavedRule>(`${connection}
+    SELECT ${fields} FROM approved_rules WHERE repository_id=(SELECT repository_id FROM connection)
+      AND id=$5::uuid AND rule_key='manual-' || $5::uuid::text AND version=1
+      AND approved_by=$1 AND source_run_id IS NULL AND title=$6 AND trigger=$7 AND instructions=$8`, params)).rows[0];
   if (saved) return { ...saved, approved_at: saved.approved_at.toISOString(), earlier_approvals: [] };
 }
 
