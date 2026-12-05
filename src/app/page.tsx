@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { HomeSkeleton, HomeView } from './home';
 import { SidebarProvider, Sidebar, WorkspaceHeader, SidebarSettings } from './sidebar';
 import { getConnection } from '../lib/connections';
-import { getRuns } from '../lib/runs';
+import { getProposals, getRuns } from '../lib/runs';
+import { RunFeedback } from './run-feedback';
 import { cookies } from 'next/headers';
 import { StopRun } from './stop-run';
 import { RunPoller } from './run-poller';
@@ -15,8 +16,8 @@ import { ThreadNavigation } from './thread-navigation';
 import { config, getSession, repositories, openIssues, random, canReviewRepository, type Issue, type Session, type Repository } from '../lib/github';
 export const dynamic = 'force-dynamic';
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Settings'];
-export default async function Home({ searchParams }: { searchParams: Promise<{ queued?: string; tab?: string; run?: string; error?: string; issue?: string; workflow?: string; version?: string }> }) {
-  const { queued, tab, run, error: startError, issue, workflow, version } = await searchParams;
+export default async function Home({ searchParams }: { searchParams: Promise<{ queued?: string; tab?: string; run?: string; error?: string; issue?: string; workflow?: string; version?: string; proposal?: string }> }) {
+  const { queued, tab, run, error: startError, issue, workflow, version, proposal } = await searchParams;
   const savedMode = (await cookies()).get('eniloo-sidebar')?.value;
   const initialMode = savedMode === 'collapsed' || savedMode === 'hidden' || savedMode === 'hover' ? savedMode : 'full';
   const activeTab = tabs.find(name => name.toLowerCase() === tab) ?? 'Home';
@@ -65,6 +66,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ q
     catch { runsError = true; }
   }
   const selectedRun = run ? runs.find(item => item.id === run) : undefined;
+  // Only for a run that getRuns returned, so the access checks above apply.
+  const proposals = selectedRun?.feedback_run ? await getProposals(selectedRun.id).catch(() => null) : [];
   const displayedRuns = workflowFilter ? runs.filter(item => item.workflow_id === workflowFilter) : runs;
   const requestKey = random();
   return <SidebarProvider initialMode={initialMode}>
@@ -73,11 +76,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ q
       {execution && selected && <RunPoller/>}
       {activeTab === 'Settings' ? <SidebarSettings/> : !execution && !connectors ? <><h1>{activeTab}</h1><p>Coming soon.</p></> : execution && run ? <><Link href="/?tab=executions">← All executions</Link>{runsError ? <p className="notice" role="alert">Unable to load the run. Try again.</p> : !selectedRun ? <><h1>Run unavailable</h1><p>This run could not be found in your connected repository.</p></> : <><h1>Run #{selectedRun.id}</h1><p>{selectedRun.issue_number === null ? 'Task' : `Issue #${selectedRun.issue_number}`} · <span className={`status status-${selectedRun.status}`}>{threadState(selectedRun).label}</span></p><p className="muted">Created {new Date(selectedRun.created_at).toLocaleString()}</p>
       {selectedRun.workflow_id && selectedRun.requester === session?.userId && <p><Link href={`/?tab=loops&workflow=${selectedRun.workflow_id}&version=${selectedRun.workflow_version}`}>{selectedRun.workflow_name} · v{selectedRun.workflow_version}</Link></p>}
-      {selectedRun.feedback_run && <div className="workflow-feedback">
-        <p>Continues <Link href={`/?tab=executions&run=${selectedRun.feedback_run}`}>run #{selectedRun.feedback_run}</Link>.</p>
-        {selectedRun.feedback_notes && <p>{selectedRun.feedback_notes}</p>}
-        {selectedRun.feedback_commit && <p className="muted">Source: {selectedRun.feedback_url?.startsWith('https://github.com/') ? <a href={selectedRun.feedback_url}>{selectedRun.feedback_url}</a> : 'unknown'} · Affected commit: {/^[0-9a-f]{40}$/.test(selectedRun.feedback_commit) ? <code>{selectedRun.feedback_commit.slice(0, 7)}</code> : 'unknown'}</p>}
-      </div>}
+      <RunFeedback run={selectedRun} proposals={proposals} selected={proposal}/>
       {queued === selectedRun.id && <p className="success">Run #{queued} submitted.</p>}
       {selectedRun.approval_step && !canApprove && <p className="notice">Share this execution link with a repository maintainer for approval.</p>}
       {selectedRun.approval_step && canApprove && session?.csrf && <form method="post" action="/api/runs/decision" className="workflow-approval">

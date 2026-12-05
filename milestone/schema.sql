@@ -37,6 +37,17 @@ CREATE TABLE run_events (
   message text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Versioned regression tests proposed by the agent for feedback runs. Rows are insert-only.
+CREATE TABLE regression_proposals (
+  run_id bigint NOT NULL REFERENCES runs(id),
+  version integer NOT NULL CHECK (version > 0),
+  test_path text NOT NULL,
+  test_code text NOT NULL,
+  test_command text NOT NULL,
+  rationale text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (run_id, version)
+);
 CREATE INDEX jobs_pending ON jobs (id) WHERE finished_at IS NULL;
 CREATE INDEX run_events_run ON run_events (run_id, id);
 
