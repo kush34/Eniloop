@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import nextEnv from '@next/env';
-import { checkModels } from '../milestone/check-models.mjs';
+import { checkModels } from '../milestone/check-models.ts';
 
 const mode = process.argv[2];
 if (!['dev', 'start'].includes(mode)) throw new Error('Expected dev or start.');
@@ -9,7 +9,7 @@ try { await checkModels(); } catch (error) { console.error(`Startup failed: ${er
 
 const processes = [
   spawn(process.execPath, ['node_modules/next/dist/bin/next', mode], { stdio: 'inherit' }),
-  spawn(process.execPath, ['milestone/worker.mjs'], { stdio: 'inherit' })
+  spawn(process.execPath, ['milestone/worker.ts'], { stdio: 'inherit' })
 ];
 let stopping = false;
 function stop(code) {

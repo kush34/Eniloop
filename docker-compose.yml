@@ -36,7 +36,7 @@ services:
 
   worker:
     <<: *app
-    command: ["node", "milestone/worker.mjs"]
+    command: ["node", "milestone/worker.ts"]
 
 volumes:
   pgdata:

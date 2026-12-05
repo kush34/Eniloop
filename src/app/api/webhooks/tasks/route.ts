@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { NextResponse, type NextRequest } from 'next/server';
-import { installationToken } from '../../../../../milestone/github-app.mjs';
-import { readWebhookBody, verifyWebhook } from '../../../../../milestone/webhook.mjs';
-import { validateWorkflow } from '../../../../../milestone/workflows.mjs';
+import { installationToken } from '../../../../../milestone/github-app.ts';
+import { readWebhookBody, verifyWebhook } from '../../../../../milestone/webhook.ts';
+import { validateWorkflow } from '../../../../../milestone/workflows.ts';
 import { getConnection } from '../../../../lib/connections';
 import { github } from '../../../../lib/github';
 import { enqueueRun } from '../../../../lib/runs';

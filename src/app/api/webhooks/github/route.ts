@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import pg from 'pg';
-import { readWebhookBody, verifyWebhook } from '../../../../../milestone/webhook.mjs';
+import { readWebhookBody, verifyWebhook } from '../../../../../milestone/webhook.ts';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 

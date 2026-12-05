@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { validateWorkflow, type Workflow } from '../../../../../milestone/workflows.mjs';
+import { validateWorkflow, type Workflow } from '../../../../../milestone/workflows.ts';
 import { config, equal, getSession } from '../../../../lib/github';
 
 export async function POST(request: NextRequest) {

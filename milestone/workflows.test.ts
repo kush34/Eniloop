@@ -1,10 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateWorkflow } from './workflows.mjs';
-import { executeWorkflow, replayRegression } from './workflow-runner.mjs';
+import { isWorkflow, validateWorkflow, type Step, type StepType, type Workflow } from './workflows.ts';
+import { executeWorkflow, replayRegression, type Checkpoint, type RunAt, type WorkflowActions } from './workflow-runner.ts';
 
-const step = (id, type, config = '') => ({ id, type, name: id, config, x: 0, y: 0 });
-const workflow = {
+const step = (id: string, type: StepType, config = ''): Step => ({ id, type, name: id, config, x: 0, y: 0 });
+// Every action fails the test unless the case overrides it, so unexpected calls are caught.
+const actions = (overrides: Partial<WorkflowActions> = {}): WorkflowActions => ({
+  assertActive: async () => {},
+  event: async () => {},
+  agent: async () => assert.fail('Unexpected agent step'),
+  check: async () => assert.fail('Unexpected check step'),
+  replay: async () => assert.fail('Unexpected replay step'),
+  pause: async () => assert.fail('Unexpected approval'),
+  publish: async () => assert.fail('Unexpected publish'),
+  ...overrides
+});
+const workflow: Workflow = {
   name: 'Draft a fix', description: '', retries: 1, minutes: 10,
   nodes: [step('issue', 'trigger'), step('check', 'check', 'npm test'),
     step('draft', 'pr'), step('review', 'approval', 'Review the check output.')],
@@ -17,17 +28,19 @@ test('validates reachability, branches, and cycles', () => {
   assert.ok(validateWorkflow({ ...workflow, edges: [workflow.edges[0]] }).some(e => e.includes('reachable')));
   assert.ok(validateWorkflow({ ...workflow, edges: [...workflow.edges, { from: 'review', to: 'check', port: 'next' }] }).some(e => e.includes('cycle')));
   assert.ok(validateWorkflow({ ...workflow, edges: [...workflow.edges, { from: 'draft', to: 'check', port: 'next' }] }).length);
+  assert.equal(isWorkflow(workflow), true);
+  assert.equal(isWorkflow({ ...workflow, edges: [workflow.edges[0]] }), false);
+  assert.equal(isWorkflow('nope'), false);
 });
 
 test('applies a stage instruction only to its agent without changing the saved workflow', async () => {
-  const graph = { ...workflow, nodes: [step('issue', 'trigger'), step('review', 'agent', 'Review the change.'), step('draft', 'pr')],
+  const graph: Workflow = { ...workflow, nodes: [step('issue', 'trigger'), step('review', 'agent', 'Review the change.'), step('draft', 'pr')],
     edges: [{ from: 'issue', to: 'review', port: 'next' }, { from: 'review', to: 'draft', port: 'next' }] };
-  let received;
-  const result = await executeWorkflow(graph, null, {
-    assertActive: async () => {}, event: async () => {},
+  let received: string | undefined;
+  const result = await executeWorkflow(graph, null, actions({
     beginStep: async node => node.id === 'review' ? 'Do not add color tokens.' : '',
     agent: async node => { received = node.config; return 'Reviewed'; }, publish: async () => {}
-  });
+  }));
   assert.equal(result, 'completed');
   assert.equal(received, 'Review the change.\n\nPS: Do not add color tokens.');
   assert.equal(graph.nodes[1].config, 'Review the change.');
@@ -43,67 +56,67 @@ test('accepts node positions beyond the original canvas bounds', () => {
 });
 
 test('a failed check pauses for review and resuming cannot publish it', async () => {
-  let paused;
-  const actions = {
-    assertActive: async () => {}, event: async () => {}, check: async () => ({ exitCode: 1, output: 'Assertion failed' }),
+  let paused: Checkpoint | null = null;
+  const run = actions({
+    check: async () => ({ exitCode: 1, output: 'Assertion failed' }),
     pause: async (_, checkpoint) => { paused = checkpoint; },
     publish: async () => assert.fail('A failed check must not publish')
-  };
-  assert.equal(await executeWorkflow(workflow, null, actions), 'paused');
+  });
+  assert.equal(await executeWorkflow(workflow, null, run), 'paused');
   assert.deepEqual(paused, {
     approval: 'review', next: null, workspaceFailed: true, replayFailed: false,
     outputs: [{ stepId: 'check', stepName: 'check', type: 'check', passed: false, exitCode: 1, excerpt: 'Assertion failed' }]
   });
-  assert.equal(await executeWorkflow(workflow, paused, actions), 'failed');
+  assert.equal(await executeWorkflow(workflow, paused, run), 'failed');
 });
 
 test('a passing replay does not clear a failed workspace check through approval', async () => {
   const config = `${'a'.repeat(40)}\n${'b'.repeat(40)}\nExpected assertion\nnpm test`;
-  const graph = {
+  const graph: Workflow = {
     ...workflow,
     nodes: [...workflow.nodes, step('replay', 'replay', config)],
     edges: [{ from: 'issue', to: 'check', port: 'next' }, { from: 'check', to: 'replay', port: 'fail' },
       { from: 'replay', to: 'review', port: 'pass' }, { from: 'review', to: 'draft', port: 'next' }]
   };
-  let paused;
-  const actions = {
-    assertActive: async () => {}, event: async () => {},
+  const saved: Checkpoint[] = [];
+  const run = actions({
     check: async () => ({ exitCode: 1, output: 'Workspace assertion failed' }),
-    replay: async () => ({ passed: true, buggy: {}, fixed: {} }),
-    pause: async (_, checkpoint) => { paused = JSON.parse(JSON.stringify(checkpoint)); },
+    replay: async () => ({ passed: true, buggy: { commit: 'a'.repeat(40), exitCode: 1, excerpt: '' }, fixed: { commit: 'b'.repeat(40), exitCode: 0, excerpt: '' } }),
+    pause: async (_, checkpoint) => { saved.push(structuredClone(checkpoint)); },
     publish: async () => assert.fail('Replay did not verify the workspace')
-  };
-  assert.equal(await executeWorkflow(graph, null, actions), 'paused');
-  assert.equal(await executeWorkflow(graph, paused, actions), 'failed');
+  });
+  assert.equal(await executeWorkflow(graph, null, run), 'paused');
+  const [paused] = saved;
+  assert.ok(paused);
+  assert.equal(await executeWorkflow(graph, paused, run), 'failed');
 
   const { workspaceFailed, replayFailed, ...oldCheckpoint } = paused;
-  assert.equal(await executeWorkflow(graph, { ...oldCheckpoint, failed: false }, actions), 'failed');
+  assert.equal(await executeWorkflow(graph, { ...oldCheckpoint, failed: false }, run), 'failed');
 });
 
 test('a passing check publishes without traversing the failure branch', async () => {
   let published = 0;
-  assert.equal(await executeWorkflow(workflow, null, {
-    assertActive: async () => {}, event: async () => {}, check: async () => ({ exitCode: 0, output: 'Passed' }),
-    publish: async () => { published++; }, pause: async () => assert.fail('Unexpected approval')
-  }), 'completed');
+  assert.equal(await executeWorkflow(workflow, null, actions({
+    check: async () => ({ exitCode: 0, output: 'Passed' }),
+    publish: async () => { published++; }
+  })), 'completed');
   assert.equal(published, 1);
 });
 
 test('auto-merge verification is invalidated when an agent runs after a check', async () => {
-  const graph = { ...workflow, nodes: [step('issue', 'trigger'), step('check', 'check', 'npm test'), step('agent', 'agent', 'Fix'), step('draft', 'pr', 'auto-merge:basic')],
+  const graph: Workflow = { ...workflow, nodes: [step('issue', 'trigger'), step('check', 'check', 'npm test'), step('agent', 'agent', 'Fix'), step('draft', 'pr', 'auto-merge:basic')],
     edges: [{ from: 'issue', to: 'check', port: 'next' }, { from: 'check', to: 'agent', port: 'pass' }, { from: 'agent', to: 'draft', port: 'next' }] };
-  let verified;
-  await executeWorkflow(graph, null, { assertActive: async () => {}, event: async () => {}, check: async () => ({ exitCode: 0, output: '' }), agent: async () => 'done', publish: async (_, value) => { verified = value; } });
+  let verified: boolean | undefined;
+  await executeWorkflow(graph, null, actions({ check: async () => ({ exitCode: 0, output: '' }), agent: async () => 'done', publish: async (_, value) => { verified = value; } }));
   assert.equal(verified, false);
 });
 
 test('a check that changes the workspace does not verify it for merge', async () => {
-  let verified;
-  const result = await executeWorkflow(workflow, null, {
-    assertActive: async () => {}, event: async () => {},
+  let verified: boolean | undefined;
+  const result = await executeWorkflow(workflow, null, actions({
     check: async () => ({ exitCode: 0, output: 'updated snapshots', unchanged: false }),
     publish: async (_, value) => { verified = value; return false; }
-  });
+  }));
   assert.equal(verified, false);
   assert.equal(result, 'failed');
 });
@@ -111,8 +124,8 @@ test('a check that changes the workspace does not verify it for merge', async ()
 test('replay requires the expected failure and the identical command passing on the fix', async () => {
   const buggy = 'a'.repeat(40), fixed = 'b'.repeat(40);
   const config = `${buggy}\n${fixed}\nExpected assertion\nnpm test`;
-  const seen = [];
-  const run = (exitCode, output) => (sha, command) => {
+  const seen: [string, string][] = [];
+  const run = (exitCode: number, output: string): RunAt => async (sha, command) => {
     seen.push([sha, command]);
     return sha === buggy ? { exitCode, output } : { exitCode: 0, output: '' };
   };
@@ -128,16 +141,14 @@ test('replay requires the expected failure and the identical command passing on 
 
 
 test('triage receives only executed steps and preserves verification evidence through approval', async () => {
-  const triage = {
+  const triage: Workflow = {
     ...workflow,
     nodes: [...workflow.nodes, step('triage', 'agent', 'Summarize why verification failed.')],
     edges: [...workflow.edges, { from: 'review', to: 'triage', port: 'next' }]
   };
-  let checkpoint;
+  let checkpoint: Checkpoint | null = null;
   let verifyCalls = 0;
-  const actions = {
-    assertActive: async () => {},
-    event: async () => {},
+  const run = actions({
     check: async () => {
       verifyCalls++;
       return { exitCode: 1, output: `Starting checks\n${'a'.repeat(20000)}\nExpected assertion failed` };
@@ -145,6 +156,7 @@ test('triage receives only executed steps and preserves verification evidence th
     agent: async (_, upstream) => {
       assert.equal(upstream.length, 1);
       const [result] = upstream;
+      assert.ok(result?.type === 'check');
       assert.equal(result.stepId, 'check');
       assert.equal(result.exitCode, 1);
       assert.ok(result.excerpt.startsWith('Starting checks'));
@@ -152,10 +164,10 @@ test('triage receives only executed steps and preserves verification evidence th
       assert.ok(result.excerpt.length <= 1200);
       return 'Failure triaged';
     },
-    pause: async (_, state) => { checkpoint = JSON.parse(JSON.stringify(state)); },
+    pause: async (_, state) => { checkpoint = structuredClone(state); },
     publish: async () => assert.fail('The passing branch did not run')
-  };
-  assert.equal(await executeWorkflow(triage, null, actions), 'paused');
-  assert.equal(await executeWorkflow(triage, checkpoint, actions), 'failed');
+  });
+  assert.equal(await executeWorkflow(triage, null, run), 'paused');
+  assert.equal(await executeWorkflow(triage, checkpoint, run), 'failed');
   assert.equal(verifyCalls, 1);
 });

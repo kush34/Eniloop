@@ -1,12 +1,16 @@
-import { Sandbox } from 'e2b';
+import { Sandbox as E2BSandbox } from 'e2b';
 import { SIEClient } from '@superlinked/sie-sdk';
-import { checkout, WORKSPACE } from './checkout.mjs';
-import { runAgent } from './agent.mjs';
-import { autoMergeIssueMatches, enableAutoMerge, publish } from './publish.mjs';
-import { executeWorkflow, outputExcerpt, replayRegression } from './workflow-runner.mjs';
-import { validateWorkflow } from './workflows.mjs';
+import { checkout, WORKSPACE } from './checkout.ts';
+import { runAgent } from './agent.ts';
+import { autoMergeIssueMatches, enableAutoMerge, publish } from './publish.ts';
+import { executeWorkflow, outputExcerpt, replayRegression } from './workflow-runner.ts';
+import { dig, errorField, errorMessage, type CommandSandbox, type Job, type Pool, type Sandbox } from './shared.ts';
+import { validateWorkflow } from './workflows.ts';
 
-export async function workspaceTree(sandbox, timeoutMs) {
+export type RunState = { sandbox: Sandbox | null; lost: boolean };
+export type RunLog = (kind: string, message: string) => Promise<unknown>;
+
+export async function workspaceTree(sandbox: CommandSandbox, timeoutMs: number): Promise<string> {
   // Use a separate index so inspecting the tree does not stage the agent's files.
   const result = await sandbox.commands.run("index=$(mktemp) && trap 'rm -f \"$index\"' EXIT && cp .git/index \"$index\" && GIT_INDEX_FILE=\"$index\" git add -A && GIT_INDEX_FILE=\"$index\" git write-tree", { cwd: WORKSPACE, timeoutMs });
   const sha = result.stdout.trim();
@@ -14,11 +18,11 @@ export async function workspaceTree(sandbox, timeoutMs) {
   return sha;
 }
 
-export async function runWorkflow(pool, job, state, token, log) {
+export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: string, log: RunLog): Promise<'completed' | 'failed' | 'paused'> {
   const { _eniloo_workflow: workflow, _eniloo_model: model, ...issue } = job.issue_snapshot;
   const errors = validateWorkflow(workflow);
-  if (errors.length) throw new Error(errors.join(' '));
-  const checkpoint = job.workflow_checkpoint;
+  if (errors.length || !workflow) throw new Error(errors.join(' ') || 'Workflow is missing.');
+  const checkpoint = job.workflow_checkpoint ?? null;
   const deadline = Date.now() + workflow.minutes * 60000;
   const remaining = () => Math.max(1, deadline - Date.now());
   const assertActive = async () => {
@@ -27,15 +31,15 @@ export async function runWorkflow(pool, job, state, token, log) {
     const result = await pool.query('SELECT 1 FROM jobs WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL', [job.id, job.lease_token]);
     if (!result.rowCount) throw new Error('Job lease lost.');
   };
-  const event = async (kind, message) => {
+  const event = async (kind: string, message: string): Promise<void> => {
     await assertActive();
     await log(kind, message.replaceAll('\0', ''));
   };
 
-  let workspace;
-  async function createSandbox(sha) {
+  let workspace: Sandbox | undefined;
+  async function createSandbox(sha: string): Promise<Sandbox> {
     await assertActive();
-    const sandbox = await Sandbox.create({ timeoutMs: remaining(), allowInternetAccess: false });
+    const sandbox = await E2BSandbox.create({ timeoutMs: remaining(), allowInternetAccess: false });
     state.sandbox = sandbox;
     try {
       await assertActive();
@@ -48,7 +52,7 @@ export async function runWorkflow(pool, job, state, token, log) {
     }
   }
 
-  async function getWorkspace() {
+  async function getWorkspace(): Promise<Sandbox> {
     if (workspace) return workspace;
     workspace = await createSandbox(job.base_sha);
     if (checkpoint?.patch) {
@@ -60,7 +64,7 @@ export async function runWorkflow(pool, job, state, token, log) {
     return workspace;
   }
 
-  async function snapshot() {
+  async function snapshot(): Promise<string> {
     if (!workspace) return checkpoint?.patch ?? '';
     await workspace.commands.run(
       `git add -A && git -c core.pager=cat diff --no-ext-diff --cached --binary ${job.base_sha} > /tmp/eniloo.patch && test "$(wc -c < /tmp/eniloo.patch)" -le 16000`,
@@ -71,22 +75,25 @@ export async function runWorkflow(pool, job, state, token, log) {
     return patch;
   }
 
-  async function check(sandbox, command, label) {
+  async function check(sandbox: CommandSandbox, command: string, label: string): Promise<{ exitCode: number; output: string }> {
     await assertActive();
-    let result;
+    let exitCode: number, stdout: unknown, stderr: unknown;
     try {
-      result = await sandbox.commands.run(`set -e\n${command}`, { cwd: WORKSPACE, timeoutMs: Math.min(120000, remaining()) });
+      ({ exitCode, stdout, stderr } = await sandbox.commands.run(`set -e\n${command}`, { cwd: WORKSPACE, timeoutMs: Math.min(120000, remaining()) }));
     } catch (error) {
-      if (typeof error.exitCode !== 'number') throw new Error(`${label} could not finish.`);
-      result = error;
+      const code = errorField(error, 'exitCode');
+      if (typeof code !== 'number') throw new Error(`${label} could not finish.`);
+      exitCode = code;
+      stdout = errorField(error, 'stdout');
+      stderr = errorField(error, 'stderr');
     }
-    const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
-    await event('check', `${label} · exit ${result.exitCode}\n${command}\n\n${outputExcerpt(output, 10000)}`);
-    return { exitCode: result.exitCode, output };
+    const output = `${stdout ?? ''}\n${stderr ?? ''}`;
+    await event('check', `${label} · exit ${exitCode}\n${command}\n\n${outputExcerpt(output, 10000)}`);
+    return { exitCode, output };
   }
 
   const timer = setTimeout(() => {
-    void Promise.allSettled([...new Set([workspace, state.sandbox].filter(Boolean))].map(sandbox => sandbox.kill()));
+    void Promise.allSettled([...new Set([workspace, state.sandbox].filter((item): item is Sandbox => item != null))].map(sandbox => sandbox.kill()));
   }, remaining());
 
   try {
@@ -98,9 +105,9 @@ export async function runWorkflow(pool, job, state, token, log) {
         const client = await pool.connect();
         try {
           await client.query('BEGIN');
-          const claimed = await client.query('SELECT attempts FROM jobs WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL FOR UPDATE', [job.id, job.lease_token]);
+          const claimed = await client.query<{ attempts: number }>('SELECT attempts FROM jobs WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL FOR UPDATE', [job.id, job.lease_token]);
           if (!claimed.rowCount) throw new Error('Job lease lost.');
-          const instructions = await client.query("SELECT message::jsonb->>'text' AS text FROM run_events WHERE run_id=$1 AND kind='steer' AND message::jsonb->>'stepId'=$2 ORDER BY id", [job.run_id, step.id]);
+          const instructions = await client.query<{ text: string | null }>("SELECT message::jsonb->>'text' AS text FROM run_events WHERE run_id=$1 AND kind='steer' AND message::jsonb->>'stepId'=$2 ORDER BY id", [job.run_id, step.id]);
           await client.query("INSERT INTO run_events (run_id, attempt, kind, message) VALUES ($1,$2,'step_id',$3)", [job.run_id, claimed.rows[0].attempts, step.id]);
           await client.query('COMMIT');
           return instructions.rows.map(row => row.text).join('\n\n');
@@ -171,12 +178,13 @@ export async function runWorkflow(pool, job, state, token, log) {
               return true;
             }
             if (!verified) { await event('error', 'Auto-merge skipped: run a passing verification that leaves the workspace unchanged after the last agent step.'); return false; }
-            const current = await pool.query('SELECT definition FROM workflow_versions WHERE owner=$1 AND id=$2 ORDER BY version DESC LIMIT 1', [job.requester, workflow.id]);
-            const currentPr = current.rows[0]?.definition?.nodes?.find(node => node.id === step.id && node.type === 'pr');
-            if (currentPr?.config !== step.config) throw new Error('The workflow auto-merge policy has changed.');
-            let maintainer;
+            const current = await pool.query<{ definition: unknown }>('SELECT definition FROM workflow_versions WHERE owner=$1 AND id=$2 ORDER BY version DESC LIMIT 1', [job.requester, workflow.id]);
+            const currentNodes = dig(current.rows[0]?.definition, 'nodes');
+            const currentPr = Array.isArray(currentNodes) ? currentNodes.find(node => dig(node, 'id') === step.id && dig(node, 'type') === 'pr') : undefined;
+            if (dig(currentPr, 'config') !== step.config) throw new Error('The workflow auto-merge policy has changed.');
+            let maintainer: string | undefined;
             if (job.issue_snapshot._eniloo_installation_id) {
-              const result = await pool.query('SELECT github_login FROM repository_connections WHERE github_user_id=$1 AND repository_id=$2 AND installation_id=$3', [job.requester, job.issue_snapshot._eniloo_repository_id, job.issue_snapshot._eniloo_installation_id]);
+              const result = await pool.query<{ github_login: string }>('SELECT github_login FROM repository_connections WHERE github_user_id=$1 AND repository_id=$2 AND installation_id=$3', [job.requester, job.issue_snapshot._eniloo_repository_id, job.issue_snapshot._eniloo_installation_id]);
               maintainer = result.rows[0]?.github_login;
               if (!maintainer) throw new Error('Automatic workflow owner is no longer connected.');
             }
@@ -186,11 +194,12 @@ export async function runWorkflow(pool, job, state, token, log) {
             const result = await enableAutoMerge(job, token, url, step.config.slice(11), assertActive, fetch, maintainer, treeSha);
             await event('progress', result === 'merged' ? 'Verified pull request merged by GitHub.' : 'GitHub auto-merge enabled; repository rules and required checks still apply.');
           } catch (error) {
-            if (error.message?.startsWith('Auto-merge skipped:')) {
-              await event('progress', error.message);
+            const message = errorMessage(error);
+            if (message.startsWith('Auto-merge skipped:')) {
+              await event('progress', message);
               return true;
             }
-            await event('error', `Auto-merge was not enabled: ${error.message}`);
+            await event('error', `Auto-merge was not enabled: ${message}`);
             return false;
           }
         }

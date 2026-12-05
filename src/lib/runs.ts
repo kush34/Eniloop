@@ -1,6 +1,6 @@
 import pg from 'pg';
 import type { Repository } from './github';
-import type { SavedWorkflow } from '../../milestone/workflows.mjs';
+import type { SavedWorkflow } from '../../milestone/workflows.ts';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 export async function enqueueRun(userId: string, repo: Repository, issue: { number: number | null; _eniloo_installation_id?: number }, sha: string, requestKey: string, model?: string, workflow?: SavedWorkflow, automatic = false) {

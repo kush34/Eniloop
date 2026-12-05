@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { readWebhookBody, verifyWebhook } from './webhook.mjs';
+import { readWebhookBody, verifyWebhook } from './webhook.ts';
 
 test('webhooks require a signature of the exact payload', () => {
   const raw = Buffer.from('{"event":"opened"}');
