@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import pg from 'pg';
-import { equal, feedbackPullHead, getSession, githubAppInstallUrl, putSession, deleteSession, reviewFeedback } from './github.ts';
+import { equal, feedbackPullHead, getSession, githubAppInstallUrl, putSession, deleteSession, reviewFeedback, pullRequestView } from './github.ts';
 
 test('GitHub App slugs and links produce the same installation URL', () => {
   const install = 'https://github.com/apps/eniloo-dev/installations/new';
@@ -9,6 +9,50 @@ test('GitHub App slugs and links produce the same installation URL', () => {
     assert.equal(githubAppInstallUrl(app), install);
   }
   assert.throws(() => githubAppInstallUrl('https://example.com/apps/eniloo-dev'), /GITHUB_APP_SLUG/);
+});
+
+test('pull request checks expand GitHub Actions jobs into named CI steps', async t => {
+  const repo = { id: 7, name: 'example/project', installation: 3 };
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const path = new URL(input).pathname;
+    if (path === '/repos/example/project/pulls/12') return Response.json({
+      number: 12, title: 'Update the README', state: 'open', mergeable: true, mergeable_state: 'clean',
+      head: { sha: 'a'.repeat(40), ref: 'eniloop/issue-1', repo: { id: 7 } },
+      base: { ref: 'main', repo: { id: 7 } },
+    });
+    if (path === '/repos/example/project/actions/runs/1') return Response.json({ name: 'CI' });
+    if (path === '/repos/example/project/commits/' + 'a'.repeat(40) + '/check-runs') return Response.json({
+      check_runs: [{
+        name: 'checks',
+        status: 'completed',
+        conclusion: 'success',
+        started_at: '2026-12-05T21:00:00Z',
+        completed_at: '2026-12-05T21:01:00Z',
+        details_url: 'https://github.com/example/project/actions/runs/1/job/2',
+      }],
+    });
+    if (path === '/repos/example/project/actions/jobs/2') return Response.json({
+      steps: [
+        { name: 'Set up job', status: 'completed', conclusion: 'success' },
+        { name: 'Run actions/checkout@v6', status: 'completed', conclusion: 'success' },
+        { name: 'Lint', number: 3, status: 'completed', conclusion: 'success', started_at: '2026-12-05T21:00:10Z', completed_at: '2026-12-05T21:00:20Z' },
+        { name: 'Type check', status: 'in_progress', started_at: '2026-12-05T21:00:20Z' },
+        { name: 'Complete job', status: 'completed', conclusion: 'success' },
+      ],
+    });
+    if (path === '/repos/example/project/commits/' + 'a'.repeat(40) + '/status') return Response.json({
+      statuses: [{ context: 'Vercel', state: 'success', target_url: 'https://example.com/deploy' }],
+    });
+    assert.fail(`Unexpected GitHub path ${path}`);
+  });
+  const view = await pullRequestView(repo, 'https://github.com/example/project/pull/12', 'token');
+  assert.deepEqual(view?.checks.map(check => [check.name, check.status]), [
+    ['ci / lint', 'passed'],
+    ['ci / type check', 'running'],
+    ['preview / deploy', 'passed'],
+  ]);
+  assert.equal(view?.checks[0].url, 'https://github.com/example/project/actions/runs/1/job/2#step:3:1');
+  assert.deepEqual([view?.title, view?.head, view?.base], ['Update the README', 'eniloop/issue-1', 'main']);
 });
 
 test('feedback pins the reviewed PR head and rejects a head from another repository', async t => {

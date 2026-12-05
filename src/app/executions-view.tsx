@@ -113,7 +113,7 @@ function MergePullRequest({ run, csrf, onChanged }: { run: ExecutionDetail['run'
     }
   }
   return <div>
-    <Button type="button" variant="primary" onClick={merge} disabled={state === 'merging'}>{state === 'merging' ? 'Merging…' : 'Merge'}</Button>
+    <Button type="button" variant="primary" className="run-merge" onClick={merge} disabled={state === 'merging'}>{state === 'merging' ? 'Merging…' : 'Merge'}</Button>
     {state === 'error' && <Notice tone="danger" role="alert">{error}</Notice>}
   </div>;
 }
