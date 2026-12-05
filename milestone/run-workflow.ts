@@ -3,6 +3,7 @@ import { SIEClient } from '@superlinked/sie-sdk';
 import { checkout, WORKSPACE } from './checkout.ts';
 import { runAgent } from './agent.ts';
 import { captureProposal } from './proposals.ts';
+import { loadRules, rulesPrompt } from './rules.ts';
 import { autoMergeIssueMatches, enableAutoMerge, publish } from './publish.ts';
 import { executeWorkflow, outputExcerpt, replayRegression } from './workflow-runner.ts';
 import { dig, errorField, errorMessage, type CommandSandbox, type Job, type Pool, type Sandbox } from './shared.ts';
@@ -93,12 +94,17 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
     return { exitCode, output };
   }
 
+  // Approved rules apply to workflow runs, which are the ones that know their repository id.
+  const repositoryId = Number(issue._eniloo_repository_id);
+  const { prompt: rules, applied } = Number.isSafeInteger(repositoryId) && repositoryId > 0 ? rulesPrompt(await loadRules(pool, repositoryId)) : rulesPrompt([]);
+
   const timer = setTimeout(() => {
     void Promise.allSettled([...new Set([workspace, state.sandbox].filter((item): item is Sandbox => item != null))].map(sandbox => sandbox.kill()));
   }, remaining());
 
   try {
     await event('steer_ready', 'Workflow worker supports stage instructions.');
+    if (applied.length) await event('rules', `Applied ${applied.length} approved ${applied.length === 1 ? 'rule' : 'rules'}:\n${applied.map(rule => `${rule.title} (${rule.id}, v${rule.version})`).join('\n')}`);
     return await executeWorkflow(workflow, checkpoint, {
       assertActive,
       event,
@@ -126,7 +132,7 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
         if (upstream.length) {
           await event('handoff', `Inputs for ${step.name} · ${upstream.length} earlier results\n\n${JSON.stringify(upstream, null, 2)}`);
         }
-        const summary = await runAgent(client, sandbox, issue, message => event('progress', message), model, step, upstream);
+        const summary = await runAgent(client, sandbox, issue, message => event('progress', message), model, step, upstream, rules);
         await event('agent', summary);
         if (issue._eniloo_feedback) await captureProposal(sandbox, pool, job, event);
         return summary;

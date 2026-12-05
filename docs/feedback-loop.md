@@ -13,6 +13,15 @@ Workflow run → PR → human feedback (PR review, comment or bug report)
   → the next run follows the enabled rules
 ```
 
+Feedback may also be the run owner's own observations or a colleague's comments
+relayed as text, including feedback given in conversation. The run owner can share
+the feedback link for a finished, issue-linked workflow run with a colleague who
+signs in and connects the same GitHub repository. The resulting follow-up appears
+in both the original owner's and submitter's run lists. The form records the submitter and an optional name for the person
+being quoted. Feedback is not collected automatically from conversations or other
+services. A GitHub link can supply a source URL and,
+where identifiable, the affected commit. Otherwise those fields are "unknown".
+
 ## A proposal has two parts
 
 1. **Rule change (always):** a title and instructions that change how the agent works.
@@ -32,12 +41,10 @@ Workflow run → PR → human feedback (PR review, comment or bug report)
 
 - An approved proposal adds a new version to `approved_rules`. It keeps the source run,
   who approved it, when, and the replay summary if there was one.
-- The worker must add the enabled rules for the repository to the agent's instructions
-  on every run. This is not built yet: the worker does not read `approved_rules` today.
+- The worker adds enabled rules for the repository to the agent's instructions on new runs.
 
 ## Status (2026-12-05)
 
-- Built: feedback linking; the regression test proposal with numbered versions
-  (`regression_proposals`); the feedback and proposal on the run page.
-- Not built: the rule-change part of the proposal, replay, approve and reject,
-  approval blocking, and adding rules to the agent's instructions.
+- Implemented: feedback linking, numbered rule and optional test proposals, replay,
+  approval and rejection, and applying enabled rules on new runs. Real GitHub and
+  sandbox end-to-end verification remains necessary.

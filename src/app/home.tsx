@@ -25,7 +25,7 @@ const startErrors: Record<string, string> = {
   config: 'Runs are not configured on this server. Set SIE_BASE_URL and SIE_CODE_MODEL, then restart the app.',
   failed: 'Unable to queue the run. Check repository access and try again.',
 };
-const eventLabels: Record<string, string> = { progress: 'Progress', plan: 'Plan', step: 'Workflow step', handoff: 'Step inputs', check: 'Verification', replay: 'Replay verdict', approval: 'Approval requested', approved: 'Approved', rejected: 'Rejected', agent: 'Agent', diff: 'Changes', pull_request: 'Pull request', error: 'Error', stopped: 'Stopped' };
+const eventLabels: Record<string, string> = { progress: 'Progress', plan: 'Plan', step: 'Workflow step', handoff: 'Step inputs', check: 'Verification', replay: 'Replay verdict', rules: 'Approved rules applied', approval: 'Approval requested', approved: 'Approved', rejected: 'Rejected', agent: 'Agent', diff: 'Changes', pull_request: 'Pull request', error: 'Error', stopped: 'Stopped' };
 
 function Layout({ panel, children }: { panel: ReactNode; children: ReactNode }) {
   return <div className="home-layout">{panel}<ThreadContent>{children}</ThreadContent></div>;
@@ -61,7 +61,7 @@ function RunConversation({ run }: { run: Run }) {
   const replies = run.events.filter(event => event.kind === 'agent');
   const activity = run.events.filter(event => event.kind !== 'agent' && event.kind !== 'step_id' && event.kind !== 'steer_ready');
   return <div className="conversation" aria-label="Run conversation">
-    <article className="thread-request"><h2>{run.issue_number === null ? 'Task request' : `Issue request · #${run.issue_number}`}</h2><strong>{run.title || 'Task'}</strong>{run.issue_body && <p>{run.issue_body}</p>}</article>
+    <article className="thread-request"><h2>{run.issue_number === null ? 'Task request' : `Issue request · #${run.issue_number}`}</h2><strong>{run.title || 'Task'}</strong>{run.issue_body && <p>{run.issue_body}</p>}{run.prompt && <><h2>Your instructions</h2><p>{run.prompt}</p></>}</article>
     {replies.map(event => <article className="thread-reply" key={event.id}><h2>Agent <span>· Attempt {event.attempt}</span></h2><p>{event.message}</p></article>)}
     {!replies.length && <p className="muted">{['queued', 'inspecting'].includes(run.status) ? 'Waiting for the agent response.' : 'No agent response was recorded for this run.'}</p>}
     {!!activity.length && <details className="thread-activity"><summary>Execution activity</summary>{activity.map(event => <Message key={event.id} event={event}/>)}</details>}
@@ -82,7 +82,7 @@ function Thread({ run, csrf, queued, threadKey, repository, composer }: { run: R
   return <div className="thread-chat">
     <div className="thread-header">
       <div><h1>{run.title || 'Task'}</h1><p>Run #{run.id}{run.issue_number !== null && ` · Issue #${run.issue_number}`} · <span className={`thread-status tone-${state.tone}`}>{state.label}</span></p></div>
-      <div className="thread-actions"><Link className="button secondary" href={`/?tab=executions&run=${run.id}`}>Inspect execution</Link><Link href="/?tab=home">New thread</Link></div>
+      <div className="thread-actions"><Link className="button secondary" href={`/?tab=executions&run=${run.id}`}>Inspect execution</Link>{run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) && <Link href={`/feedback/${run.id}`}>Give feedback</Link>}<Link href="/?tab=home">New thread</Link></div>
     </div>
     <ThreadActions id={threadKey} naturallySettled={state.group === 'settled'}/>
     {queued && run.status === 'queued' && <p className="success" role="status">Run #{run.id} queued. This thread updates as the worker reports progress.</p>}

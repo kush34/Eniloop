@@ -1,7 +1,17 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import pg from 'pg';
-import { equal, getSession, putSession, deleteSession, reviewFeedback } from './github.ts';
+import { equal, feedbackPullHead, getSession, putSession, deleteSession, reviewFeedback } from './github.ts';
+
+test('feedback pins the reviewed PR head and rejects a head from another repository', async t => {
+  const repo = { id: 7, name: 'example/project', installation: 3 };
+  let headRepo = 7;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ number: 12, base: { repo: { id: 7 } }, head: { repo: { id: headRepo }, sha: 'a'.repeat(40) } }));
+  assert.equal(await feedbackPullHead(repo, 'https://github.com/example/project/pull/12', 'token'), 'a'.repeat(40));
+  headRepo = 8;
+  await assert.rejects(feedbackPullHead(repo, 'https://github.com/example/project/pull/12', 'token'), /unavailable/);
+  await assert.rejects(feedbackPullHead(repo, 'https://github.com/other/project/pull/12', 'token'), /Invalid source/);
+});
 
 test('encrypted sessions survive reads, expire, and can be revoked', async (t) => {
   process.env.CREDENTIAL_ENCRYPTION_KEY = 'ab'.repeat(32);

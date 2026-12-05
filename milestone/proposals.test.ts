@@ -6,12 +6,25 @@ import { fakePool, type Handler } from './test-support.ts';
 import type { CommandSandbox, FileSandbox } from './shared.ts';
 
 const job = { id: 5, lease_token: 'lease' };
-const manifest = (value: object) => JSON.stringify({ path: 'tests/a.test.ts', command: 'npx vitest run tests/a.test.ts', rationale: 'Covers it.', ...value });
+const manifest = (value: object) => JSON.stringify({ rule_title: 'Cover it', rule_instructions: 'Always cover it.', path: 'tests/a.test.ts', command: 'npx vitest run tests/a.test.ts', rationale: 'Covers it.', ...value });
 const parsed = (value: object) => parseProposalManifest(manifest(value));
 
 test('manifest accepts a normal test path, command and rationale', () => {
-  assert.deepEqual(parsed({}), { proposal: { path: 'tests/a.test.ts', command: 'npx vitest run tests/a.test.ts', rationale: 'Covers it.' } });
-  assert.deepEqual(parseProposalManifest('{"path":"a_test.py","command":" pytest a_test.py "}'), { proposal: { path: 'a_test.py', command: 'pytest a_test.py', rationale: '' } });
+  assert.deepEqual(parsed({}), { proposal: { ruleTitle: 'Cover it', ruleInstructions: 'Always cover it.', path: 'tests/a.test.ts', command: 'npx vitest run tests/a.test.ts', rationale: 'Covers it.' } });
+  assert.deepEqual(parseProposalManifest('{"rule_title":"T","rule_instructions":"I","path":"a_test.py","command":" pytest a_test.py "}'), { proposal: { ruleTitle: 'T', ruleInstructions: 'I', path: 'a_test.py', command: 'pytest a_test.py', rationale: '' } });
+});
+
+test('manifest without a test is a rule-only proposal, but a half test is rejected', () => {
+  assert.deepEqual(parseProposalManifest('{"rule_title":" T ","rule_instructions":" I ","rationale":"r"}'), { proposal: { ruleTitle: 'T', ruleInstructions: 'I', rationale: 'r' } });
+  assert.deepEqual(parseProposalManifest('{"rule_title":"T","rule_instructions":"I","path":null,"command":null}'), { proposal: { ruleTitle: 'T', ruleInstructions: 'I', rationale: '' } });
+  assert.match(('error' in parsed({ command: undefined }) && (parsed({ command: undefined }) as { error: string }).error) || '', /both a test path and a test command/);
+  assert.ok('error' in parsed({ path: undefined }));
+});
+
+test('manifest requires a bounded rule title and instructions', () => {
+  for (const rule_title of [undefined, '', '  ', 'a\nb', 'x'.repeat(121), 3]) assert.ok('error' in parsed({ rule_title }), `title ${String(rule_title)}`);
+  for (const rule_instructions of [undefined, '', ' ', 'x'.repeat(4001), 3]) assert.ok('error' in parsed({ rule_instructions }), `instructions ${String(rule_instructions)}`);
+  assert.ok('proposal' in parsed({ rule_title: 'x'.repeat(120), rule_instructions: 'x'.repeat(4000) }));
 });
 
 test('manifest rejects unsafe paths, bad commands and oversized fields', () => {
@@ -45,18 +58,18 @@ function database(latest: object | undefined, leased = true) {
   };
   return { pool: fakePool(handler), queries };
 }
-const version = { path: 'tests/a.test.ts', code: 'test()', command: 'run', rationale: 'why' };
-const row = (extra: object = {}) => ({ version: 2, test_path: 'tests/a.test.ts', test_code: 'test()', test_command: 'run', ...extra });
+const version = { ruleTitle: 'Cover it', ruleInstructions: 'Always cover it.', path: 'tests/a.test.ts', code: 'test()', command: 'run', rationale: 'why' };
+const row = (extra: object = {}) => ({ version: 2, rule_title: 'Cover it', rule_instructions: 'Always cover it.', test_path: 'tests/a.test.ts', test_code: 'test()', test_command: 'run', rationale: 'why', expected_failure: null, ...extra });
 
 test('saveProposal assigns version 1, then the next number, inside one locked transaction', async () => {
   const first = database(undefined);
   assert.equal(await saveProposal(first.pool, job, version), 1);
-  assert.deepEqual(first.queries.map(q => q.sql.split(' ')[0]), ['BEGIN', 'SELECT', 'SELECT', 'INSERT', 'COMMIT']);
+  assert.deepEqual(first.queries.map(q => q.sql.split(' ')[0]), ['BEGIN', 'SELECT', 'SELECT', 'SELECT', 'INSERT', 'COMMIT']);
   assert.match(first.queries[1].sql, /FOR UPDATE/);
-  assert.deepEqual(first.queries[3].values, ['9', 1, 'tests/a.test.ts', 'test()', 'run', 'why']);
+  assert.deepEqual(first.queries[4].values, ['9', 1, 'Cover it', 'Always cover it.', 'tests/a.test.ts', 'test()', 'run', 'why', null]);
   const next = database(row({ test_code: 'old' }));
   assert.equal(await saveProposal(next.pool, job, version), 3);
-  assert.equal(next.queries[3].values[1], 3);
+  assert.equal(next.queries[4].values[1], 3);
 });
 
 test('saveProposal skips an unchanged proposal but not a changed command or path', async () => {
@@ -65,6 +78,17 @@ test('saveProposal skips an unchanged proposal but not a changed command or path
   assert.ok(!same.queries.some(q => q.sql.startsWith('INSERT')));
   assert.equal(await saveProposal(database(row({ test_command: 'other' })).pool, job, version), 3);
   assert.equal(await saveProposal(database(row({ test_path: 'other' })).pool, job, version), 3);
+  assert.equal(await saveProposal(database(row({ rule_title: 'Other' })).pool, job, version), 3);
+  assert.equal(await saveProposal(database(row({ rule_instructions: 'Other' })).pool, job, version), 3);
+});
+
+test('saveProposal stores a rule-only version with null test fields and dedupes it', async () => {
+  const ruleOnly = { ruleTitle: 'Cover it', ruleInstructions: 'Always cover it.', rationale: 'why' };
+  const first = database(row());
+  assert.equal(await saveProposal(first.pool, job, ruleOnly), 3);
+  assert.deepEqual(first.queries[4].values, ['9', 3, 'Cover it', 'Always cover it.', null, null, null, 'why', null]);
+  const same = database(row({ test_path: null, test_code: null, test_command: null }));
+  assert.equal(await saveProposal(same.pool, job, ruleOnly), null);
 });
 
 test('saveProposal fails and rolls back when the lease is lost', async () => {
@@ -94,9 +118,19 @@ test('capture saves the manifest, removes it and logs the version', async () => 
   const { pool, queries } = database(undefined);
   const { log, event } = events();
   await captureProposal(w.sandbox, pool, job, event);
-  assert.deepEqual(log, [['proposal', 'Proposal v1: tests/a.test.ts']]);
+  assert.deepEqual(log, [['proposal', 'Proposal v1: Cover it (test tests/a.test.ts)']]);
   assert.ok(queries.some(q => q.sql.startsWith('INSERT')));
   assert.ok(!(PROPOSAL_MANIFEST in w.files));
+});
+
+test('capture saves a rule-only proposal without reading any test file', async () => {
+  const w = workspace({ [PROPOSAL_MANIFEST]: JSON.stringify({ rule_title: 'Style', rule_instructions: 'Use tabs.' }) });
+  const { pool, queries } = database(undefined);
+  const { log, event } = events();
+  await captureProposal(w.sandbox, pool, job, event);
+  assert.deepEqual(log, [['proposal', 'Proposal v1: Style (rule only)']]);
+  assert.deepEqual(queries.find(q => q.sql.startsWith('INSERT'))?.values.slice(4), [null, null, null, '', null]);
+  assert.ok(!w.commands.some(c => c.includes('wc -c < \'')));
 });
 
 test('capture does nothing without a manifest and does not repeat an unchanged version', async () => {
@@ -105,7 +139,7 @@ test('capture does nothing without a manifest and does not repeat an unchanged v
   assert.deepEqual(none.log, []);
   const w = workspace({ [PROPOSAL_MANIFEST]: manifest({}), [`${WORKSPACE}/tests/a.test.ts`]: 'test()' });
   const same = events();
-  await captureProposal(w.sandbox, database(row({ test_command: 'npx vitest run tests/a.test.ts' })).pool, job, same.event);
+  await captureProposal(w.sandbox, database(row({ test_command: 'npx vitest run tests/a.test.ts', rationale: 'Covers it.' })).pool, job, same.event);
   assert.deepEqual(same.log, []);
 });
 
@@ -113,7 +147,8 @@ test('capture reports invalid manifests and missing or oversized tests without f
   const cases: [Record<string, string>, RegExp][] = [
     [{ [PROPOSAL_MANIFEST]: manifest({ path: '../x' }) }, /normalized/],
     [{ [PROPOSAL_MANIFEST]: 'nope' }, /not valid JSON/],
-    [{ [PROPOSAL_MANIFEST]: 'x'.repeat(4001) }, /too large/],
+    [{ [PROPOSAL_MANIFEST]: manifest({ rule_title: '' }) }, /rule_title/],
+    [{ [PROPOSAL_MANIFEST]: 'x'.repeat(16001) }, /too large/],
     [{ [PROPOSAL_MANIFEST]: manifest({}) }, /does not exist/],
     [{ [PROPOSAL_MANIFEST]: manifest({}), [`${WORKSPACE}/tests/a.test.ts`]: 'x'.repeat(16001) }, /larger/],
     [{ [PROPOSAL_MANIFEST]: manifest({}), [`${WORKSPACE}/tests/a.test.ts`]: 'a\0b' }, /not text/]

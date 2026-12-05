@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { dispatchGithubIssue, processOneGithubDelivery } from './github-events.ts';
+import { dispatchGithubComment, dispatchGithubIssue, mentionedWorkflow, processOneGithubDelivery } from './github-events.ts';
 import { dig, type HttpFetch } from './shared.ts';
 import { fakePool, reply } from './test-support.ts';
 import type { Step, StepType, Workflow } from './workflows.ts';
@@ -11,6 +11,52 @@ const step = (id: string, type: StepType, config = ''): Step => ({ id, type, nam
 const definition: Workflow = { name: 'Fix issue', description: '', retries: 1, minutes: 10,
   nodes: [step('issue', 'trigger', 'github:opened:7:3'), step('agent', 'agent', 'Fix it')],
   edges: [{ from: 'issue', to: 'agent', port: 'next' }] };
+
+test('workflow selection requires the exact bot mention and a workflow tag', () => {
+  assert.equal(mentionedWorkflow('@eniloo[bot] please run #fix-issue', 'eniloo[bot]'), 'fix-issue');
+  assert.equal(mentionedWorkflow('@other #fix-issue', 'eniloo[bot]'), undefined);
+  assert.equal(mentionedWorkflow('@eniloo[bot] please investigate', 'eniloo[bot]'), undefined);
+  assert.equal(mentionedWorkflow('@eniloo[bot]-other #fix-issue', 'eniloo[bot]'), undefined);
+  assert.equal(mentionedWorkflow('@eniloo[bot] investigate #123 using #fix-issue', 'eniloo[bot]'), 'fix-issue');
+});
+
+test('a workflow mention checks the sender and queues one pinned workflow per comment', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const saved = { ...process.env };
+  Object.assign(process.env, { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), SIE_CODE_MODEL: 'test', GITHUB_BOT_LOGIN: 'eniloo[bot]' });
+  const keys = new Set<string>();
+  let jobs = 0, senderAllowed = false;
+  const pool = fakePool(() => ({ rows: [{ owner: '42', github_login: 'owner', id: 'workflow', version: 2, definition }] }), (sql, values) => {
+    if (sql.includes('SELECT 1 FROM repository_connections')) return { rowCount: 1 };
+    if (sql.includes('INSERT INTO runs')) {
+      if (keys.has(String(values[0]))) return { rowCount: 0 };
+      keys.add(String(values[0]));
+      assert.equal(dig(JSON.parse(String(values[4])), '_eniloo_workflow', 'version'), 2);
+      return { rows: [{ id: 1 }] };
+    }
+    if (sql.includes('INSERT INTO jobs')) jobs++;
+    return { rowCount: 0 };
+  });
+  const request: HttpFetch = async url => reply(url.includes('/access_tokens') ? { token: 'token' } :
+    url.endsWith('/issues/5') ? { number: 5, state: 'open', title: 'Fix' } :
+    url.includes('/commits/') ? { sha: 'a'.repeat(40) } :
+    url.includes('/collaborators/owner/') ? { user: { id: 42 }, permission: 'admin' } :
+    url.includes('/collaborators/reviewer/') ? { user: { id: 10 }, permission: senderAllowed ? 'admin' : 'read' } :
+    { id: 7, default_branch: 'main' });
+  const comment = { ...payload, kind: 'comment' as const, commentId: 9, body: '@eniloo[bot] investigate #123 using #fix-issue please', senderId: 10, senderLogin: 'reviewer', pullRequest: false };
+  try {
+    await dispatchGithubComment(pool, comment, request);
+    assert.equal(jobs, 0);
+    senderAllowed = true;
+    await dispatchGithubComment(pool, comment, request);
+    await dispatchGithubComment(pool, comment, request);
+    assert.equal(jobs, 1);
+  } finally {
+    for (const key of ['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'SIE_CODE_MODEL', 'GITHUB_BOT_LOGIN']) {
+      if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+    }
+  }
+});
 
 test('issue delivery retry preserves the first run after a workflow version changes', async () => {
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });

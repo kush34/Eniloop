@@ -74,6 +74,17 @@ export async function snapshotIssue(repo: Repository, number: number, token: str
   return { issue: { number: issue.number, title: issue.title, body: issue.body, html_url: issue.html_url, state: issue.state, updated_at: issue.updated_at }, sha: branch.sha };
 }
 
+// Pin feedback work to the reviewed PR rather than the repository default branch.
+export async function feedbackPullHead(repo: Repository, pullUrl: string, token: string): Promise<string> {
+  const prefix = `https://github.com/${repo.name}/pull/`;
+  if (!pullUrl.startsWith(prefix) || !/^[1-9]\d*$/.test(pullUrl.slice(prefix.length))) throw new Error('Invalid source pull request.');
+  const number = Number(pullUrl.slice(prefix.length));
+  if (!Number.isSafeInteger(number)) throw new Error('Invalid source pull request.');
+  const pull = await github(`/repos/${repo.name}/pulls/${number}`, token);
+  if (pull.number !== number || pull.base?.repo?.id !== repo.id || pull.head?.repo?.id !== repo.id || typeof pull.head?.sha !== 'string' || !/^[0-9a-f]{40}$/.test(pull.head.sha)) throw new Error('Source pull request head is unavailable in the connected repository.');
+  return pull.head.sha;
+}
+
 export async function canReviewRepository(repo: Repository, token: string) {
   const details = await github(`/repos/${repo.name}`, token);
   return details.id === repo.id && (details.permissions?.admin === true || details.permissions?.maintain === true);
