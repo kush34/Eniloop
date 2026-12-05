@@ -1,0 +1,84 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { PromptBox } from '../components/prompt-box';
+import { StreamingResponse, type StreamingResponseStatus } from '../components/streaming-response';
+import type { ThreadMessage } from '../lib/thread-chat';
+
+type Shown = ThreadMessage & { status?: StreamingResponseStatus };
+
+/**
+ * Talk to a thread; answers stream in. `endpoint` is a run's questions or a chat's messages.
+ * History is seeded once, so a page refresh never interrupts a reply. `opening` is sent once when there is no history yet.
+ */
+export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[] }) {
+  const [messages, setMessages] = useState<Shown[]>(initial);
+  const [value, setValue] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const abort = useRef<AbortController | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => () => abort.current?.abort(), []);
+  // Scheduled rather than sent inline, so a mount that is immediately undone (React's dev double mount) cancels it.
+  useEffect(() => {
+    if (!opening || initial.length) return;
+    const timer = window.setTimeout(() => void ask(opening), 0);
+    return () => window.clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const sequence = useRef(0);
+
+  async function ask(question: string) {
+    question = question.trim();
+    if (!question || busy) return;
+    const key = `${Date.now()}-${++sequence.current}`;
+    const userId = `local-u${key}`, replyId = `local-a${key}`;
+    setValue(''); setError(''); setBusy(true);
+    setMessages(current => [...current, { id: userId, role: 'user', content: question }, { id: replyId, role: 'assistant', content: '', status: 'streaming' }]);
+    requestAnimationFrame(() => end.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    const update = (patch: Partial<Shown>) => setMessages(current => current.map(message => message.id === replyId ? { ...message, ...patch } : message));
+    const controller = new AbortController();
+    abort.current = controller;
+    let text = '';
+    try {
+      const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf, question }), signal: controller.signal });
+      if (!response.ok || !response.body) throw new Error(response.status === 500 || !response.body ? 'Unable to answer right now. Please try again.' : await response.text());
+      const reader = response.body.getReader(), decoder = new TextDecoder();
+      for (;;) {
+        const { done, value: chunk } = await reader.read();
+        if (done) break;
+        text += decoder.decode(chunk, { stream: true });
+        update({ content: text });
+      }
+      update({ content: text, status: 'done' });
+    } catch (failure) {
+      if (controller.signal.aborted && text) update({ status: 'stopped' });
+      else {
+        // Nothing arrived: take the question back so it can be sent again.
+        setMessages(current => current.filter(message => message.id !== userId && message.id !== replyId));
+        setValue(question);
+        if (!controller.signal.aborted) setError(failure instanceof Error && failure.message ? failure.message : 'Unable to answer right now. Please try again.');
+      }
+    } finally {
+      setBusy(false);
+      abort.current = null;
+    }
+  }
+
+  const lastQuestion = messages.findLast(message => message.role === 'user')?.content;
+  const headingId = `ask-${endpoint.replace(/\W+/g, '-')}`;
+  return <section className="thread-ask" aria-labelledby={headingId}>
+    <h2 id={headingId} className="thread-ask-title">{title}</h2>
+    {!!messages.length && <div className="thread-ask-log" role="log" aria-live="polite">
+      {messages.map((message, index) => message.role === 'user'
+        ? <p key={message.id} className="thread-ask-question">{message.content}</p>
+        : <StreamingResponse key={message.id} className="thread-ask-answer" text={message.content} status={message.status ?? 'done'}
+            onRetry={index === messages.length - 1 && !busy && lastQuestion ? () => void ask(lastQuestion) : undefined}/>)}
+      <div ref={end}/>
+    </div>}
+    <div className="home-prompt"><PromptBox value={value} onValueChange={setValue} onSubmit={prompt => void ask(prompt)} status={busy ? 'streaming' : 'idle'} onStop={() => abort.current?.abort()}
+      efforts={[{ id: 'ask', label: 'Ask' }]} hint={null} placeholder={messages.length ? 'Ask a follow-up…' : suggestions}
+      inputProps={{ 'aria-label': title, maxLength: 2000 }}/></div>
+    {error && <p className="notice" role="alert">{error}</p>}
+  </section>;
+}

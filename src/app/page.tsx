@@ -18,14 +18,14 @@ import { ThreadNavigation } from './thread-navigation';
 import { config, getSession, repositories, openIssues, random, canReviewRepository, type Issue, type Session, type Repository } from '../lib/github';
 export const dynamic = 'force-dynamic';
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Settings'];
-export default async function Home({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; queued?: string; tab?: string; run?: string; error?: string; issue?: string; workflow?: string; version?: string; proposal?: string }> }) {
-  const { status: statusFilter, q: query, queued, tab, run, error: startError, issue, workflow, version, proposal } = await searchParams;
+export default async function Home({ searchParams }: { searchParams: Promise<{ chat?: string; status?: string; q?: string; queued?: string; tab?: string; run?: string; error?: string; issue?: string; workflow?: string; version?: string; proposal?: string }> }) {
+  const { chat, status: statusFilter, q: query, queued, tab, run, error: startError, issue, workflow, version, proposal } = await searchParams;
   const savedMode = (await cookies()).get('eniloo-sidebar')?.value;
   const initialMode = savedMode === 'collapsed' || savedMode === 'hidden' || savedMode === 'hover' ? savedMode : 'full';
   const activeTab = tabs.find(name => name.toLowerCase() === tab) ?? 'Home';
   // Home loads its own data inside Suspense so a skeleton shows while it does.
   // The header stays outside Suspense: hydrating it later, after the saved sidebar view has loaded, causes a mismatch.
-  if (activeTab === 'Home') return <SidebarProvider initialMode={initialMode}><Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense><section className="content home-content"><WorkspaceHeader activeTab={activeTab}/><ThreadNavigation><Suspense fallback={<HomeSkeleton/>}><HomeView runId={run} queued={queued} startError={startError} issue={issue}/></Suspense></ThreadNavigation></section></SidebarProvider>;
+  if (activeTab === 'Home') return <SidebarProvider initialMode={initialMode}><Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense><section className="content home-content"><WorkspaceHeader activeTab={activeTab}/><ThreadNavigation><Suspense fallback={<HomeSkeleton/>}><HomeView runId={run} chatId={chat && /^[1-9]\d{0,17}$/.test(chat) ? chat : undefined} queued={queued} startError={startError} issue={issue}/></Suspense></ThreadNavigation></section></SidebarProvider>;
   if (activeTab === 'Rules') return <SidebarProvider initialMode={initialMode}>
     <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
     <section className="content"><WorkspaceHeader activeTab={activeTab}/>

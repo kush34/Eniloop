@@ -1,22 +1,37 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { BrandLogo, Kbd, Segmented, SettingsGroup, SettingsRow } from '../components/ui';
 import { NotificationSettings } from './completion-notifications';
 import { SnoozeSettings, useDispositions } from './thread-preferences';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Connectors', 'Settings'];
 const modes = ['full', 'collapsed', 'hidden', 'hover'] as const;
 type Mode = typeof modes[number];
 type Theme = 'light' | 'dark' | 'system';
 const resolveTheme = (theme: Theme) => theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : theme;
-const SidebarContext = createContext<{ mode: Mode; setMode: (mode: Mode) => void; theme: Theme; setTheme: (theme: Theme) => void }>({ mode: 'full', setMode: () => {}, theme: 'dark', setTheme: () => {} });
+const SidebarContext = createContext<{ mode: Mode; setMode: (mode: Mode) => void; theme: Theme; setTheme: (theme: Theme) => void; pendingTab: string | null; setPendingTab: (tab: string | null) => void }>({ mode: 'full', setMode: () => {}, theme: 'dark', setTheme: () => {}, pendingTab: null, setPendingTab: () => {} });
+
+/** A workspace tab link that is highlighted as soon as it is clicked, while the server renders the new page. */
+function TabLink({ name, activeTab, children }: { name: string; activeTab: string; children: ReactNode }) {
+  const { pendingTab, setPendingTab } = useContext(SidebarContext);
+  const current = (pendingTab ?? activeTab) === name;
+  function click(event: MouseEvent) {
+    if (name === activeTab || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    setPendingTab(name);
+  }
+  return <Link href={`/?tab=${name.toLowerCase()}`} aria-current={current ? 'page' : undefined} title={name} onClick={click}>{children}</Link>;
+}
 
 export function SidebarProvider({ children, initialMode }: { children: ReactNode; initialMode: Mode }) {
   const [mode, setModeState] = useState<Mode>(initialMode);
   const [theme, setThemeState] = useState<Theme>('dark');
+  const [pendingTab, setPendingTab] = useState<string | null>(null);
+  // A new URL means the clicked tab has rendered.
+  const params = useSearchParams().toString();
+  useEffect(() => setPendingTab(null), [params]);
   useEffect(() => {
     const saved = document.cookie.match(/(?:^|; )eniloo-theme=([^;]*)/)?.[1];
     setThemeState(saved === 'system' ? 'system' : document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
@@ -42,7 +57,7 @@ export function SidebarProvider({ children, initialMode }: { children: ReactNode
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [mode]);
-  return <SidebarContext.Provider value={{ mode, setMode, theme, setTheme }}><main className={`sidebar-${mode}`}>{children}</main></SidebarContext.Provider>;
+  return <SidebarContext.Provider value={{ mode, setMode, theme, setTheme, pendingTab, setPendingTab }}><main className={`sidebar-${mode}`} aria-busy={pendingTab ? true : undefined}>{children}</main></SidebarContext.Provider>;
 }
 
 export function Icon({ name }: { name: string }) {
@@ -61,7 +76,7 @@ export function Icon({ name }: { name: string }) {
 }
 
 function Navigation({ activeTab, mobile = false }: { activeTab: string; mobile?: boolean }) {
-  return <nav className={mobile ? 'mobile-nav' : undefined} aria-label="Workspace">{tabs.map(name => <Link key={name} href={`/?tab=${name.toLowerCase()}`} aria-current={activeTab === name ? 'page' : undefined} title={name}><Icon name={name}/><span>{name}</span></Link>)}</nav>;
+  return <nav className={mobile ? 'mobile-nav' : undefined} aria-label="Workspace">{tabs.map(name => <TabLink key={name} name={name} activeTab={activeTab}><Icon name={name}/><span>{name}</span></TabLink>)}</nav>;
 }
 const groups = [['Home', 'Loops', 'Executions', 'Tickets'], ['Rules', 'Connectors', 'Settings']];
 
@@ -90,7 +105,7 @@ export function Sidebar({ activeTab, user, repository, attention = [], scope = '
     <button type="button" className="side-search" onClick={search} aria-label="Search threads"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span><Kbd>⌘K</Kbd></button>
     <nav aria-label="Workspace">{groups.map((group, index) => <div className="side-group-links" key={index}>
       {index === 1 && <div className="side-label">Configure</div>}
-      {group.map(name => <Link key={name} href={`/?tab=${name.toLowerCase()}`} aria-current={activeTab === name ? 'page' : undefined} title={name}><Icon name={name}/><span>{name}</span>{name === 'Home' && count > 0 && <span className="side-badge" aria-label={`${count} need attention`}>{count}</span>}</Link>)}
+      {group.map(name => <TabLink key={name} name={name} activeTab={activeTab}><Icon name={name}/><span>{name}</span>{name === 'Home' && count > 0 && <span className="side-badge" aria-label={`${count} need attention`}>{count}</span>}</TabLink>)}
     </div>)}</nav>
     <div className="side-foot">
       <Link href="/?tab=connectors" className="side-repo"><span className="side-repo-label">Repository</span><span className="side-repo-name"><span className={`ui-dot ${repository ? 'ui-tone-success' : 'ui-tone-neutral'}`} aria-hidden="true"/><span>{repository ?? 'Not connected'}</span></span></Link>
@@ -121,7 +136,7 @@ export function SidebarSettings() {
     </SettingsGroup>
     <SnoozeSettings/>
     <NotificationSettings/>
-    <p className="settings-credit">Composer, model picker and toast by <a href="https://www.rareui.com/" target="_blank" rel="noreferrer">Rare UI</a>.</p>
+    <p className="settings-credit">Composer, model picker, streaming response and toast by <a href="https://www.rareui.com/" target="_blank" rel="noreferrer">Rare UI</a>.</p>
     <p className="sidebar-narrow-note">Sidebar views are available on screens wider than 700px. On this screen, navigation stays at the top.</p>
   </div>;
 }
