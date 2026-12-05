@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/start.mjs dev",
+    "prebuild": "node scripts/package-worker-git.mjs --if-vercel",
     "build": "next build",
     "start": "node scripts/start.mjs start",
     "lint": "eslint . --max-warnings 0",
