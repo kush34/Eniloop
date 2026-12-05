@@ -110,7 +110,7 @@ export async function publish(job: Job, token: string, patch: string, checkLease
   let ref = await api(`/git/ref/heads/${branch}`);
   if (ref.status === 404) {
     const dir = await mkdtemp(join(tmpdir(), 'eniloo-publish-'));
-    const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}` };
+    const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}` } as unknown as NodeJS.ProcessEnv;
     const repoDir = join(dir, 'repo');
     await mkdir(repoDir);
     const git = (...args: string[]) => execFile('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: repoDir, env, timeout: 120000, maxBuffer: 1024 * 1024 });
