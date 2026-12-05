@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Button } from '../components/ui';
 
-export function RetryRun({ id, attempt, csrf, onChanged }: { id: string; attempt: number; csrf: string; onChanged: () => void }) {
+export function RetryRun({ id, finishedAt, csrf, onChanged }: { id: string; finishedAt: string; csrf: string; onChanged: () => void }) {
   const [state, setState] = useState<'idle' | 'pending' | 'queued' | 'error'>('idle');
 
   async function retry() {
@@ -11,7 +11,7 @@ export function RetryRun({ id, attempt, csrf, onChanged }: { id: string; attempt
     try {
       const body = new FormData();
       body.set('run', id);
-      body.set('attempt', String(attempt));
+      body.set('finished_at', finishedAt);
       body.set('csrf', csrf);
       const response = await fetch('/api/runs/retry', { method: 'POST', body });
       if (response.ok) setState('queued');
