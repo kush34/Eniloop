@@ -1,5 +1,7 @@
 /* Layout and screen styles for the redesign. Colors, radii, type and spacing come from theme.css. */
 body { font: var(--text-md) / 1.5 var(--font-sans); color: var(--text); background: var(--bg); }
+/* No rubber-band overscroll: it pulls the page, and the sticky sidebar with it, past the window edge. */
+html, body { overscroll-behavior-y: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 [hidden] { display: none !important; }
 a { color: var(--accent-text); text-decoration: none; }
