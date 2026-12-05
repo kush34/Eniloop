@@ -197,11 +197,11 @@ async function inspect(pool: Pool, job: Job, sandboxState: RunState): Promise<vo
     sandboxState.sandbox = sandbox;
     if (sandboxState.lost) throw new Error('Job lease lost.');
     await checkout(sandbox, job.repository, job.base_sha, token);
-    await event(pool, job, 'progress', 'Running the SIE coding agent in the sandbox.');
     const repositoryId = Number(job.issue_snapshot._eniloo_repository_id);
     const { prompt: rules, applied } = Number.isSafeInteger(repositoryId) && repositoryId > 0 ? rulesPrompt(await loadRules(pool, repositoryId)) : rulesPrompt([]);
     if (applied.length) await event(pool, job, 'rules', `Applied ${applied.length} approved rules: ${applied.map(rule => `${rule.title} (${rule.id}, v${rule.version})`).join(', ')}`);
-    const summary = await runAgent(sie, sandbox, job.issue_snapshot, message => event(pool, job, 'progress', message), job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim(), undefined, undefined, rules);
+    await event(pool, job, 'agent_progress', 'Running the SIE coding agent in the sandbox.');
+    const summary = await runAgent(sie, sandbox, job.issue_snapshot, message => event(pool, job, 'agent_progress', message), job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim(), undefined, undefined, rules);
     await event(pool, job, 'agent', summary);
     await sandbox.commands.run('git add -A && git -c core.pager=cat diff --no-ext-diff --cached --binary ' + job.base_sha + ' > /tmp/eniloo.patch && test "$(wc -c < /tmp/eniloo.patch)" -le 16000', { cwd: WORKSPACE, timeoutMs: 30000 });
     const diff = await sandbox.files.read('/tmp/eniloo.patch');
