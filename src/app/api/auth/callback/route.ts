@@ -17,11 +17,11 @@ export async function GET(request: NextRequest) {
     const expires = Date.now() + Math.min(data.expires_in || 28800, 28800) * 1000;
     stage = 'Repository connection setup';
     const saved = await getConnection(String(user.id));
-    if (saved) {
-      const accessible = (await repositories(data.access_token)).find(repo => repo.id === saved.id && repo.installation === saved.installation);
-      if (accessible) await saveConnection(String(user.id), user.login, accessible, data.access_token, expires);
-    }
+    const accessible = saved && (await repositories(data.access_token)).find(repo => repo.id === saved.id && repo.installation === saved.installation);
+    if (accessible) await saveConnection(String(user.id), user.login, accessible, data.access_token, expires);
     await putSession(id, { token: data.access_token, user: user.login, userId: String(user.id), csrf: random(), expires });
-    const result = NextResponse.redirect(origin); result.cookies.set('eniloo', id, cookieOptions(origin)); return result;
+    const result = NextResponse.redirect(new URL(accessible ? '/' : '/?tab=connectors', origin));
+    result.cookies.set('eniloo', id, cookieOptions(origin));
+    return result;
   } catch { return new NextResponse(`${stage} failed. Check server configuration and try again. See docs/SETUP.md.`, { status: 502 }); }
 }

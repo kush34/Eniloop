@@ -32,6 +32,11 @@ export function config() {
   if (base.origin !== origin || (base.protocol !== 'https:' && !(base.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(base.hostname)))) throw new Error('BASE_URL must be an HTTPS origin or localhost HTTP origin.');
   return { clientId, clientSecret, appSlug, origin };
 }
+export function githubAppInstallUrl(app: string) {
+  const slug = /^(?:(?:https:\/\/)?github\.com\/apps\/)?([a-z0-9-]+)(?:\/installations\/new)?\/?$/i.exec(app.trim())?.[1];
+  if (!slug) throw new Error('GITHUB_APP_SLUG must be a GitHub App slug or URL. See docs/SETUP.md.');
+  return `https://github.com/apps/${slug}/installations/new`;
+}
 export const cookieOptions = (origin: string) => ({ httpOnly: true, sameSite: 'lax' as const, secure: origin.startsWith('https:'), path: '/', maxAge: 28800 });
 export async function github(path: string, token: string) {
   const response = await fetch('https://api.github.com' + path, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo' }, cache: 'no-store', signal: AbortSignal.timeout(15000) });
