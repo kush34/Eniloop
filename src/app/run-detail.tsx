@@ -64,25 +64,43 @@ function StepBody({ step }: { step: Step }) {
   return <>{step.events.map(event => <p key={event.id} className="run-step-note">{event.message.length > 400 ? `${event.message.slice(0, 400)}…` : event.message}</p>)}</>;
 }
 
-function Changes({ files }: { files: ReturnType<typeof parseUnifiedDiff> }) {
+function Changes({ files, pullRequest, prUrl }: { files: ReturnType<typeof parseUnifiedDiff>; pullRequest?: PullRequestView | null; prUrl?: string }) {
   if (!files.length) return null;
   const added = files.reduce((total, file) => total + file.added, 0);
   const removed = files.reduce((total, file) => total + file.removed, 0);
   return <section className="run-changes" aria-labelledby="run-changes-title">
     <div className="run-changes-head">
-      <div><h2 id="run-changes-title">Changes</h2><p>Compared with the pinned default branch (main by default)</p></div>
+      <div><h2 id="run-changes-title">Changes</h2><p>App reference</p></div>
       <span>{files.length} file{files.length === 1 ? '' : 's'} <b className="run-add">+{added}</b> <b className="run-del">−{removed}</b></span>
     </div>
-    <div className="run-diff">{files.map((file, index) => <details className="run-diff-file" key={`${file.name}:${index}`} open>
-      <summary><span>{file.name}</span><span><b className="run-add">+{file.added}</b> <b className="run-del">−{file.removed}</b></span></summary>
-      {file.binary ? <p className="run-diff-binary">Binary file changed.</p> : file.hunks.map((hunk, hunkIndex) => <div key={hunkIndex}>
-        <div className="run-diff-hunk">{hunk.header}</div>
-        {hunk.lines.map((line, row) => <div key={row} className={`run-diff-line run-diff-${line.type === '+' ? 'add' : line.type === '-' ? 'del' : 'ctx'}`}>
-          <span className="run-diff-number">{line.oldLine ?? ''}</span><span className="run-diff-number">{line.newLine ?? ''}</span>
-          <span className="run-diff-marker">{line.type}</span><span className="run-diff-text">{line.text}</span>
-        </div>)}
-      </div>)}
-    </details>)}</div>
+    <div className="run-changes-grid">
+      <div>
+        <div className="run-diff-toolbar"><span>Unified</span><span>Split</span></div>
+        <div className="run-diff">{files.map((file, index) => <details className="run-diff-file" key={`${file.name}:${index}`} open>
+          <summary><span>{file.name}</span><span><b className="run-add">+{file.added}</b> <b className="run-del">−{file.removed}</b></span></summary>
+          {file.binary ? <p className="run-diff-binary">Binary file changed.</p> : file.hunks.map((hunk, hunkIndex) => <div key={hunkIndex}>
+            <div className="run-diff-hunk">{hunk.header}</div>
+            {hunk.lines.map((line, row) => <div key={row} className={`run-diff-line run-diff-${line.type === '+' ? 'add' : line.type === '-' ? 'del' : 'ctx'}`}>
+              <span className="run-diff-number">{line.oldLine ?? ''}</span><span className="run-diff-number">{line.newLine ?? ''}</span>
+              <span className="run-diff-marker">{line.type}</span><span className="run-diff-text">{line.text}</span>
+            </div>)}
+          </div>)}
+        </details>)}</div>
+      </div>
+      {pullRequest && <aside className="run-pr-panel" aria-label="Pull request checks">
+        {prUrl && <a className="run-pr-summary" href={prUrl} target="_blank" rel="noreferrer">
+          <span className="run-pr-state">PR opened</span>
+          <strong>Update this pull request #{pullRequest.number}</strong>
+          <span>{prUrl.replace('https://github.com/', '').replace('/pull/', '#')}</span>
+        </a>}
+        <div className="run-check-header"><span>Checks</span><span>{pullRequest.checks.filter(check => check.status === 'passed').length}/{pullRequest.checks.length} passed</span></div>
+        {pullRequest.checks.length ? <ul className="run-checks">{pullRequest.checks.map(check => <li key={check.name}>
+          <span className={`run-check-dot run-check-${check.status}`} aria-hidden="true"/>
+          {check.url ? <a href={check.url} target="_blank" rel="noreferrer">{check.name}</a> : <span>{check.name}</span>}
+          <span>{check.status === 'passed' ? 'Passed' : check.status === 'failed' ? 'Failed' : check.status === 'running' ? 'Running' : 'Queued'}{check.duration !== null && ` · ${duration(check.duration)}`}</span>
+        </li>)}</ul> : <p className="run-step-note">No GitHub Actions checks found.</p>}
+      </aside>}
+    </div>
   </section>;
 }
 
@@ -113,11 +131,11 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   return <Page>
     <div className="run-head">
       <div className="run-head-main">
-        <div className="run-head-status"><StatusPill solid tone={statusTone(state.tone)}>{state.label}</StatusPill><span>Run #{run.id} · Attempt {attempt}</span></div>
+        <div className="run-head-status"><StatusPill solid tone={pr ? 'accent' : statusTone(state.tone)}>{state.label}</StatusPill><span>Run #{run.id} · Attempt {attempt}</span></div>
         <h1>{run.title || 'Task'}</h1>
         <div className="run-meta">{meta.map((item, index) => <span key={index}>{item}</span>)}</div>
       </div>
-      <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!run.events.length}/>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
+      <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!run.events.length}/>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md run-view-pr" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
     </div>
     <dl className="run-stats">
       <div><dt>Progress notes</dt><dd>{progressNotes}</dd></div>
@@ -125,7 +143,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
       <div><dt>Steps</dt><dd>{steps.length}</dd></div>
       <div><dt>Duration</dt><dd>{took}</dd></div>
     </dl>
-    <Changes files={diffs}/>
+    <Changes files={diffs} pullRequest={pullRequest} prUrl={pr?.message}/>
     {extras}
     <div className="run-columns">
       <section className="run-timeline" aria-label="Timeline">
@@ -158,13 +176,6 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
       </section>
       <div className="run-aside">
         <Card title="Details"><dl className="run-details">{(details ?? []).map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl></Card>
-        {pullRequest && <Card title="Pull request checks">
-          {pullRequest.checks.length ? <ul className="run-checks">{pullRequest.checks.map(check => <li key={check.name}>
-            <span className={`run-check-dot run-check-${check.status}`} aria-hidden="true"/>
-            {check.url ? <a href={check.url} target="_blank" rel="noreferrer">{check.name}</a> : <span>{check.name}</span>}
-            <span>{check.status === 'passed' ? 'Passed' : check.status === 'failed' ? 'Failed' : check.status === 'running' ? 'Running' : 'Queued'}{check.duration !== null && ` · ${duration(check.duration)}`}</span>
-          </li>)}</ul> : <p className="run-step-note">No GitHub Actions checks found.</p>}
-        </Card>}
       </div>
     </div>
   </Page>;
