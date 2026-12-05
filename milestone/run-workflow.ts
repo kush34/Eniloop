@@ -1,5 +1,6 @@
 import { Sandbox as E2BSandbox } from 'e2b';
 import { SIEClient } from '@superlinked/sie-sdk';
+import { connectedInstallationToken } from './github-app.ts';
 import { checkout, WORKSPACE } from './checkout.ts';
 import { runAgent } from './agent.ts';
 import { captureProposal } from './proposals.ts';
@@ -177,9 +178,14 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
         const patch = await snapshot();
         if (!patch.trim()) throw new Error('The workflow produced no changes to publish.');
         await event('diff', patch);
-        const url = await publish({ ...job, draft: true }, token, patch, assertActive);
+        const publishToken = issue._eniloo_github_requester ? await connectedInstallationToken(pool, job) : token;
+        const url = await publish({ ...job, draft: true }, publishToken, patch, assertActive);
         await event('pull_request', url);
         if (step.config.startsWith('auto-merge:')) {
+          if (issue._eniloo_pr_branch) {
+            await event('progress', 'Updated the existing PR. Automatic merge applies only to a PR created by this workflow.');
+            return true;
+          }
           try {
             if (!await autoMergeIssueMatches(job, token, step.config.slice(11))) {
               await event('progress', 'Auto-merge skipped: the issue does not match the configured label.');

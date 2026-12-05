@@ -9,7 +9,7 @@ import { runAgent, type ChatClient, type ChatRequest } from './agent.ts';
 import { checkModels } from './check-models.ts';
 import { publish } from './publish.ts';
 import { runWorkflow, type RunState } from './run-workflow.ts';
-import { installationToken } from './github-app.ts';
+import { connectedInstallationToken } from './github-app.ts';
 import { processOneGithubDelivery } from './github-events.ts';
 import { loadRules, rulesPrompt } from './rules.ts';
 import { claimReplay, processReplay } from './proposal-replay-worker.ts';
@@ -94,25 +94,7 @@ export async function sandboxSmokeTest(create: (options: { timeoutMs: number; al
 export async function credential(pool: Db, job: Pick<Job, 'requester' | 'repository' | 'issue_snapshot'>, request: HttpFetch = fetch): Promise<string> {
   const pinnedRepo = job.issue_snapshot?._eniloo_repository_id;
   if (job.issue_snapshot?._eniloo_installation_id) {
-    const saved = await pool.query<{ github_login: string }>('SELECT github_login FROM repository_connections WHERE github_user_id=$1 AND repository_id=$2 AND repository_name=$3 AND installation_id=$4', [job.requester, pinnedRepo, job.repository, job.issue_snapshot._eniloo_installation_id]);
-    const login = saved.rows[0]?.github_login;
-    if (!login || !/^[A-Za-z0-9-]{1,39}$/.test(login)) throw new Error('Automatic workflow repository connection changed.');
-    const token = await installationToken(job.issue_snapshot._eniloo_installation_id, request);
-    const response = await request(`https://api.github.com/repos/${job.repository}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' }, signal: AbortSignal.timeout(15000) });
-    if (!response.ok || String(dig(await response.json(), 'id')) !== String(pinnedRepo)) throw new Error('GitHub App repository access has been revoked.');
-    const access = await request(`https://api.github.com/repos/${job.repository}/collaborators/${login}/permission`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' }, signal: AbortSignal.timeout(15000) });
-    if (!access.ok) throw new Error('Unable to verify workflow owner permissions.');
-    const permission = await access.json();
-    if (String(dig(permission, 'user', 'id')) !== job.requester || (dig(permission, 'permission') !== 'admin' && dig(permission, 'role_name') !== 'maintain')) throw new Error('Workflow owner no longer has maintainer access.');
-    const requester = job.issue_snapshot._eniloo_github_requester;
-    if (requester) {
-      if (!Number.isSafeInteger(requester.id) || requester.id < 1 || !/^[A-Za-z0-9-]{1,39}$/.test(requester.login)) throw new Error('Invalid GitHub requester.');
-      const response = await request(`https://api.github.com/repos/${job.repository}/collaborators/${requester.login}/permission`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' }, signal: AbortSignal.timeout(15000) });
-      if (!response.ok) throw new Error('Unable to verify GitHub requester permissions.');
-      const current = await response.json();
-      if (String(dig(current, 'user', 'id')) !== String(requester.id) || (dig(current, 'permission') !== 'admin' && dig(current, 'role_name') !== 'maintain')) throw new Error('GitHub requester no longer has maintainer access.');
-    }
-    return token;
+    return connectedInstallationToken(pool, job, request);
   }
   // The credential belongs to the requester. A pinned workflow can outlive the selected repository.
   const result = await pool.query<{ repository_name: string; repository_id: number | string; installation_id: number | string; credential: string }>(`SELECT * FROM repository_connections WHERE github_user_id=$1 AND credential_expires_at > now()
@@ -171,42 +153,44 @@ async function inspect(pool: Pool, job: Job, sandboxState: RunState): Promise<vo
       if (status !== 'paused') await finish(pool, job, status);
       return;
     }
-    await event(pool, job, 'progress', 'Fetching the pinned repository tree from GitHub.');
-    const response = await fetch(`https://api.github.com/repos/${job.repository}/git/trees/${job.base_sha}?recursive=1`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' },
-      signal: AbortSignal.timeout(30000)
-    });
-    if (!response.ok) throw new Error(`GitHub tree request failed (HTTP ${response.status}). Check repository access and the pinned commit.`);
-    const data = await response.json();
-    const rawTree: unknown = dig(data, 'tree');
-    if (!Array.isArray(rawTree) || dig(data, 'truncated')) throw new Error('GitHub returned an incomplete repository tree; inspection stopped.');
-    const entries: unknown[] = rawTree;
-    const tree: TreeItem[] = [];
-    for (const entry of entries) {
-      const path = dig(entry, 'path'), type = dig(entry, 'type'), sha = dig(entry, 'sha'), size = dig(entry, 'size');
-      if (typeof path === 'string') tree.push({ path, type: typeof type === 'string' ? type : undefined, sha: typeof sha === 'string' ? sha : undefined, size: typeof size === 'number' ? size : undefined });
-    }
     if (!process.env.SIE_BASE_URL) throw new Error('SIE_BASE_URL is required for file ranking.');
     await event(pool, job, 'progress', 'Ranking eligible file, test, and documentation paths with SIE.');
     const sie = new SIEClient(process.env.SIE_BASE_URL, { apiKey: process.env.SIE_API_KEY, timeoutMs: 120000, waitForCapacity: false });
-    const files = await rankFiles(job.issue_snapshot, tree, sie);
-    await event(pool, job, 'progress', `Inspecting ${files.length} SIE-ranked text files (up to 50 KB each).`);
-    const inspected: InspectedFile[] = [];
-    for (const file of files) {
-      const blob = await fetch(`https://api.github.com/repos/${job.repository}/git/blobs/${file.sha}`, {
+    if (!job.issue_snapshot._eniloo_comment_url) {
+      await event(pool, job, 'progress', 'Fetching the pinned repository tree from GitHub.');
+      const response = await fetch(`https://api.github.com/repos/${job.repository}/git/trees/${job.base_sha}?recursive=1`, {
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' },
-        signal: AbortSignal.timeout(15000)
+        signal: AbortSignal.timeout(30000)
       });
-      if (!blob.ok) throw new Error(`GitHub blob request failed (HTTP ${blob.status}) for ${file.path}.`);
-      const content = await blob.json();
-      const encoded = dig(content, 'content'), encodedSize = dig(content, 'size');
-      if (dig(content, 'encoding') !== 'base64' || typeof encoded !== 'string' || typeof encodedSize !== 'number' || encodedSize > 50000) throw new Error(`Unable to inspect ${file.path}: unsupported or oversized content.`);
-      const bytes = Buffer.from(encoded, 'base64');
-      if (bytes.length > 50000 || bytes.includes(0)) continue;
-      inspected.push({ path: file.path, content: bytes.toString('utf8') });
+      if (!response.ok) throw new Error(`GitHub tree request failed (HTTP ${response.status}). Check repository access and the pinned commit.`);
+      const data = await response.json();
+      const rawTree: unknown = dig(data, 'tree');
+      if (!Array.isArray(rawTree) || dig(data, 'truncated')) throw new Error('GitHub returned an incomplete repository tree; inspection stopped.');
+      const entries: unknown[] = rawTree;
+      const tree: TreeItem[] = [];
+      for (const entry of entries) {
+        const path = dig(entry, 'path'), type = dig(entry, 'type'), sha = dig(entry, 'sha'), size = dig(entry, 'size');
+        if (typeof path === 'string') tree.push({ path, type: typeof type === 'string' ? type : undefined, sha: typeof sha === 'string' ? sha : undefined, size: typeof size === 'number' ? size : undefined });
+      }
+      const files = await rankFiles(job.issue_snapshot, tree, sie);
+      await event(pool, job, 'progress', `Inspecting ${files.length} SIE-ranked text files (up to 50 KB each).`);
+      const inspected: InspectedFile[] = [];
+      for (const file of files) {
+        const blob = await fetch(`https://api.github.com/repos/${job.repository}/git/blobs/${file.sha}`, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' },
+          signal: AbortSignal.timeout(15000)
+        });
+        if (!blob.ok) throw new Error(`GitHub blob request failed (HTTP ${blob.status}) for ${file.path}.`);
+        const content = await blob.json();
+        const encoded = dig(content, 'content'), encodedSize = dig(content, 'size');
+        if (dig(content, 'encoding') !== 'base64' || typeof encoded !== 'string' || typeof encodedSize !== 'number' || encodedSize > 50000) throw new Error(`Unable to inspect ${file.path}: unsupported or oversized content.`);
+        const bytes = Buffer.from(encoded, 'base64');
+        if (bytes.length > 50000 || bytes.includes(0)) continue;
+        inspected.push({ path: file.path, content: bytes.toString('utf8') });
+      }
+      await event(pool, job, 'progress', 'Generating an implementation plan with SIE.');
+      await event(pool, job, 'plan', await generatePlan(job.issue_snapshot, inspected, sie, job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim()));
     }
-    await event(pool, job, 'progress', 'Generating an implementation plan with SIE.');
-    await event(pool, job, 'plan', await generatePlan(job.issue_snapshot, inspected, sie, job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim()));
     if (!process.env.E2B_API_KEY) throw new Error('E2B_API_KEY is required to run the coding agent.');
     await event(pool, job, 'progress', 'Creating an offline sandbox and checking out the pinned commit.');
     const sandbox = await E2BSandbox.create({ timeoutMs: 1800000, allowInternetAccess: false });
@@ -221,10 +205,15 @@ async function inspect(pool: Pool, job: Job, sandboxState: RunState): Promise<vo
     await event(pool, job, 'agent', summary);
     await sandbox.commands.run('git add -A && git -c core.pager=cat diff --no-ext-diff --cached --binary ' + job.base_sha + ' > /tmp/eniloo.patch && test "$(wc -c < /tmp/eniloo.patch)" -le 16000', { cwd: WORKSPACE, timeoutMs: 30000 });
     const diff = await sandbox.files.read('/tmp/eniloo.patch');
-    if (!diff.trim()) throw new Error('The agent produced no changes.');
+    if (!diff.trim()) {
+      if (!job.issue_snapshot._eniloo_comment_url) throw new Error('The agent produced no changes.');
+      await finish(pool, job, 'completed');
+      return;
+    }
     await event(pool, job, 'diff', diff);
-    await event(pool, job, 'progress', 'Publishing a branch and opening a pull request.');
-    const pr = await publish(job, token, diff, async () => {
+    await event(pool, job, 'progress', job.issue_snapshot._eniloo_pr_branch ? 'Updating the pull request branch.' : 'Publishing a branch and opening a pull request.');
+    const publishToken = job.issue_snapshot._eniloo_github_requester ? await credential(pool, job) : token;
+    const pr = await publish(job, publishToken, diff, async () => {
       if (sandboxState.lost) throw new Error('Job lease lost.');
       const result = await pool.query('SELECT 1 FROM jobs WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL', [job.id, job.lease_token]);
       if (!result.rowCount) throw new Error('Job lease lost.');

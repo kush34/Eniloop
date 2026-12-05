@@ -47,6 +47,10 @@ export interface IssueSnapshot {
   _eniloo_workflow?: SavedWorkflow;
   _eniloo_feedback?: unknown;
   _eniloo_prompt?: string;
+  _eniloo_comment_url?: string;
+  _eniloo_pr_branch?: string;
+  _eniloo_referenced_issues?: { number: number; title: string; body: string }[];
+  _eniloo_review?: { path: string; line?: number; hunk?: string };
   _eniloo_github_requester?: { id: number; login: string };
 }
 

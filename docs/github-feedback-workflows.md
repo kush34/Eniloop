@@ -1,6 +1,6 @@
 # GitHub conversations and workflow improvements
 
-This is a proposed design, not implemented behavior. It extends the existing
+This design is partially implemented. For supported GitHub comment commands, see [Setup](SETUP.md). It extends the existing
 [feedback loop](feedback-loop.md): individual feedback proposals still contain a
 rule change, with a regression test only for bug feedback. A proposal with a test
 requires a passing replay before approval.
@@ -76,11 +76,11 @@ requires a passing replay before approval.
 
 ## Integration and verification
 
-The current webhook accepts only `issues.opened`; the durable delivery worker
-currently dispatches only issue-open events. Supporting these flows requires
-additional GitHub App event subscriptions and permissions, persisted PR/run and
-review provenance, follow-up job handling, safe branch updates, workflow
-selection, and an interface for reviewing workflow suggestions. Existing saved
+The webhook accepts issue-open events, issue and PR conversation comments, and
+inline PR comments. The worker supports direct instructions, same-repository issue
+references, and explicitly named workflows. It can publish to an existing PR at
+its pinned head. Assignment triggers, submitted review events, ordered PR
+follow-ups, and cross-run workflow suggestions remain proposed features. Existing saved
 workflow versions and manually submitted feedback must remain readable.
 
 Cover event authentication and authorization, duplicate and out-of-order

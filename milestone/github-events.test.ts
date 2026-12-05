@@ -14,6 +14,8 @@ const definition: Workflow = { name: 'Fix issue', description: '', retries: 1, m
 
 test('workflow selection requires the exact bot mention and a workflow tag', () => {
   assert.equal(mentionedWorkflow('@eniloo[bot] please run #fix-issue', 'eniloo[bot]'), 'fix-issue');
+  assert.equal(mentionedWorkflow('@eniloo #fix-issue', 'eniloo[bot]'), 'fix-issue');
+  assert.equal(mentionedWorkflow('@eniloo-other #fix-issue', 'eniloo'), undefined);
   assert.equal(mentionedWorkflow('@other #fix-issue', 'eniloo[bot]'), undefined);
   assert.equal(mentionedWorkflow('@eniloo[bot] please investigate', 'eniloo[bot]'), undefined);
   assert.equal(mentionedWorkflow('@eniloo[bot]-other #fix-issue', 'eniloo[bot]'), undefined);
@@ -58,6 +60,57 @@ test('a workflow mention checks the sender and queues one pinned workflow per co
   }
 });
 
+test('direct and workflow requests use the current issue or PR, referenced issues, and one result reply per run', async t => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const env = { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), SIE_CODE_MODEL: 'test', GITHUB_BOT_LOGIN: 'eniloo' };
+  for (const [key, value] of Object.entries(env)) {
+    const old = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  const rows = [{ owner: '10', github_login: 'reviewer', id: 'workflow', version: 3, definition }];
+  const runs: { snapshot: Record<string, unknown>; sha: unknown }[] = [];
+  let replies = 0, isPr = true, fork = false;
+  const pool = fakePool(() => ({ rows }), (sql, args) => {
+    if (sql.includes('SELECT 1 FROM repository_connections')) return { rowCount: 1 };
+    if (sql.includes('INSERT INTO runs')) {
+      runs.push({ snapshot: JSON.parse(String(args[4])), sha: args[5] });
+      return { rows: [{ id: runs.length }] };
+    }
+    if (sql.includes('INSERT INTO github_deliveries')) replies++;
+    return { rowCount: 1 };
+  });
+  const request: HttpFetch = async url => {
+    if (url.includes('/access_tokens')) return reply({ token: 'token' });
+    if (url.includes('/permission')) return reply({ user: { id: 10 }, permission: 'admin' });
+    if (url.endsWith('/issues/5')) return reply({ number: 5, title: 'README', state: 'open', ...(isPr ? { pull_request: {} } : {}) });
+    if (url.endsWith('/issues/123')) return reply({ number: 123, title: 'Header design', body: 'Add the logo' });
+    if (url.endsWith('/pulls/5')) return reply({ state: 'open', base: { ref: 'main' }, head: { ref: 'docs/header', sha: 'b'.repeat(40), repo: { id: fork ? 8 : 7 } } });
+    if (url.includes('/commits/')) return reply({ sha: 'a'.repeat(40) });
+    return reply({ id: 7, default_branch: 'main' });
+  };
+  const comment = { ...payload, kind: 'comment' as const, commentId: 9, body: '@eniloo can you make the README header like the example in #123?', senderId: 10, senderLogin: 'reviewer', pullRequest: true };
+  await dispatchGithubComment(pool, { ...comment, body: '@someone fix it' }, request);
+  fork = true;
+  await dispatchGithubComment(pool, comment, request);
+  assert.equal(runs.length, 0);
+  fork = false;
+  await dispatchGithubComment(pool, comment, request);
+  assert.equal(runs[0].sha, 'b'.repeat(40));
+  assert.equal(runs[0].snapshot._eniloo_pr_branch, 'docs/header');
+  assert.equal(runs[0].snapshot._eniloo_prompt, comment.body);
+  assert.equal(runs[0].snapshot._eniloo_workflow, undefined);
+  assert.deepEqual(runs[0].snapshot._eniloo_referenced_issues, [{ number: 123, title: 'Header design', body: 'Add the logo' }]);
+  await dispatchGithubComment(pool, { ...comment, inline: true, path: 'README.md', body: '@eniloo #fix-issue' }, request);
+  assert.equal(dig(runs[1].snapshot, '_eniloo_workflow', 'version'), 3);
+  assert.equal(runs[1].snapshot._eniloo_comment_url, 'https://github.com/owner/repo/pull/5#discussion_r9');
+  isPr = false;
+  await dispatchGithubComment(pool, { ...comment, commentId: 10, pullRequest: false }, request);
+  assert.equal(runs[2].sha, 'a'.repeat(40));
+  assert.equal(runs[2].snapshot._eniloo_pr_branch, undefined);
+  assert.equal(replies, 3);
+});
+
 test('issue delivery retry preserves the first run after a workflow version changes', async () => {
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const before = { id: process.env.GITHUB_APP_ID, key: process.env.GITHUB_APP_PRIVATE_KEY, model: process.env.SIE_CODE_MODEL };
@@ -100,6 +153,45 @@ test('issue delivery retry preserves the first run after a workflow version chan
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   }
+});
+
+test('a completed comment run replies once and skips a redelivery', async t => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const env = { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() };
+  for (const [key, value] of Object.entries(env)) {
+    const old = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  let posts = 0, completed = 0, posted = '', existing = false;
+  const run = {
+    requester: '42', repository: 'owner/repo', issue_number: 5, status: 'completed',
+    issue_snapshot: { _eniloo_installation_id: 3, _eniloo_repository_id: 7, _eniloo_comment_url: 'https://github.com/owner/repo/pull/5#issuecomment-9' },
+    summary: 'Updated the header.', pull: 'https://github.com/owner/repo/pull/5'
+  };
+  const pool = fakePool((sql) => {
+    if (sql.includes('WITH next AS')) return { rowCount: 1, rows: [{ delivery_id: 'delivery', payload: { kind: 'comment-result', runId: 12 } }] };
+    if (sql.includes('FROM runs r')) return { rows: [run] };
+    if (sql.includes('repository_connections')) return { rows: [{ github_login: 'owner' }] };
+    if (sql.includes('UPDATE github_deliveries SET completed_at')) { completed++; return { rowCount: 1 }; }
+    return { rowCount: 1 };
+  });
+  const request: HttpFetch = async (url, options) => {
+    if (url.includes('/access_tokens')) return reply({ token: 'token' });
+    if (url.includes('/collaborators/')) return reply({ user: { id: 42 }, permission: 'admin' });
+    if (url.endsWith('/owner/repo')) return reply({ id: 7 });
+    if (options?.method === 'POST') { posts++; posted = String(JSON.parse(String(options.body)).body); return reply({}); }
+    return reply(existing ? [{ performed_via_github_app: { id: 1 }, body: 'Updated the header.\n\n<!-- eniloo-run-12 -->' }] : []);
+  };
+  assert.equal(await processOneGithubDelivery(pool, request), true);
+  assert.equal(posts, 1);
+  assert.match(posted, /Updated the header\./);
+  assert.match(posted, /https:\/\/github\.com\/owner\/repo\/pull\/5/);
+  assert.match(posted, /<!-- eniloo-run-12 -->/);
+  existing = true;
+  assert.equal(await processOneGithubDelivery(pool, request), true);
+  assert.equal(posts, 1);
+  assert.equal(completed, 2);
 });
 
 test('a failed delivery is retained for retry', async () => {

@@ -88,8 +88,8 @@ export async function enableAutoMerge(
 // Keep credentials on the worker and never expose Git's authenticated output.
 export async function publish(job: Job, token: string, patch: string, checkLease: () => Promise<void>, request: HttpFetch = fetch): Promise<string> {
   if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(job.repository) || !/^[0-9a-f]{40}$/.test(job.base_sha) || !/^\d+$/.test(String(job.run_id)) || (job.issue_number != null && !/^[1-9]\d*$/.test(String(job.issue_number)))) throw new Error('Invalid publication details.');
-  const branch = `eniloo/run-${job.run_id}-${job.base_sha.slice(0, 12)}`;
-  const message = job.issue_number == null ? `EniLoo run ${job.run_id}: implement task` : `EniLoo run ${job.run_id}: address issue #${job.issue_number}`;
+  const branch = job.issue_snapshot._eniloo_pr_branch ?? `eniloo/run-${job.run_id}-${job.base_sha.slice(0, 12)}`;
+  const message = job.issue_snapshot._eniloo_pr_branch ? `EniLoo run ${job.run_id}: update PR #${job.issue_number}` : job.issue_number == null ? `EniLoo run ${job.run_id}: implement task` : `EniLoo run ${job.run_id}: address issue #${job.issue_number}`;
   const pullUrl = (pr: unknown): string => {
     const prefix = `https://github.com/${job.repository}/pull/`;
     const htmlUrl = dig(pr, 'html_url');
@@ -105,10 +105,15 @@ export async function publish(job: Job, token: string, patch: string, checkLease
     if (!Array.isArray(pulls)) throw new Error('Unexpected pull request response.');
     return pulls.find(pr => dig(pr, 'head', 'ref') === branch && dig(pr, 'head', 'repo', 'full_name') === job.repository);
   };
-  let pr: unknown = await findPull();
-  if (pr) { await checkLease(); return pullUrl(pr); }
-  let ref = await api(`/git/ref/heads/${branch}`);
-  if (ref.status === 404) {
+  const verifyTarget = async () => {
+    const [result, repo] = await Promise.all([api(`/pulls/${job.issue_number}`), api('')]);
+    if (!result.ok || !repo.ok) throw new Error('Unable to verify the target pull request.');
+    const target = await result.json(), defaultBranch = dig(await repo.json(), 'default_branch');
+    if (dig(target, 'state') !== 'open' || dig(target, 'head', 'ref') !== branch || dig(target, 'head', 'repo', 'full_name') !== job.repository ||
+        typeof defaultBranch !== 'string' || branch === defaultBranch || branch === dig(target, 'base', 'ref')) throw new Error('The target pull request or its branch changed.');
+    return target;
+  };
+  const push = async (expectedHead?: string) => {
     const dir = await mkdtemp(join(tmpdir(), 'eniloo-publish-'));
     const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}` } as unknown as NodeJS.ProcessEnv;
     const repoDir = join(dir, 'repo');
@@ -124,12 +129,32 @@ export async function publish(job: Job, token: string, patch: string, checkLease
       await rm(patchPath);
       await git('-c', 'user.name=EniLoo', '-c', 'user.email=eniloo@users.noreply.github.com', 'commit', '-q', '-m', message);
       await checkLease();
-      await git('push', '-q', `https://github.com/${job.repository}.git`, `HEAD:refs/heads/${branch}`);
+      if (expectedHead) await verifyTarget();
+      await git('push', '-q', ...(expectedHead ? [`--force-with-lease=refs/heads/${branch}:${expectedHead}`] : []), `https://github.com/${job.repository}.git`, `HEAD:refs/heads/${branch}`);
     } catch (error) {
       if (errorMessage(error) === 'Job lease lost.') throw error;
       throw new Error('Unable to create or push the run branch. Check GitHub Contents write permission and branch protections.');
     }
     finally { await rm(dir, { recursive: true, force: true }); }
+  };
+  if (job.issue_snapshot._eniloo_pr_branch) {
+    const target = await verifyTarget();
+    const head = dig(target, 'head', 'sha');
+    if (head === job.base_sha) {
+      await push(job.base_sha);
+    } else {
+      if (typeof head !== 'string' || !/^[0-9a-f]{40}$/.test(head)) throw new Error('Invalid pull request head.');
+      const result = await api(`/git/commits/${head}`);
+      const commit = result.ok ? await result.json() : null;
+      if (dig(commit, 'message') !== message || dig(commit, 'parents', 0, 'sha') !== job.base_sha || dig(commit, 'parents', 1)) throw new Error('The pull request head changed since the comment was queued.');
+    }
+    return pullUrl(target);
+  }
+  let pr: unknown = await findPull();
+  if (pr) { await checkLease(); return pullUrl(pr); }
+  let ref = await api(`/git/ref/heads/${branch}`);
+  if (ref.status === 404) {
+    await push();
   } else if (!ref.ok) throw new Error(`Unable to check the run branch (HTTP ${ref.status}).`);
   else {
     const objectSha = dig(await ref.json(), 'object', 'sha');
