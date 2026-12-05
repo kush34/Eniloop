@@ -39,6 +39,8 @@ export async function getRuns(userId: string, repository: string, review?: { id:
     r.issue_snapshot->'_eniloo_workflow'->>'version' AS workflow_version,
     r.issue_snapshot->'_eniloo_feedback'->>'run' AS feedback_run,
     r.issue_snapshot->'_eniloo_feedback'->>'notes' AS feedback_notes,
+    r.issue_snapshot->'_eniloo_feedback'->>'source_url' AS feedback_url,
+    r.issue_snapshot->'_eniloo_feedback'->>'commit' AS feedback_commit,
     CASE WHEN r.status='awaiting_approval' THEN (SELECT workflow_checkpoint->>'approval' FROM jobs WHERE run_id=r.id) END AS approval_step,
     COALESCE((SELECT json_agg(json_build_object('id', e.id::text, 'attempt', e.attempt, 'kind', e.kind, 'message', e.message, 'created_at', e.created_at) ORDER BY e.id)
       FROM run_events e WHERE e.run_id=r.id), '[]'::json) AS events
@@ -47,7 +49,7 @@ export async function getRuns(userId: string, repository: string, review?: { id:
       (r.id=$3 AND r.issue_snapshot->>'_eniloo_repository_id'=$4
         AND EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='approval'))
     ) ORDER BY r.id DESC`, [userId, repository, review?.id ?? null, review ? String(review.repositoryId) : null]);
-  return result.rows as { id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; approval_step: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
+  return result.rows as { id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; feedback_url: string | null; feedback_commit: string | null; approval_step: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
 }
 
 export async function stopRun(userId: string, runId: string) {
@@ -85,8 +87,9 @@ export async function decideRun(userId: string, repository: Repository, runId: s
 }
 
 export async function workflowRunSources(userId: string, repository: Repository, runId?: string) {
-  const result = await pool.query<{ id: string; number: number; title: string | null }>(`
-    SELECT id::text, issue_number AS number, issue_snapshot->>'title' AS title FROM runs
+  const result = await pool.query<{ id: string; number: number; title: string | null; pull_request: string | null }>(`
+    SELECT id::text, issue_number AS number, issue_snapshot->>'title' AS title,
+      (SELECT message FROM run_events WHERE run_id=runs.id AND kind='pull_request' ORDER BY id DESC LIMIT 1) AS pull_request FROM runs
     WHERE requester=$1 AND repository=$2
       AND COALESCE(issue_snapshot->>'_eniloo_repository_id', $3)=$3
       AND issue_number IS NOT NULL AND status IN ('completed', 'failed', 'stopped') AND ($4::bigint IS NULL OR id=$4)

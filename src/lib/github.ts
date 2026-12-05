@@ -79,30 +79,41 @@ export async function canReviewRepository(repo: Repository, token: string) {
   return details.id === repo.id && (details.permissions?.admin === true || details.permissions?.maintain === true);
 }
 
-type ReviewMessage = { body?: string | null; path?: string; line?: number | null; pull_request_url?: string; issue_url?: string };
+type ReviewMessage = { body?: string | null; path?: string; line?: number | null; pull_request_url?: string; issue_url?: string; commit_id?: string | null; original_commit_id?: string | null };
+const sha = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value) ? value : 'unknown';
 
+// Reads a PR review, PR comment or bug report (issue) link from the connected repository.
+// `commit` is the commit GitHub ties the feedback to, or "unknown" when it can't be identified.
 export async function reviewFeedback(repo: Repository, notes: string, token: string) {
-  const link = notes.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[^\s<>)\]]+/i)?.[0];
+  const link = notes.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/[^\s<>)\]]+/i)?.[0];
   if (!link) return;
   const url = new URL(link.replace(/[.,;]+$/, ''));
-  const match = url.pathname.match(/^\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d{0,17})(?:\/[\w-]+)*\/?$/);
-  if (!match || match[1].toLowerCase() !== repo.name.toLowerCase()) throw new Error('Use a pull request link from the connected repository.');
+  const match = url.pathname.match(/^\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/([1-9]\d{0,17})(?:\/[\w-]+)*\/?$/);
+  if (!match || match[1].toLowerCase() !== repo.name.toLowerCase()) throw new Error('Use a pull request or issue link from the connected repository.');
 
   const repositoryPath = `/repos/${repo.name}`;
-  const pull = `${repositoryPath}/pulls/${match[2]}`;
-  const issue = `${repositoryPath}/issues/${match[2]}`;
+  const isPull = match[2] === 'pull';
+  const pull = `${repositoryPath}/pulls/${match[3]}`;
+  const issue = `${repositoryPath}/issues/${match[3]}`;
   const [, anchor, id] = /^#(pullrequestreview-|discussion_r|issuecomment-)([1-9]\d{0,17})$/.exec(url.hash) ?? [];
+  if (!isPull && anchor && anchor !== 'issuecomment-') throw new Error('Unsupported issue link.');
   let messages: ReviewMessage[];
+  let commit = 'unknown';
   if (anchor === 'pullrequestreview-') {
     const review = `${pull}/reviews/${id}`;
-    const [summary, comments] = await Promise.all([github(review, token), github(`${review}/comments?per_page=30`, token)]);
+    const [summary, comments]: [ReviewMessage, ReviewMessage[]] = await Promise.all([github(review, token), github(`${review}/comments?per_page=30`, token)]);
     messages = [summary, ...comments];
+    commit = sha(summary.commit_id);
   } else if (anchor === 'discussion_r' || anchor === 'issuecomment-') {
     const inline = anchor === 'discussion_r';
     const comment: ReviewMessage = await github(`${repositoryPath}/${inline ? 'pulls' : 'issues'}/comments/${id}`, token);
     const parent = inline ? comment.pull_request_url : comment.issue_url;
-    if (parent?.toLowerCase() !== `https://api.github.com${inline ? pull : issue}`.toLowerCase()) throw new Error('The comment belongs to a different pull request.');
+    if (parent?.toLowerCase() !== `https://api.github.com${inline ? pull : issue}`.toLowerCase()) throw new Error(`The comment belongs to a different ${isPull ? 'pull request' : 'issue'}.`);
     messages = [comment];
+    if (inline) commit = sha(comment.original_commit_id ?? comment.commit_id);
+  } else if (!isPull) {
+    const [report, comments]: [ReviewMessage, ReviewMessage[]] = await Promise.all([github(issue, token), github(`${issue}/comments?per_page=30`, token)]);
+    messages = [report, ...comments.slice(-2)];
   } else {
     const [reviews, inline, discussion]: ReviewMessage[][] = await Promise.all([
       github(`${pull}/reviews?per_page=100`, token),
@@ -118,6 +129,6 @@ export async function reviewFeedback(repo: Repository, notes: string, token: str
     const path = message.path?.replaceAll('\0', '').slice(0, 300).toWellFormed();
     return [{ body, ...(path ? { path, line: message.line ?? undefined } : {}) }];
   }).slice(0, 8);
-  if (!excerpts.length) throw new Error('The linked pull request has no readable review text.');
-  return { url: url.href, excerpts };
+  if (!excerpts.length) throw new Error(`The linked ${isPull ? 'pull request has no readable review' : 'issue has no readable'} text.`);
+  return { url: url.href, ...(isPull ? { pull: `https://github.com/${match[1]}/pull/${match[3]}` } : {}), commit, excerpts };
 }
