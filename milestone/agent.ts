@@ -8,6 +8,8 @@ export type ChatRequest = ChatCompletionRequest;
 export type ChatReply = { choices?: { finish_reason?: ChatFinishReason; message?: ChatMessage }[] };
 export interface ChatClient { chatCompletions(request: ChatRequest): Promise<ChatReply> }
 
+const MAX_COMPLETION_TOKENS = 15000;
+
 // Commands run only in the disposable, network-isolated sandbox, never on the worker host.
 export async function runAgent(
   client: ChatClient,
@@ -31,10 +33,15 @@ export async function runAgent(
   ];
   const tools: ToolSpec[] = [{ type: 'function', function: { name: 'shell', description: 'Run a shell command in the isolated repository workspace.', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'], additionalProperties: false } } }];
   for (let turn = 0; turn < 60; turn++) {
+    let maxCompletionTokens = 4096;
     let response: ChatReply;
     for (;;) {
       try {
-        response = await client.chatCompletions({ model, messages, tools, parallel_tool_calls: false, max_completion_tokens: 2048 });
+        response = await client.chatCompletions({ model, messages, tools, parallel_tool_calls: false, max_completion_tokens: maxCompletionTokens });
+        if (response.choices?.[0]?.finish_reason === 'length' && maxCompletionTokens < MAX_COMPLETION_TOKENS) {
+          maxCompletionTokens = MAX_COMPLETION_TOKENS;
+          continue;
+        }
         break;
       } catch (error) {
         if (!/context_length|context length/i.test(errorMessage(error))) throw error;
@@ -46,6 +53,7 @@ export async function runAgent(
       }
     }
     const choice = response.choices?.[0];
+    if (choice?.finish_reason === 'length') throw new Error(`SIE agent reached the ${maxCompletionTokens}-token completion limit.`);
     if (!choice?.message || !(choice.finish_reason === 'stop' || choice.finish_reason === 'tool_calls')) throw new Error('SIE agent returned an incomplete response.');
     messages.push({ role: 'assistant', content: choice.message.content ?? null, ...(choice.message.tool_calls ? { tool_calls: choice.message.tool_calls } : {}) });
     if (choice.finish_reason === 'stop') {
