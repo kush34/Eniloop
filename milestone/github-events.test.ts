@@ -20,6 +20,9 @@ test('workflow selection requires the exact bot mention and a workflow tag', () 
   assert.equal(mentionedWorkflow('@eniloo[bot] please investigate', 'eniloo[bot]'), undefined);
   assert.equal(mentionedWorkflow('@eniloo[bot]-other #fix-issue', 'eniloo[bot]'), undefined);
   assert.equal(mentionedWorkflow('@eniloo[bot] investigate #123 using #fix-issue', 'eniloo[bot]'), 'fix-issue');
+  assert.equal(mentionedWorkflow('@eniloo #fix-issue', 'eniloo,eniloo-dev'), 'fix-issue');
+  assert.equal(mentionedWorkflow('@eniloo-dev #fix-issue', 'eniloo,eniloo-dev'), 'fix-issue');
+  assert.equal(mentionedWorkflow('@eniloo-other #fix-issue', 'eniloo,eniloo-dev'), undefined);
 });
 
 test('a workflow mention checks the sender and queues one pinned workflow per comment', async () => {

@@ -7,9 +7,9 @@ export type IssuePayload = { repoId: number; name: string; installation: number 
 type CommentPayload = IssuePayload & { kind: 'comment'; commentId: number; body: string; senderId: number; senderLogin: string; pullRequest: boolean; inline?: boolean; path?: string; line?: number; hunk?: string };
 
 function parseMention(body: string, bot: string) {
-  const login = bot.replace(/\[bot\]$/i, '');
-  if (!/^[a-z0-9-]+$/i.test(login)) return;
-  const mention = new RegExp(`(^|\\s)@${login}(?:\\[bot\\])?(?=\\s|$|[,:.!?])`, 'i');
+  const logins = bot.split(',').map(item => item.trim().replace(/\[bot\]$/i, '')).filter(login => /^[a-z0-9-]+$/i.test(login));
+  if (!logins.length) return;
+  const mention = new RegExp(`(^|\\s)@(?:${logins.join('|')})(?:\\[bot\\])?(?=\\s|$|[,:.!?])`, 'i');
   if (!mention.test(body)) return;
   const instruction = body.replace(mention, '$1').trim();
   if (!instruction) return;
