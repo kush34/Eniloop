@@ -65,8 +65,9 @@ export function FilterChips({ items, label }: { label: string; items: { label: s
 }
 
 /** Controlled button chips, for client-side filtering. */
-export function ChipButtons<T extends string>({ items, value, onChange, label }: { label: string; value: T; onChange: (value: T) => void; items: { id: T; label: string; count?: number }[] }) {
-  return <div className="ui-chips" role="group" aria-label={label}>{items.map(item => <button key={item.id} type="button" className="ui-chip" aria-pressed={value === item.id} onClick={() => onChange(item.id)}>{item.label}{item.count !== undefined && <span>{item.count}</span>}</button>)}</div>;
+export function ChipButtons<T extends string>({ items, value, onChange, label }: { label: string; value: T; onChange: (value: T) => void; items: { id: T; label: string; icon?: ReactNode; count?: number }[] }) {
+  // An item with an icon shows only the icon; its label becomes the accessible name and tooltip.
+  return <div className="ui-chips" role="group" aria-label={label}>{items.map(item => <button key={item.id} type="button" className={item.icon ? 'ui-chip ui-chip-icon' : 'ui-chip'} aria-pressed={value === item.id} aria-label={item.icon ? item.label : undefined} title={item.icon ? item.label : undefined} onClick={() => onChange(item.id)}>{item.icon ?? item.label}{item.count !== undefined && <span>{item.count}</span>}</button>)}</div>;
 }
 
 export function Tabs<T extends string>({ items, value, onChange, label }: { label: string; value: T; onChange: (value: T) => void; items: { id: T; label: ReactNode; count?: number }[] }) {
