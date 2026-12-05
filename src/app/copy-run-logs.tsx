@@ -20,7 +20,9 @@ export function CopyRunLogs({ logs, disabled }: { logs: string; disabled: boolea
   };
 
   return <>
-    <Button className="ui-btn-md" onClick={copy} disabled={disabled}>{copied ? 'Logs copied' : 'Copy logs'}</Button>
+    <Button className="ui-btn-md run-icon-btn" onClick={copy} disabled={disabled} aria-label="Copy logs" title={copied ? 'Logs copied' : 'Copy logs'}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{copied ? <path d="M5 12l5 5 9-10"/> : <><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></>}</svg>
+    </Button>
     {error && <span role="alert">Unable to copy logs. Check clipboard permissions and try again.</span>}
     {copied && <span className="sr-only" role="status">Run logs copied to clipboard.</span>}
   </>;
