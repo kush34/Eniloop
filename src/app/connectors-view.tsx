@@ -24,8 +24,8 @@ export function ConnectorsView({ error, session, repos, selected, installUrl, ma
             <p>{signedIn ? `Signed in as ${session.user} · needs contents and pull request write access` : 'Connect a repository to your workspace.'}</p></div></div>
         <div className="connector-actions">
           {signedIn ? <>
-            {manageUrl ? <a href={manageUrl} target="_blank" rel="noreferrer">Manage repository access ↗</a>
-              : installUrl && <ButtonLink variant="primary" href={installUrl} external>Install GitHub App ↗</ButtonLink>}
+            {manageUrl && <a href={manageUrl} target="_blank" rel="noreferrer">Manage repository access ↗</a>}
+            {installUrl && <ButtonLink variant={repos.length ? 'secondary' : 'primary'} href={installUrl} external>Install GitHub App ↗</ButtonLink>}
             <form method="post" action="/api/auth/logout"><input type="hidden" name="csrf" value={session.csrf}/><Button type="submit">Sign out</Button></form></>
             : <ButtonLink variant="primary" href="/api/auth/login">Sign in with GitHub ↗</ButtonLink>}
         </div>
@@ -34,7 +34,7 @@ export function ConnectorsView({ error, session, repos, selected, installUrl, ma
         <input type="hidden" name="csrf" value={session.csrf}/>
         <label htmlFor="repository">Repository</label>
         <div className="row"><select id="repository" name="repository" defaultValue={selected ? String(selected.id) : ''}><option value="" disabled>Select a repository</option>{repos.map(r => <option key={`${r.installation}-${r.id}`} value={r.id}>{r.name}</option>)}</select><Button type="submit" variant="primary">Connect</Button></div>
-        <span>{selected ? `Active repository: ${selected.name} · change to switch` : 'Choose the repository runs should use.'}</span>
+        <span>{selected ? `Active repository: ${selected.name} · change to switch` : 'Choose the repository runs should use.'} · <a href="/?tab=connectors">Refresh repositories</a></span>
       </form> : installUrl && <Notice>Install the GitHub App and grant access to the repositories you want to connect. Then <a href="/?tab=connectors">refresh repositories</a>.</Notice>)}
     </Card>
     <section><h2 className="ui-section-title">Coming soon</h2>

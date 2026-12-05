@@ -123,7 +123,7 @@ header .crumb-current { color: var(--text); }
 .connector-id { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .connector-id h2 { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-lg); }
 .connector-id p { margin: 2px 0 0; color: var(--muted); font-size: var(--text-base); }
-.connector-actions { display: flex; align-items: center; gap: var(--space-3); font-size: var(--text-base); }
+.connector-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); font-size: var(--text-base); }
 .connector-actions form { margin: 0; }
 .connector-repo { border-top: 1px solid var(--border); padding-top: var(--space-4); }
 .connector-repo label { margin: 0 0 6px; }
