@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import { Card, Page, StatusPill, type Tone } from '../components/ui';
 import { isPullRequestUrl, threadState } from '../lib/threads';
 import type { ExecutionRun as Run } from '../lib/execution-data';
+import { formatRunLogs } from '../lib/run-logs';
+import { CopyRunLogs } from './copy-run-logs';
 type RunEvent = Run['events'][number];
 type Step = { key: string; title: string; tone: 'ok' | 'error' | 'pr' | 'wait'; at: Date; seconds: number | null; events: RunEvent[] };
 
@@ -79,6 +81,7 @@ export function RunDetail({ run, extras, actions, details }: { run: Run; extras?
   const diffs = run.events.filter(event => event.kind === 'diff').flatMap(event => parseDiff(event.message));
   const added = diffs.reduce((sum, file) => sum + file.added, 0), removed = diffs.reduce((sum, file) => sum + file.removed, 0);
   const attempt = run.events.reduce((max, event) => Math.max(max, event.attempt), 1);
+  const logs = formatRunLogs(run.events);
   const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : '—';
   const inspected = run.events.filter(event => event.kind === 'progress').length;
   const meta = [run.issue_number === null ? 'Task' : `Issue #${run.issue_number}`, run.model, `Started ${created.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, finished && `Took ${took}`].filter(Boolean);
@@ -89,7 +92,7 @@ export function RunDetail({ run, extras, actions, details }: { run: Run; extras?
         <h1>{run.title || 'Task'}</h1>
         <div className="run-meta">{meta.map((item, index) => <span key={index}>{item}</span>)}</div>
       </div>
-      <div className="run-head-actions">{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
+      <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!run.events.length}/>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
     </div>
     <dl className="run-stats">
       <div><dt>Progress notes</dt><dd>{inspected}</dd></div>
