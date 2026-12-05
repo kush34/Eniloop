@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import type { SavedWorkflow } from '../../milestone/workflows.mjs';
+import type { SavedWorkflow } from '../../milestone/workflows.ts';
 import { workflowProgress } from '../lib/workflow-progress';
 import { WorkflowCanvas } from './workflow-canvas';
 

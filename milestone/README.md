@@ -8,4 +8,4 @@ The enqueue operation verifies the user's current GitHub access, atomically inse
 
 ## GitHub connection
 
-Use the Next.js app and follow `docs/SETUP.md`. The separate `server.mjs` is an older development prototype and does not persist connections. The Next.js app provides issue selection, enqueues runs, and displays their status and timeline. Runs inserted by trusted tooling must use the numeric GitHub user ID as `requester`, and the connected full repository name as `repository`. The worker refuses runs without a matching unexpired connection and rechecks GitHub access before reading the tree.
+Use the Next.js app and follow `docs/SETUP.md`. The separate `server.ts` is an older development prototype and does not persist connections. The Next.js app provides issue selection, enqueues runs, and displays their status and timeline. Runs inserted by trusted tooling must use the numeric GitHub user ID as `requester`, and the connected full repository name as `repository`. The worker refuses runs without a matching unexpired connection and rechecks GitHub access before reading the tree.

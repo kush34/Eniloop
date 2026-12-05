@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { validateWorkflow, type Workflow } from '../../../../milestone/workflows.mjs';
+import { validateWorkflow, type Workflow } from '../../../../milestone/workflows.ts';
 import { canReviewRepository, config, equal, getSession, repositories } from '../../../lib/github';
 import { getConnection } from '../../../lib/connections';
 import { saveWorkflow, workflowId } from '../../../lib/workflows';

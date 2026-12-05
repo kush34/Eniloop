@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { type Workflow } from '../../milestone/workflows.mjs';
+import { type Workflow } from '../../milestone/workflows.ts';
 // The worker is JavaScript and has its own package.
-const workerPath = '../../milestone/worker.mjs';
-const runtimePath = '../../milestone/run-workflow.mjs';
+const workerPath = '../../milestone/worker.ts';
+const runtimePath = '../../milestone/run-workflow.ts';
 
 test('workflow versions stay pinned through a durable, single-use approval', { skip: !process.env.TEST_DATABASE_URL }, async t => {
   assert.equal(process.env.DATABASE_URL, process.env.TEST_DATABASE_URL);

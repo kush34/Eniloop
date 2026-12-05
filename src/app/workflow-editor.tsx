@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { stepLabels, stepOutputs, validateWorkflow, type Port, type SavedWorkflow, type Step, type StepType, type Workflow } from '../../milestone/workflows.mjs';
+import { stepLabels, stepOutputs, validateWorkflow, type Port, type SavedWorkflow, type Step, type StepType, type Workflow } from '../../milestone/workflows.ts';
 import { ReactFlowProvider, useReactFlow, useViewport } from '@xyflow/react';
 import { Icon } from './sidebar';
 import { WorkflowCanvas, arrangeSteps, canConnect, nodeWidth, nodeHeight, stepIcons, type StepEdge } from './workflow-canvas';

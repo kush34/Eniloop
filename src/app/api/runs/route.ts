@@ -4,7 +4,7 @@ import { config, equal, getSession, repositories, reviewFeedback, snapshotIssue 
 import { availableModels } from '../../../lib/models';
 import { enqueueRun, workflowRunSources } from '../../../lib/runs';
 import { getWorkflow, workflowId, workflowVersion } from '../../../lib/workflows';
-import { validateWorkflow } from '../../../../milestone/workflows.mjs';
+import { validateWorkflow } from '../../../../milestone/workflows.ts';
 
 export async function POST(request: NextRequest) {
   // Set once a Home submission is authenticated and valid, so later failures go back to the composer.

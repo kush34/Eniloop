@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import type { SavedWorkflow } from '../../milestone/workflows.mjs';
+import type { SavedWorkflow } from '../../milestone/workflows.ts';
 import { PromptBox } from '../components/prompt-box';
 
 export function ThreadSteer({ runId, workflow, csrf, repository, issue, model, status }: { runId: string; workflow: SavedWorkflow; csrf: string; repository: string; issue: number | null; model: string; status: string }) {

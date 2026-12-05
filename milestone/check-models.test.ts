@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { checkModels } from './check-models.mjs';
+import { checkModels } from './check-models.ts';
 
 test('startup requires available scoring and tool-capable generation models', async () => {
   const env = { SIE_BASE_URL: 'https://example.test', SIE_MODEL: 'rank', SIE_CODE_MODEL: 'generate' };

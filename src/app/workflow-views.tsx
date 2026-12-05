@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useState } from 'react';
-import type { SavedWorkflow } from '../../milestone/workflows.mjs';
+import type { SavedWorkflow } from '../../milestone/workflows.ts';
 
 const loops = '/?tab=loops';
 

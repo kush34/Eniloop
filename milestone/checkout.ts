@@ -3,12 +3,13 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { errorField, type CommandSandbox, type FileSandbox } from './shared.ts';
 
 const execFile = promisify(execFileCallback);
 export const WORKSPACE = '/tmp/eniloo-workspace/repo';
 
 // The GitHub credential stays on the worker. The sandbox receives a local bundle only.
-export async function checkout(sandbox, repository, sha, token) {
+export async function checkout(sandbox: CommandSandbox & FileSandbox, repository: string, sha: string, token: string): Promise<void> {
   if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(repository) || !/^[0-9a-f]{40}$/.test(sha)) throw new Error('Invalid repository or pinned commit.');
   const dir = await mkdtemp(join(tmpdir(), 'eniloo-'));
   const repo = join(dir, 'repo.git'), bundle = join(dir, 'repo.bundle');
@@ -25,7 +26,8 @@ export async function checkout(sandbox, repository, sha, token) {
     try {
       await sandbox.commands.run(`mkdir -p /tmp/eniloo-workspace && git clone --branch eniloo-base /tmp/repo.bundle ${WORKSPACE} && git -C ${WORKSPACE} checkout --detach ${sha} && rm /tmp/repo.bundle`, { timeoutMs: 120000 });
     } catch (error) {
-      const detail = typeof error.stderr === 'string' ? error.stderr.replaceAll(token, '[redacted]').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 1000) : '';
+      const stderr = errorField(error, 'stderr');
+      const detail = typeof stderr === 'string' ? stderr.replaceAll(token, '[redacted]').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 1000) : '';
       throw new Error(`Sandbox checkout failed${detail ? `: ${detail}` : '.'}`);
     }
   } finally {
