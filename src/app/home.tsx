@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { cookies } from 'next/headers';
 import { Suspense, type ReactNode } from 'react';
 import { getConnection } from '../lib/connections';
-import { config, getSession, issueSummary, openIssues, random, repositories, type Repository, type Session } from '../lib/github';
+import { config, getSession, issueSummary, openIssues, repositoryFiles, random, repositories, type Repository, type Session } from '../lib/github';
 import { getRuns } from '../lib/runs';
 import { isPullRequestUrl, threadAge, threadState } from '../lib/threads';
 import { CompletionNotifications } from './completion-notifications';
@@ -69,10 +69,10 @@ function RunConversation({ run }: { run: Run }) {
 }
 
 async function ThreadComposer({ repository, repositories: availableRepos, token, csrf, issue, counts }: { counts: Record<number, number>; repository: Repository; repositories: Repository[]; token: string; csrf: string; issue: number | null }) {
-  const [issues, models] = await Promise.allSettled([openIssues(repository, token), availableModels()]);
+  const [issues, models, files] = await Promise.allSettled([openIssues(repository, token), availableModels(), repositoryFiles(repository, token)]);
   const open = issues.status === 'fulfilled' ? issues.value : [];
   return <div className="thread-steer"><p>Start another run</p>
-    <Composer models={models.status === 'fulfilled' ? models.value : []} defaultModel={process.env.SIE_CODE_MODEL?.trim() ?? ''} csrf={csrf} repository={repository} repositories={availableRepos.map(({ id, name }) => ({ id, name }))} requestKey={random()} issues={open.map(item => issueSummary(item, counts[item.number] ?? 0))} defaultIssue={open.some(item => item.number === issue) ? String(issue) : undefined}/>
+    <Composer models={models.status === 'fulfilled' ? models.value : []} defaultModel={process.env.SIE_CODE_MODEL?.trim() ?? ''} csrf={csrf} repository={repository} repositories={availableRepos.map(({ id, name }) => ({ id, name }))} requestKey={random()} issues={open.map(item => issueSummary(item, counts[item.number] ?? 0))} files={files.status === 'fulfilled' ? files.value : []} defaultIssue={open.some(item => item.number === issue) ? String(issue) : undefined}/>
     {issues.status === 'rejected' && <p className="notice" role="alert">Unable to load issues. Check repository access and try again.</p>}
   </div>;
 }
@@ -110,7 +110,7 @@ export async function HomeView({ runId, queued, startError, issue }: Props) {
   if (!session?.token || !session.userId) return <Layout panel={<ThreadPanel threads={[]} message="Sign in to see your threads."/>}><Intro><p>Sign in and connect a repository to start a thread.</p><p><a className="button" href="/api/auth/login">Sign in with GitHub ↗</a></p></Intro></Layout>;
   if (!selected) return <Layout panel={<ThreadPanel threads={[]} message="Connect a repository to see threads."/>}><Intro><p>Connect a repository in <Link href="/?tab=connectors">Connectors</Link> to start a thread.</p></Intro></Layout>;
 
-  const [runsResult, issuesResult, modelsResult] = await Promise.allSettled([getRuns(session.userId, selected.name), runId ? Promise.resolve([]) : openIssues(selected, session.token), runId ? Promise.resolve([]) : availableModels()]);
+  const [runsResult, issuesResult, modelsResult, filesResult] = await Promise.allSettled([getRuns(session.userId, selected.name), runId ? Promise.resolve([]) : openIssues(selected, session.token), runId ? Promise.resolve([]) : availableModels(), runId ? Promise.resolve([]) : repositoryFiles(selected, session.token)]);
   const runs = runsResult.status === 'fulfilled' ? runsResult.value : [];
   const runsFailed = runsResult.status === 'rejected';
   const now = Date.now();
@@ -132,7 +132,7 @@ export async function HomeView({ runId, queued, startError, issue }: Props) {
   const failure = startError && Object.hasOwn(startErrors, startError) ? startErrors[startError] : undefined;
   return <Layout panel={panel}>{notifications}<Intro description="Pick an open GitHub issue and tell the agent what to do.">
     {failure && <p className="notice" role="alert">{failure}</p>}
-    <Composer models={modelsResult.status === 'fulfilled' ? modelsResult.value : []} defaultModel={process.env.SIE_CODE_MODEL?.trim() ?? ''} csrf={session.csrf ?? ''} repository={selected} repositories={availableRepos.map(({ id, name }) => ({ id, name }))} requestKey={random()} issues={issuesResult.status === 'fulfilled' ? issuesResult.value.map(item => issueSummary(item, counts[item.number] ?? 0)) : []} defaultIssue={issue}/>
+    <Composer models={modelsResult.status === 'fulfilled' ? modelsResult.value : []} defaultModel={process.env.SIE_CODE_MODEL?.trim() ?? ''} csrf={session.csrf ?? ''} repository={selected} repositories={availableRepos.map(({ id, name }) => ({ id, name }))} requestKey={random()} issues={issuesResult.status === 'fulfilled' ? issuesResult.value.map(item => issueSummary(item, counts[item.number] ?? 0)) : []} files={filesResult.status === 'fulfilled' ? filesResult.value : []} defaultIssue={issue}/>
     {issuesResult.status === 'rejected' ? <p className="notice" role="alert">Unable to load issues. Check repository access and try again.</p> : !issuesResult.value.length && <p className="notice">No open issues found in the first 100 open items of {selected.name}.</p>}
   </Intro></Layout>;
 }

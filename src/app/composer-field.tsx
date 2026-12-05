@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { StatusPill, Tag } from '../components/ui';
 import type { IssueSummary } from '../lib/github';
 
@@ -21,8 +21,8 @@ function IssueCard({ issue, repository }: { issue: IssueSummary; repository: str
 }
 
 /** A textarea with `#issue` and `@file` tokens highlighted as chips; hovering an issue chip shows its details. */
-export function ComposerField({ value, onChange, onSubmit, issues, repository, disabled, placeholder, id, describedBy }: {
-  value: string; onChange: (value: string) => void; onSubmit: () => void; issues: IssueSummary[]; repository: string; disabled?: boolean; placeholder?: string; id: string; describedBy?: string;
+export function ComposerField({ value, onChange, onSubmit, issues, files = [], repository, disabled, placeholder, id, describedBy }: {
+  value: string; onChange: (value: string) => void; onSubmit: () => void; issues: IssueSummary[]; files?: string[]; repository: string; disabled?: boolean; placeholder?: string; id: string; describedBy?: string;
 }) {
   const field = useRef<HTMLTextAreaElement>(null), mirror = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -38,14 +38,17 @@ export function ComposerField({ value, onChange, onSubmit, issues, repository, d
     if (mirror.current) mirror.current.scrollTop = el.scrollTop;
   }, [value]);
 
-  // "#12" typed at the caret opens the issue list.
-  const query = /(?:^|\s)#(\w*)$/.exec(value.slice(0, caret));
-  const options = query ? issues.filter(issue => `${issue.number} ${issue.title}`.toLowerCase().includes(query[1].toLowerCase())).slice(0, 6) : [];
-  function choose(issue: IssueSummary) {
-    const start = caret - (query?.[1].length ?? 0) - 1;
-    const next = `${value.slice(0, start)}#${issue.number} ${value.slice(caret)}`;
+  // "#12" or "@src/ap" typed at the caret opens the issue or file list.
+  const query = /(?:^|\s)([#@])([\w./-]*)$/.exec(value.slice(0, caret));
+  const term = query?.[2].toLowerCase() ?? '';
+  const options: { insert: string; label: ReactNode }[] = !query ? []
+    : query[1] === '#' ? issues.filter(issue => `${issue.number} ${issue.title}`.toLowerCase().includes(term)).slice(0, 6).map(issue => ({ insert: `#${issue.number}`, label: <><b>#{issue.number}</b> {issue.title}</> }))
+      : files.filter(path => path.toLowerCase().includes(term)).sort((a, b) => Number(!a.toLowerCase().split('/').pop()!.startsWith(term)) - Number(!b.toLowerCase().split('/').pop()!.startsWith(term)) || a.length - b.length).slice(0, 8).map(path => ({ insert: `@${path}`, label: <><b>@</b>{path}</> }));
+  function choose(option: { insert: string }) {
+    const start = caret - term.length - 1;
+    const next = `${value.slice(0, start)}${option.insert} ${value.slice(caret)}`;
     onChange(next);
-    requestAnimationFrame(() => { const at = start + String(issue.number).length + 2; field.current?.setSelectionRange(at, at); field.current?.focus(); });
+    requestAnimationFrame(() => { const at = start + option.insert.length + 1; field.current?.setSelectionRange(at, at); field.current?.focus(); });
   }
   function key(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (options.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setPicked(current => (current + (event.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length); return; }
@@ -65,6 +68,6 @@ export function ComposerField({ value, onChange, onSubmit, issues, repository, d
       return <span key={index} className="chip chip-file">{part}</span>;
     })}{'\n'}</div>
     {hoverIssue && <IssueCard issue={hoverIssue} repository={repository}/>}
-    {!!options.length && <ul className="composer-suggest" role="listbox" aria-label="Issues">{options.map((issue, index) => <li key={issue.number} role="option" aria-selected={index === picked % options.length} onMouseDown={event => { event.preventDefault(); choose(issue); }}><b>#{issue.number}</b> {issue.title}</li>)}</ul>}
+    {!!options.length && <ul className="composer-suggest" role="listbox" aria-label={query?.[1] === '@' ? 'Files' : 'Issues'}>{options.map((option, index) => <li key={option.insert} role="option" aria-selected={index === picked % options.length} onMouseDown={event => { event.preventDefault(); choose(option); }}>{option.label}</li>)}</ul>}
   </div>;
 }

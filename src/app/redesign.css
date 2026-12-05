@@ -122,7 +122,10 @@ header .crumb-current { color: var(--text); }
 
 /* Home: thread list */
 .home-sidebar { background: var(--bg); border-right: 1px solid var(--border); }
-.thread-search { background: none; border: 1px solid var(--border-strong); border-radius: var(--radius); }
+.thread-search { height: 36px; background: none; border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--muted); }
+.thread-search:focus-within { border-color: var(--border-focus); }
+.thread-search input[type="search"] { height: 100%; padding: 0; background: none; border: 0; border-radius: 0; appearance: none; }
+.thread-search input::-webkit-search-cancel-button { appearance: none; }
 .thread-new { border: 1px solid var(--border-strong); border-radius: var(--radius); }
 .thread-card-wrap { position: relative; }
 .thread-card { padding: 12px; border-radius: var(--radius-md); }
