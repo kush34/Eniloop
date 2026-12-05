@@ -129,11 +129,24 @@ export type PullRequestCheck = {
 };
 export type PullRequestView = {
   number: number;
+  title: string;
+  head: string;
+  base: string;
   state: 'open' | 'closed' | 'merged';
   headSha: string;
   mergeable: boolean;
   checks: PullRequestCheck[];
 };
+
+const outcome = (status: unknown, conclusion: unknown): PullRequestCheck['status'] =>
+  status === 'completed' ? (conclusion === 'success' || conclusion === 'neutral' || conclusion === 'skipped' ? 'passed' : 'failed') : status === 'in_progress' ? 'running' : 'queued';
+const seconds = (start: unknown, end: unknown) => {
+  const from = typeof start === 'string' ? Date.parse(start) : NaN;
+  const to = typeof end === 'string' ? Date.parse(end) : NaN;
+  return Number.isFinite(from) ? Math.max(0, (Number.isFinite(to) ? to : Date.now()) - from) / 1000 : null;
+};
+// GitHub names action steps "Run owner/action@sha"; these and the job bookkeeping steps are not CI work.
+const jobBookkeeping = (name: string) => name === 'Set up job' || name === 'Complete job' || name.startsWith('Post ') || name.startsWith('Run actions/');
 
 export async function pullRequestView(repo: Repository, pullUrl: string, token: string): Promise<PullRequestView | null> {
   const prefix = `https://github.com/${repo.name}/pull/`;
@@ -148,23 +161,31 @@ export async function pullRequestView(repo: Repository, pullUrl: string, token: 
     github(`/repos/${repo.name}/commits/${headSha}/check-runs?per_page=100`, token),
     github(`/repos/${repo.name}/commits/${headSha}/status`, token),
   ]);
+  const workflowNames = new Map<string, Promise<string | null>>();
+  const workflowName = (runId: string) => {
+    if (!workflowNames.has(runId)) workflowNames.set(runId, github(`/repos/${repo.name}/actions/runs/${runId}`, token).then(run => typeof run.name === 'string' ? run.name : null, () => null));
+    return workflowNames.get(runId)!;
+  };
+  const entries = await Promise.all((Array.isArray(runs.check_runs) ? runs.check_runs : []).map(async (check: { name?: unknown; status?: unknown; conclusion?: unknown; started_at?: unknown; completed_at?: unknown; details_url?: unknown; html_url?: unknown }): Promise<PullRequestCheck[]> => {
+    if (typeof check.name !== 'string') return [];
+    const url = typeof check.details_url === 'string' ? check.details_url : typeof check.html_url === 'string' ? check.html_url : undefined;
+    const whole: PullRequestCheck = { name: check.name, status: outcome(check.status, check.conclusion), duration: seconds(check.started_at, check.completed_at), url };
+    // An Actions job is expanded into its named steps, so lint, type check and tests show separately.
+    const job = typeof check.details_url === 'string' ? /^https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/(\d+)\/job\/(\d+)/.exec(check.details_url) : null;
+    if (!job) return [whole];
+    const [workflow, detail] = await Promise.all([workflowName(job[1]), github(`/repos/${repo.name}/actions/jobs/${job[2]}`, token).catch(() => null)]);
+    const steps = (Array.isArray(detail?.steps) ? detail.steps : []).filter((step: { name?: unknown }) => typeof step.name === 'string' && !jobBookkeeping(step.name));
+    if (!steps.length) return [whole];
+    const group = (workflow ?? check.name).toLowerCase();
+    return steps.map((step: { name: string; status?: unknown; conclusion?: unknown; started_at?: unknown; completed_at?: unknown; number?: unknown }) => ({ name: `${group} / ${step.name.toLowerCase()}`, status: outcome(step.status, step.conclusion), duration: seconds(step.started_at, step.completed_at), url: url && Number.isInteger(step.number) ? `${url}#step:${step.number}:1` : url }));
+  }));
   const checks = new Map<string, PullRequestCheck>();
-  if (Array.isArray(runs.check_runs)) for (const check of runs.check_runs) {
-    if (typeof check.name !== 'string') continue;
-    const status = check.status === 'completed' ? (check.conclusion === 'success' || check.conclusion === 'neutral' || check.conclusion === 'skipped' ? 'passed' : 'failed') : check.status === 'in_progress' ? 'running' : 'queued';
-    const started = typeof check.started_at === 'string' ? Date.parse(check.started_at) : NaN;
-    const completed = typeof check.completed_at === 'string' ? Date.parse(check.completed_at) : NaN;
-    checks.set(check.name, {
-      name: check.name,
-      status,
-      duration: Number.isFinite(started) ? Math.max(0, (Number.isFinite(completed) ? completed : Date.now()) - started) / 1000 : null,
-      url: typeof check.details_url === 'string' ? check.details_url : typeof check.html_url === 'string' ? check.html_url : undefined,
-    });
-  }
+  for (const check of entries.flat()) checks.set(check.name, check);
   if (Array.isArray(combined.statuses)) for (const check of combined.statuses) {
     if (typeof check.context !== 'string') continue;
-    if (!checks.has(check.context)) checks.set(check.context, {
-      name: check.context,
+    const name = check.context.startsWith('Vercel') ? 'preview / deploy' : check.context;
+    if (!checks.has(name)) checks.set(name, {
+      name,
       status: check.state === 'success' ? 'passed' : check.state === 'failure' || check.state === 'error' ? 'failed' : 'running',
       duration: null,
       url: typeof check.target_url === 'string' ? check.target_url : undefined,
@@ -172,6 +193,9 @@ export async function pullRequestView(repo: Repository, pullUrl: string, token: 
   }
   return {
     number: Number(number),
+    title: typeof pr.title === 'string' ? pr.title : '',
+    head: typeof pr.head?.ref === 'string' ? pr.head.ref : '',
+    base: typeof pr.base?.ref === 'string' ? pr.base.ref : '',
     state: pr.merged === true ? 'merged' : pr.state === 'closed' ? 'closed' : 'open',
     headSha,
     mergeable: pr.mergeable === true && pr.mergeable_state === 'clean',
