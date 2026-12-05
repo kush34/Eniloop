@@ -24,6 +24,9 @@ export async function POST(request: NextRequest) {
   try {
     const repo = await getConnection(owner), workflow = await getWorkflow(owner, id, version);
     if (!repo || !workflow || validateWorkflow(workflow).length || !workflow.nodes.some(node => node.type === 'trigger' && node.config === `webhook:task:${repo.id}:${repo.installation}`)) return new NextResponse('Workflow unavailable.', { status: 404 });
+    const key = createHash('sha256').update(JSON.stringify([source, eventId, owner, id])).digest('hex');
+    const existing = await pool.query('SELECT id::text FROM runs WHERE request_key=$1 AND requester=$2 AND repository=$3 AND issue_number IS NULL', [key, owner, repo.name]);
+    if (existing.rowCount) return NextResponse.json({ run: existing.rows[0].id }, { status: 202 });
     const latest = await pool.query('SELECT MAX(version) AS version FROM workflow_versions WHERE owner=$1 AND id=$2', [owner, id]);
     if (Number(latest.rows[0]?.version) !== version) return new NextResponse('Workflow version changed.', { status: 409 });
     if (!process.env.SIE_CODE_MODEL?.trim()) return new NextResponse('Worker model not configured.', { status: 503 });
@@ -35,7 +38,6 @@ export async function POST(request: NextRequest) {
     if (details.id !== repo.id || String(access.user?.id) !== owner || (access.permission !== 'admin' && access.role_name !== 'maintain') || typeof details.default_branch !== 'string') return new NextResponse('Repository unavailable.', { status: 403 });
     const branch = await github(`/repos/${repo.name}/commits/${encodeURIComponent(details.default_branch)}`, token);
     if (typeof branch.sha !== 'string' || !/^[0-9a-f]{40}$/.test(branch.sha)) throw new Error('Invalid default branch.');
-    const key = createHash('sha256').update(JSON.stringify([source, eventId, owner, id])).digest('hex');
     const task = { number: null, title: title.trim(), body, _eniloo_source: { source, eventId }, _eniloo_installation_id: repo.installation };
     const run = await enqueueRun(owner, repo, task, branch.sha, key, process.env.SIE_CODE_MODEL.trim(), workflow, true);
     return NextResponse.json({ run }, { status: 202 });

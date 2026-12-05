@@ -97,6 +97,17 @@ test('auto-merge verification is invalidated when an agent runs after a check', 
   assert.equal(verified, false);
 });
 
+test('a check that changes the workspace does not verify it for merge', async () => {
+  let verified;
+  const result = await executeWorkflow(workflow, null, {
+    assertActive: async () => {}, event: async () => {},
+    check: async () => ({ exitCode: 0, output: 'updated snapshots', unchanged: false }),
+    publish: async (_, value) => { verified = value; return false; }
+  });
+  assert.equal(verified, false);
+  assert.equal(result, 'failed');
+});
+
 test('replay requires the expected failure and the identical command passing on the fix', async () => {
   const buggy = 'a'.repeat(40), fixed = 'b'.repeat(40);
   const config = `${buggy}\n${fixed}\nExpected assertion\nnpm test`;

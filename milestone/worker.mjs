@@ -9,6 +9,7 @@ import { checkModels } from './check-models.mjs';
 import { publish } from './publish.mjs';
 import { runWorkflow } from './run-workflow.mjs';
 import { installationToken } from './github-app.mjs';
+import { processOneGithubDelivery } from './github-events.mjs';
 
 // Rank eligible paths before fetching bounded content; ranks are leads, not proof.
 export async function rankFiles(snapshot, tree, client) {
@@ -226,6 +227,19 @@ async function main() {
   if (!process.env.DATABASE_URL || !process.env.CREDENTIAL_ENCRYPTION_KEY) throw new Error('DATABASE_URL and CREDENTIAL_ENCRYPTION_KEY are required.');
   await checkModels();
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  void (async () => {
+    let inboxMissing = false;
+    for (;;) {
+      try { await processOneGithubDelivery(pool); inboxMissing = false; }
+      catch (error) {
+        if (error.code === '42P01') {
+          if (!inboxMissing) console.error('GitHub webhook inbox is missing. Apply milestone/migrate-github-deliveries.sql.');
+          inboxMissing = true;
+        } else console.error(`GitHub webhook inbox failed: ${error.message}`);
+      }
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+  })();
   for (;;) {
     await pool.query(`WITH expired AS (UPDATE jobs SET finished_at=now(), lease_token=NULL, workflow_checkpoint=NULL WHERE finished_at IS NULL AND attempts >= max_attempts AND lease_until < now() RETURNING id, run_id, attempts), recorded AS (UPDATE job_attempts SET status='expired', finished_at=now() FROM expired WHERE job_attempts.job_id=expired.id AND job_attempts.attempt=expired.attempts), logged AS (INSERT INTO run_events (run_id, attempt, kind, message) SELECT run_id, attempts, 'error', 'Worker lease expired after the final attempt.' FROM expired) UPDATE runs SET status='failed', updated_at=now() WHERE id IN (SELECT run_id FROM expired)`);
     const job = await claimJob(pool);

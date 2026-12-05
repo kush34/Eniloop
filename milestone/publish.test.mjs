@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { enableAutoMerge, publish } from './publish.mjs';
+import { autoMergeIssueMatches, enableAutoMerge, publish } from './publish.mjs';
 
 const job = { repository: 'owner/repo', base_sha: 'a'.repeat(40), run_id: '17', issue_number: 5, issue_snapshot: { title: 'Fix it' } };
 const branch = `eniloo/run-17-${'a'.repeat(12)}`;
@@ -49,6 +49,13 @@ test('publishes a task without referring to a GitHub issue', async () => {
   assert.doesNotMatch(body.body, /Fixes #/);
 });
 
+test('unlabelled issues and integration tasks do not request auto-merge', async () => {
+  const request = async () => response(200, { state: 'open', labels: [{ name: 'other' }] });
+  assert.equal(await autoMergeIssueMatches(job, 'token', 'basic', request), false);
+  assert.equal(await autoMergeIssueMatches({ ...job, issue_number: null }, 'token', 'basic', () => assert.fail('No GitHub issue')), false);
+  await assert.rejects(autoMergeIssueMatches(job, 'token', 'basic', async () => response(500, {})), /issue label/);
+});
+
 test('auto-merge requires the current issue label, maintainer access and verified tree', async () => {
   let label = 'basic', permissions = { maintain: true }, tree = 'c'.repeat(40);
   const mutations = [];
@@ -57,7 +64,8 @@ test('auto-merge requires the current issue label, maintainer access and verifie
     if (path.endsWith('/issues/5')) return response(200, { state: 'open', labels: [{ name: label }] });
     if (path.endsWith('/pulls/12')) return response(200, { state: 'open', node_id: 'PR_1', draft: true, head: { sha: 'b'.repeat(40), ref: branch, repo: { full_name: job.repository } }, base: { ref: 'main', repo: { full_name: job.repository } } });
     if (path.includes('/git/commits/')) return response(200, { tree: { sha: tree }, parents: [{ sha: job.base_sha }] });
-    return response(200, { permissions, default_branch: 'main' });
+    if (path.endsWith('/branches/main')) return response(200, { protected: false, commit: { sha: job.base_sha } });
+    return response(200, { permissions, default_branch: 'main', allow_merge_commit: true });
   };
   await enableAutoMerge(job, 'token', url, 'basic', async () => {}, request, undefined, 'c'.repeat(40));
   assert.equal(mutations.length, 2);
@@ -71,20 +79,22 @@ test('auto-merge requires the current issue label, maintainer access and verifie
   assert.equal(mutations.length, 2);
 });
 
-test('clean unprotected pull requests merge only at the verified head', async () => {
-  let protectedBranch = false, mergeCalls = 0;
+test('clean unprotected pull requests merge only at the verified head and base using an enabled merge method', async () => {
+  let protectedBranch = false, mergeCalls = 0, baseSha = job.base_sha;
   const pr = { state: 'open', node_id: 'PR_1', draft: false, mergeable: true, mergeable_state: 'clean', head: { sha: 'b'.repeat(40), ref: branch, repo: { full_name: job.repository } }, base: { ref: 'main', repo: { full_name: job.repository } } };
   const request = async (path, options) => {
     if (path.endsWith('/graphql')) return response(200, { errors: [{ message: 'Pull request Pull request is in clean status' }] });
-    if (path.endsWith('/pulls/12/merge')) { mergeCalls++; assert.equal(JSON.parse(options.body).sha, pr.head.sha); return response(200, { merged: true }); }
+    if (path.endsWith('/pulls/12/merge')) { mergeCalls++; assert.deepEqual(JSON.parse(options.body), { sha: pr.head.sha, merge_method: 'squash' }); return response(200, { merged: true }); }
     if (path.endsWith('/issues/5')) return response(200, { state: 'open', labels: [{ name: 'basic' }] });
     if (path.endsWith('/pulls/12')) return response(200, pr);
     if (path.includes('/git/commits/')) return response(200, { tree: { sha: 'c'.repeat(40) }, parents: [{ sha: job.base_sha }] });
-    if (path.endsWith('/branches/main')) return response(200, { protected: protectedBranch });
-    return response(200, { permissions: { admin: true }, default_branch: 'main' });
+    if (path.endsWith('/branches/main')) return response(200, { protected: protectedBranch, commit: { sha: baseSha } });
+    return response(200, { permissions: { admin: true }, default_branch: 'main', allow_merge_commit: false, allow_squash_merge: true });
   };
   assert.equal(await enableAutoMerge(job, 'token', url, 'basic', async () => {}, request, undefined, 'c'.repeat(40)), 'merged');
   protectedBranch = true;
   await assert.rejects(enableAutoMerge(job, 'token', url, 'basic', async () => {}, request, undefined, 'c'.repeat(40)), /eligible/);
+  protectedBranch = false; baseSha = 'd'.repeat(40);
+  await assert.rejects(enableAutoMerge(job, 'token', url, 'basic', async () => {}, request, undefined, 'c'.repeat(40)), /base branch changed/);
   assert.equal(mergeCalls, 1);
 });
