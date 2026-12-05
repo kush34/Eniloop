@@ -1,0 +1,1 @@
+ALTER TABLE runs ALTER COLUMN issue_number DROP NOT NULL;

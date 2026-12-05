@@ -2,7 +2,7 @@
 export type ThreadTone = 'muted' | 'success' | 'danger';
 export type ThreadGroup = 'attention' | 'working' | 'settled' | 'snoozed';
 export type ThreadState = { label: string; tone: ThreadTone; group: ThreadGroup };
-export type ThreadSummary = ThreadState & { id: string; issue: number; title: string; age: string };
+export type ThreadSummary = ThreadState & { id: string; issue: number | null; title: string; age: string };
 
 export const isPullRequestUrl = (value: string) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(value);
 
@@ -25,5 +25,5 @@ export function threadAge(created: Date, now: number) {
 }
 
 export function matchesThread(thread: ThreadSummary, query: string) {
-  return `${thread.title} #${thread.issue} run #${thread.id} ${thread.label}`.toLowerCase().includes(query.trim().toLowerCase());
+  return `${thread.title} ${thread.issue === null ? '' : `#${thread.issue}`} run #${thread.id} ${thread.label}`.toLowerCase().includes(query.trim().toLowerCase());
 }

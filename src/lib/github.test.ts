@@ -1,7 +1,17 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import pg from 'pg';
-import { equal, getSession, putSession, deleteSession, reviewFeedback } from './github.ts';
+import { equal, feedbackPullHead, getSession, putSession, deleteSession, reviewFeedback } from './github.ts';
+
+test('feedback pins the reviewed PR head and rejects a head from another repository', async t => {
+  const repo = { id: 7, name: 'example/project', installation: 3 };
+  let headRepo = 7;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ number: 12, base: { repo: { id: 7 } }, head: { repo: { id: headRepo }, sha: 'a'.repeat(40) } }));
+  assert.equal(await feedbackPullHead(repo, 'https://github.com/example/project/pull/12', 'token'), 'a'.repeat(40));
+  headRepo = 8;
+  await assert.rejects(feedbackPullHead(repo, 'https://github.com/example/project/pull/12', 'token'), /unavailable/);
+  await assert.rejects(feedbackPullHead(repo, 'https://github.com/other/project/pull/12', 'token'), /Invalid source/);
+});
 
 test('encrypted sessions survive reads, expire, and can be revoked', async (t) => {
   process.env.CREDENTIAL_ENCRYPTION_KEY = 'ab'.repeat(32);
@@ -30,9 +40,9 @@ test('review feedback resolves GitHub links to bounded text from the connected p
     const request = new URL(input);
     assert.equal(request.origin, 'https://api.github.com');
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer test-token');
-    const inline = { body: 'Add a test for an empty input.', path: 'src/example.ts', line: 7 };
+    const inline = { body: 'Add a test for an empty input.', path: 'src/example.ts', line: 7, commit_id: 'b'.repeat(40), original_commit_id: 'c'.repeat(40) };
     switch (request.pathname) {
-      case `${api}/pulls/12/reviews/15`: return Response.json({ body: 'Cover empty inputs.' });
+      case `${api}/pulls/12/reviews/15`: return Response.json({ body: 'Cover empty inputs.', commit_id: 'a'.repeat(40) });
       case `${api}/pulls/12/reviews/15/comments`: return Response.json([inline]);
       case `${api}/pulls/comments/16`: return Response.json({ ...inline, pull_request_url: `https://api.github.com${api}/pulls/12` });
       case `${api}/issues/comments/17`: return Response.json({ body: 'a'.repeat(900), issue_url: `https://api.github.com${api}/issues/12` });
@@ -48,10 +58,40 @@ test('review feedback resolves GitHub links to bounded text from the connected p
   assert.equal(call.mock.callCount(), 0);
   assert.deepEqual(await reviewFeedback(repo, `Address [this review](${url}#pullrequestreview-15).`, 'test-token'), {
     url: `${url}#pullrequestreview-15`,
+    pull: url,
+    commit: 'a'.repeat(40),
     excerpts: [{ body: 'Cover empty inputs.' }, { body: 'Add a test for an empty input.', path: 'src/example.ts', line: 7 }]
   });
-  assert.equal((await reviewFeedback(repo, `${url}/files#discussion_r16`, 'test-token'))?.excerpts[0].path, 'src/example.ts');
-  assert.equal((await reviewFeedback(repo, `${url}#issuecomment-17`, 'test-token'))?.excerpts[0].body.length, 800);
+  const inlineFeedback = await reviewFeedback(repo, `${url}/files#discussion_r16`, 'test-token');
+  assert.equal(inlineFeedback?.excerpts[0].path, 'src/example.ts');
+  assert.equal(inlineFeedback?.commit, 'c'.repeat(40));
+  const conversation = await reviewFeedback(repo, `${url}#issuecomment-17`, 'test-token');
+  assert.equal(conversation?.excerpts[0].body.length, 800);
+  assert.equal(conversation?.commit, 'unknown');
   await assert.rejects(reviewFeedback(repo, `${url}#issuecomment-18`, 'test-token'), /different pull request/);
-  assert.equal((await reviewFeedback(repo, url, 'test-token'))?.excerpts.length, 3);
+  const whole = await reviewFeedback(repo, url, 'test-token');
+  assert.equal(whole?.excerpts.length, 3);
+  assert.equal(whole?.commit, 'unknown');
+});
+
+test('bug report links resolve to issue text with an unknown commit', async t => {
+  const repo = { id: 7, name: 'example/project', installation: 3 };
+  const issue = 'https://github.com/example/project/issues/20';
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const path = new URL(input).pathname.replace('/repos/example/project', '');
+    if (path === '/issues/20') return Response.json({ body: 'Crash on empty input.' });
+    if (path === '/issues/20/comments') return Response.json([{ body: 'Still happens.' }]);
+    if (path === '/issues/comments/21') return Response.json({ body: 'Seen on main.', issue_url: 'https://api.github.com/repos/example/project/issues/20' });
+    if (path === '/issues/comments/22') return Response.json({ body: 'Other issue.', issue_url: 'https://api.github.com/repos/example/project/issues/9' });
+    assert.fail(`Unexpected GitHub path ${path}`);
+  });
+  assert.deepEqual(await reviewFeedback(repo, `Bug: ${issue}`, 'test-token'), {
+    url: issue, commit: 'unknown', excerpts: [{ body: 'Crash on empty input.' }, { body: 'Still happens.' }]
+  });
+  assert.deepEqual(await reviewFeedback(repo, `${issue}#issuecomment-21`, 'test-token'), {
+    url: `${issue}#issuecomment-21`, commit: 'unknown', excerpts: [{ body: 'Seen on main.' }]
+  });
+  await assert.rejects(reviewFeedback(repo, `${issue}#issuecomment-22`, 'test-token'), /different issue/);
+  await assert.rejects(reviewFeedback(repo, `${issue}#discussion_r16`, 'test-token'), /Unsupported issue link/);
+  await assert.rejects(reviewFeedback(repo, 'https://github.com/elsewhere/project/issues/20', 'test-token'), /connected repository/);
 });

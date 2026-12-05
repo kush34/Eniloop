@@ -1,0 +1,96 @@
+import { test } from 'node:test';
+import { strict as assert } from 'node:assert';
+import type { ChatMessage } from '@superlinked/sie-sdk';
+import { runAgent, type ChatReply, type ChatRequest } from './agent.ts';
+import { checkout, WORKSPACE } from './checkout.ts';
+import type { CommandSandbox, FileSandbox } from './shared.ts';
+import type { StepOutput } from './workflows.ts';
+process.env.SIE_CODE_MODEL = 'test/code-model';
+
+const idle: CommandSandbox & FileSandbox = {
+  commands: { run: async () => { throw new Error('No commands expected.'); } },
+  files: { write: async () => { throw new Error('No files expected.'); }, read: async () => { throw new Error('No files expected.'); } }
+};
+const stop = (content: string): ChatReply => ({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content } }] });
+const shell = (args: string): ChatReply => ({ choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: '1', type: 'function', function: { name: 'shell', arguments: args } }] } }] });
+const text = (message: ChatMessage | undefined): string => typeof message?.content === 'string' ? message.content : '';
+
+test('checkout rejects invalid repository and commit before executing Git', async () => {
+  await assert.rejects(checkout(idle, '../bad', 'a'.repeat(40), 'token'), /Invalid repository/);
+  await assert.rejects(checkout(idle, 'owner/repo', 'bad', 'token'), /Invalid repository/);
+});
+
+test('agent executes sandbox commands and returns the model result', async () => {
+  let calls = 0;
+  const client = { chatCompletions: async ({ messages, model }: ChatRequest) => {
+    assert.equal(model, 'test/code-model');
+    if (calls++ === 0) return shell('{"command":"npm test"}');
+    assert.match(text(messages.at(-1)), /passed/);
+    return stop('Fixed; tests passed.');
+  } };
+  const sandbox: CommandSandbox = { commands: { run: async (cmd, opts) => { assert.equal(cmd, 'npm test'); assert.equal(opts?.cwd, WORKSPACE); return { exitCode: 0, stdout: 'passed' }; } } };
+  const notices: string[] = [];
+  assert.equal(await runAgent(client, sandbox, { title: 'Fix' }, message => notices.push(message)), 'Fixed; tests passed.');
+  assert.deepEqual(notices, []);
+});
+
+test('agent rejects malformed tool calls before execution', async () => {
+  const client = { chatCompletions: async () => shell('{"command":42}') };
+  await assert.rejects(runAgent(client, idle, {}), /invalid shell arguments/);
+});
+
+test('agent shortens prior tool output and retries when the model context fills', async () => {
+  let calls = 0;
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => {
+    calls++;
+    if (calls === 1) return shell('{"command":"cat file"}');
+    if (calls === 2) throw new Error('prompt_tokens (6149) + max_new_tokens (2048) exceeds context_length (8192)');
+    assert.match(text(messages.at(-1)), /shortened/);
+    assert.equal(messages[1].role, 'user');
+    return stop('Done.');
+  } };
+  const notices: string[] = [];
+  const sandbox: CommandSandbox = { commands: { run: async () => ({ exitCode: 0, stdout: 'x'.repeat(4000) }) } };
+  assert.equal(await runAgent(client, sandbox, { title: 'Fix' }, message => notices.push(message)), 'Done.');
+  assert.ok(notices.some(message => message.includes('Reduced earlier agent context')));
+  assert.equal(calls, 3);
+});
+
+test('agent uses the model selected for the run', async () => {
+  let used = '';
+  const client = { chatCompletions: async (request: ChatRequest) => { used = request.model; return stop('Done'); } };
+  await runAgent(client, idle, { title: 'Test' }, async () => {}, 'test/selected');
+  assert.equal(used, 'test/selected');
+});
+
+test('agent receives bounded workflow results as data alongside the issue', async () => {
+  const issue = { title: 'Fix broken check' };
+  const upstream: StepOutput[] = [{ stepId: 'verify', stepName: 'Verify', type: 'check', exitCode: 1, passed: false, excerpt: 'Example log text' }];
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => {
+    assert.equal(messages[1].role, 'user');
+    assert.deepEqual(JSON.parse(text(messages[1])), { issue, upstream });
+    assert.doesNotMatch(text(messages[0]), /Example log text/);
+    return stop('Check triaged.');
+  } };
+  await runAgent(client, idle, issue, async () => {}, 'test/model', { name: 'Triage', config: 'Review verification.' }, upstream);
+});
+
+test('agent asks for a regression test and manifest only when the run has feedback', async () => {
+  const prompts: string[] = [];
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => { prompts.push(text(messages[0])); return stop('Done.'); } };
+  await runAgent(client, idle, { title: 'Fix' });
+  await runAgent(client, idle, { title: 'Fix', _eniloo_feedback: { run: '1', notes: 'Crashes on empty input', source_url: 'unknown', commit: 'unknown' } });
+  assert.doesNotMatch(prompts[0], /regression test/);
+  assert.match(prompts[1], /regression test/);
+  assert.match(prompts[1], /\/tmp\/eniloo-proposal\.json/);
+});
+
+test('requester instructions sent with an issue reach the agent', async () => {
+  const sent: ChatRequest['messages'][] = [];
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => { sent.push(messages); return stop('Done.'); } };
+  await runAgent(client, idle, { title: 'Fix' });
+  await runAgent(client, idle, { title: 'Fix', _eniloo_prompt: 'Add unit tests for the parser.' });
+  assert.doesNotMatch(text(sent[0][0]), /_eniloo_prompt/);
+  assert.match(text(sent[1][0]), /issue\._eniloo_prompt/);
+  assert.match(text(sent[1][1]), /Add unit tests for the parser\./);
+});

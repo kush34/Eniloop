@@ -4,7 +4,7 @@ CREATE TABLE runs (
   request_key text NOT NULL UNIQUE,
   requester text NOT NULL,
   repository text NOT NULL CHECK (repository ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'),
-  issue_number integer NOT NULL CHECK (issue_number > 0),
+  issue_number integer CHECK (issue_number > 0),
   issue_snapshot jsonb NOT NULL,
   base_sha text NOT NULL CHECK (base_sha ~ '^[0-9a-f]{40}$'),
   status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'inspecting', 'awaiting_approval', 'completed', 'failed', 'stopped')),
@@ -37,8 +37,37 @@ CREATE TABLE run_events (
   message text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Versioned rule (and, for bugs, regression test) proposals made by the agent for feedback runs. Rows are insert-only.
+CREATE TABLE regression_proposals (
+  run_id bigint NOT NULL REFERENCES runs(id),
+  version integer NOT NULL CHECK (version > 0),
+  rule_title text NOT NULL CHECK (btrim(rule_title) <> ''),
+  rule_instructions text NOT NULL CHECK (btrim(rule_instructions) <> ''),
+  -- The test is optional: a proposal without one is rule-only. The three fields are set together.
+  test_path text,
+  test_code text,
+  test_command text,
+  expected_failure text,
+  rationale text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (run_id, version),
+  CONSTRAINT proposal_test_fields CHECK ((test_path IS NULL) = (test_code IS NULL) AND (test_path IS NULL) = (test_command IS NULL))
+);
 CREATE INDEX jobs_pending ON jobs (id) WHERE finished_at IS NULL;
 CREATE INDEX run_events_run ON run_events (run_id, id);
+
+-- Durable GitHub webhook inbox; processing can continue after the HTTP response.
+CREATE TABLE github_deliveries (
+  delivery_id uuid PRIMARY KEY,
+  payload jsonb NOT NULL,
+  attempts integer NOT NULL DEFAULT 0,
+  available_at timestamptz NOT NULL DEFAULT now(),
+  lease_token uuid,
+  lease_until timestamptz,
+  completed_at timestamptz,
+  last_error text
+);
+CREATE INDEX github_deliveries_pending ON github_deliveries (available_at) WHERE completed_at IS NULL;
 
 -- One selected repository per GitHub user. Credentials are AES-256-GCM encrypted by the application.
 CREATE TABLE repository_connections (
@@ -73,7 +102,7 @@ CREATE TABLE approved_rules (
   approved_at timestamptz NOT NULL,
   enabled boolean NOT NULL DEFAULT false,
   activation_revision integer NOT NULL DEFAULT 0 CHECK (activation_revision >= 0),
-  CONSTRAINT rule_replay_pair CHECK ((source_run_id IS NULL) = (replay_summary IS NULL)),
+  CONSTRAINT rule_replay_pair CHECK (source_run_id IS NOT NULL OR replay_summary IS NULL),
   UNIQUE (repository_id, rule_key, version)
 );
 
@@ -85,6 +114,76 @@ CREATE TABLE rule_activation_events (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (rule_id, revision)
 );
+
+-- Replay requests are a lease queue for the worker; results are insert-only.
+CREATE TABLE proposal_replay_requests (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_id bigint NOT NULL,
+  version integer NOT NULL,
+  requested_by text NOT NULL CHECK (btrim(requested_by) <> ''),
+  requested_at timestamptz NOT NULL DEFAULT now(),
+  attempts integer NOT NULL DEFAULT 0,
+  available_at timestamptz NOT NULL DEFAULT now(),
+  lease_token uuid,
+  lease_until timestamptz,
+  completed_at timestamptz,
+  last_error text,
+  FOREIGN KEY (run_id, version) REFERENCES regression_proposals(run_id, version)
+);
+CREATE UNIQUE INDEX proposal_replay_requests_open ON proposal_replay_requests (run_id, version) WHERE completed_at IS NULL;
+CREATE INDEX proposal_replay_requests_pending ON proposal_replay_requests (available_at) WHERE completed_at IS NULL;
+
+-- One row per finished replay of one proposal version. buggy_ref/fixed_ref identify the commits
+-- (and recorded patches) used, so the app can tell at read time whether they would still be chosen.
+CREATE TABLE proposal_replays (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_id bigint NOT NULL,
+  version integer NOT NULL,
+  result text NOT NULL CHECK (result IN ('reproduced', 'not_reproduced', 'still_failing', 'setup_failed', 'inconclusive')),
+  buggy_ref text,
+  fixed_ref text,
+  requested_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (run_id, version) REFERENCES regression_proposals(run_id, version)
+);
+CREATE INDEX proposal_replays_latest ON proposal_replays (run_id, version, id DESC);
+CREATE TABLE proposal_replay_cases (
+  replay_id bigint NOT NULL REFERENCES proposal_replays(id),
+  case_name text NOT NULL CHECK (case_name IN ('buggy', 'fixed')),
+  result text NOT NULL CHECK (result IN ('passed', 'failed', 'setup_failed', 'inconclusive')),
+  command text NOT NULL,
+  commit_sha text,
+  exit_code integer,
+  output text NOT NULL DEFAULT '',
+  started_at timestamptz NOT NULL,
+  finished_at timestamptz NOT NULL,
+  PRIMARY KEY (replay_id, case_name)
+);
+
+-- One decision per proposal version. Rows are insert-only. Approval of a version that has a test
+-- is refused here unless its newest replay was reproduced (the app also checks the replay is current).
+CREATE TABLE proposal_decisions (
+  run_id bigint NOT NULL,
+  version integer NOT NULL,
+  decision text NOT NULL CHECK (decision IN ('approved', 'rejected')),
+  decided_by text NOT NULL CHECK (btrim(decided_by) <> ''),
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  reason text CHECK (btrim(reason) <> ''),
+  rule_id uuid REFERENCES approved_rules(id),
+  PRIMARY KEY (run_id, version),
+  FOREIGN KEY (run_id, version) REFERENCES regression_proposals(run_id, version),
+  CONSTRAINT proposal_decision_shape CHECK ((decision = 'approved') = (rule_id IS NOT NULL) AND (decision = 'approved' OR reason IS NOT NULL))
+);
+CREATE OR REPLACE FUNCTION proposal_decision_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.decision = 'approved'
+    AND EXISTS (SELECT 1 FROM regression_proposals p WHERE p.run_id = NEW.run_id AND p.version = NEW.version AND p.test_path IS NOT NULL)
+    AND COALESCE((SELECT r.result FROM proposal_replays r WHERE r.run_id = NEW.run_id AND r.version = NEW.version ORDER BY r.id DESC LIMIT 1), '') <> 'reproduced' THEN
+    RAISE EXCEPTION 'A proposal with a test needs a reproduced replay before approval.' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER proposal_decision_guard BEFORE INSERT ON proposal_decisions FOR EACH ROW EXECUTE FUNCTION proposal_decision_guard();
 
 -- Immutable versions of each user's reusable workflow definitions.
 CREATE TABLE workflow_versions (
