@@ -53,13 +53,13 @@ function Navigation({ activeTab, mobile = false }: { activeTab: string; mobile?:
   return <nav className={mobile ? 'mobile-nav' : undefined} aria-label="Workspace">{tabs.map(name => <Link key={name} href={`/?tab=${name.toLowerCase()}`} aria-current={activeTab === name ? 'page' : undefined} title={name}><Icon name={name}/><span>{name}</span></Link>)}</nav>;
 }
 export function Sidebar({ activeTab }: { activeTab: string }) {
-  return <aside id="main-sidebar"><div className="logo" aria-label="EniLoo"><svg viewBox="0 0 673 306" role="img" aria-hidden="true"><path fill="currentColor" d="M132 0h104l92 95-50 51-94-95-93 99 98 109L433 0h107l133 150-130 156H429l-84-84 52-55 91 91 94-108-94-98L247 306H130L0 150z"/></svg></div><p>Workspace</p><Navigation activeTab={activeTab}/></aside>;
+  return <aside id="main-sidebar"><div className="logo" aria-label="EniLoo"><span aria-hidden="true">E</span></div><p>Workspace</p><Navigation activeTab={activeTab}/></aside>;
 }
-export function WorkspaceHeader({ activeTab }: { activeTab: string }) {
+export function WorkspaceHeader({ activeTab, detail }: { activeTab: string; detail?: string }) {
   const { mode, setMode } = useContext(SidebarContext);
   const next = modes[(modes.indexOf(mode) + 1) % modes.length];
   const label = `Sidebar: ${mode}. Switch to ${next} (Ctrl+B)`;
-  return <><header><button type="button" className="sidebar-toggle" onClick={() => setMode(next)} aria-label={label} title={label} aria-controls="main-sidebar"><Icon name="Toggle"/></button>EniLoo <span> / {activeTab}</span></header><Navigation activeTab={activeTab} mobile/></>;
+  return <><header><button type="button" className="sidebar-toggle" onClick={() => setMode(next)} aria-label={label} title={label} aria-controls="main-sidebar"><Icon name="Toggle"/></button><Link href="/?tab=home" className="crumb-root">EniLoo</Link><span className="crumb">/</span>{detail ? <><Link href={`/?tab=${activeTab.toLowerCase()}`} className="crumb-link">{activeTab}</Link><span className="crumb">/</span><span className="crumb-current">{detail}</span></> : <span className="crumb-current">{activeTab}</span>}</header><Navigation activeTab={activeTab} mobile/></>;
 }
 export function SidebarSettings() {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);

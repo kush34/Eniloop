@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { cookies } from 'next/headers';
 import { Suspense, type ReactNode } from 'react';
 import { getConnection } from '../lib/connections';
-import { config, getSession, openIssues, random, repositories, type Repository, type Session } from '../lib/github';
+import { config, getSession, issueSummary, openIssues, random, repositories, type Repository, type Session } from '../lib/github';
 import { getRuns } from '../lib/runs';
 import { isPullRequestUrl, threadAge, threadState } from '../lib/threads';
 import { CompletionNotifications } from './completion-notifications';
@@ -31,8 +31,8 @@ function Layout({ panel, children }: { panel: ReactNode; children: ReactNode }) 
   return <div className="home-layout">{panel}<ThreadContent>{children}</ThreadContent></div>;
 }
 
-function Intro({ children }: { children: ReactNode }) {
-  return <div className="home-compose"><h1>What are we working on?</h1>{children}</div>;
+function Intro({ children, description }: { children: ReactNode; description?: string }) {
+  return <div className="home-compose"><h1>What are we working on?</h1>{description && <p className="home-lede">{description}</p>}{children}</div>;
 }
 
 export function HomeSkeleton() {
@@ -68,11 +68,11 @@ function RunConversation({ run }: { run: Run }) {
   </div>;
 }
 
-async function ThreadComposer({ repository, repositories: availableRepos, token, csrf, issue }: { repository: Repository; repositories: Repository[]; token: string; csrf: string; issue: number | null }) {
+async function ThreadComposer({ repository, repositories: availableRepos, token, csrf, issue, counts }: { counts: Record<number, number>; repository: Repository; repositories: Repository[]; token: string; csrf: string; issue: number | null }) {
   const [issues, models] = await Promise.allSettled([openIssues(repository, token), availableModels()]);
   const open = issues.status === 'fulfilled' ? issues.value : [];
   return <div className="thread-steer"><p>Start another run</p>
-    <Composer models={models.status === 'fulfilled' ? models.value : []} defaultModel={process.env.SIE_CODE_MODEL?.trim() ?? ''} csrf={csrf} repository={repository} repositories={availableRepos.map(({ id, name }) => ({ id, name }))} requestKey={random()} issues={open.map(({ number, title }) => ({ number, title }))} defaultIssue={open.some(item => item.number === issue) ? String(issue) : undefined}/>
+    <Composer models={models.status === 'fulfilled' ? models.value : []} defaultModel={process.env.SIE_CODE_MODEL?.trim() ?? ''} csrf={csrf} repository={repository} repositories={availableRepos.map(({ id, name }) => ({ id, name }))} requestKey={random()} issues={open.map(item => issueSummary(item, counts[item.number] ?? 0))} defaultIssue={open.some(item => item.number === issue) ? String(issue) : undefined}/>
     {issues.status === 'rejected' && <p className="notice" role="alert">Unable to load issues. Check repository access and try again.</p>}
   </div>;
 }
@@ -115,6 +115,8 @@ export async function HomeView({ runId, queued, startError, issue }: Props) {
   const runsFailed = runsResult.status === 'rejected';
   const now = Date.now();
   const threads = runs.map(run => ({ ...threadState(run), id: run.id, issue: run.issue_number, title: run.title || 'Task', age: threadAge(new Date(run.created_at), now) }));
+  const counts: Record<number, number> = {};
+  for (const run of runs) if (run.issue_number !== null) counts[run.issue_number] = (counts[run.issue_number] ?? 0) + 1;
   const current = runs.find(run => run.id === runId);
   const notifications = <CompletionNotifications scope={`${session.userId}:${selected.id}`} runs={runs.map(run => ({ id: run.id, status: run.status, title: run.title || 'Task' }))}/>;
   const panel = <ThreadPanel threads={threads} repository={selected.name} activeId={current?.id} scope={`${session.userId}:${selected.id}`} message={runsFailed ? 'Unable to load threads.' : undefined}>
@@ -122,16 +124,15 @@ export async function HomeView({ runId, queued, startError, issue }: Props) {
   </ThreadPanel>;
 
   if (runId) return <Layout panel={panel}>{notifications}
-    {current ? <Thread key={current.id} threadKey={`${session.userId}:${selected.id}:${current.id}`} run={current} csrf={session.csrf} repository={selected.name} queued={queued === current.id} composer={session.csrf && <Suspense fallback={<p role="status">Loading composer…</p>}><ThreadComposer repository={selected} repositories={availableRepos} token={session.token} csrf={session.csrf} issue={current.issue_number}/></Suspense>}/>
+    {current ? <Thread key={current.id} threadKey={`${session.userId}:${selected.id}:${current.id}`} run={current} csrf={session.csrf} repository={selected.name} queued={queued === current.id} composer={session.csrf && <Suspense fallback={<p role="status">Loading composer…</p>}><ThreadComposer counts={counts} repository={selected} repositories={availableRepos} token={session.token} csrf={session.csrf} issue={current.issue_number}/></Suspense>}/>
       : runsFailed ? <div className="thread-chat"><p className="notice" role="alert">Unable to load this thread.</p><p><a href={here}>Retry</a></p></div>
         : <div className="thread-chat"><h1>Thread not found</h1><p>This run is not part of your connected repository. Choose a thread from the list.</p><p><Link href="/?tab=home">New thread</Link></p></div>}
   </Layout>;
 
   const failure = startError && Object.hasOwn(startErrors, startError) ? startErrors[startError] : undefined;
-  return <Layout panel={panel}>{notifications}<Intro>
-    <p>Start a thread from an open issue, or pick one from the list.</p>
+  return <Layout panel={panel}>{notifications}<Intro description="Pick an open GitHub issue and tell the agent what to do.">
     {failure && <p className="notice" role="alert">{failure}</p>}
-    <Composer models={modelsResult.status === 'fulfilled' ? modelsResult.value : []} defaultModel={process.env.SIE_CODE_MODEL?.trim() ?? ''} csrf={session.csrf ?? ''} repository={selected} repositories={availableRepos.map(({ id, name }) => ({ id, name }))} requestKey={random()} issues={issuesResult.status === 'fulfilled' ? issuesResult.value.map(({ number, title }) => ({ number, title })) : []} defaultIssue={issue}/>
+    <Composer models={modelsResult.status === 'fulfilled' ? modelsResult.value : []} defaultModel={process.env.SIE_CODE_MODEL?.trim() ?? ''} csrf={session.csrf ?? ''} repository={selected} repositories={availableRepos.map(({ id, name }) => ({ id, name }))} requestKey={random()} issues={issuesResult.status === 'fulfilled' ? issuesResult.value.map(item => issueSummary(item, counts[item.number] ?? 0)) : []} defaultIssue={issue}/>
     {issuesResult.status === 'rejected' ? <p className="notice" role="alert">Unable to load issues. Check repository access and try again.</p> : !issuesResult.value.length && <p className="notice">No open issues found in the first 100 open items of {selected.name}.</p>}
   </Intro></Layout>;
 }
