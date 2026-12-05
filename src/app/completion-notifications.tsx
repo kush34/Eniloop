@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { showSuccessToast } from '../components/toast';
+import { SettingsGroup, SettingsRow, Toggle } from '../components/ui';
 
 const key = 'eniloo-completion-settings';
 type Settings = { toast: boolean; sound: boolean };
@@ -56,17 +57,9 @@ export function NotificationSettings() {
       if (next.sound) playSound();
     }
   }
-  return <section className="settings-section">
-    <div className="settings-heading"><h2>Notifications</h2></div>
-    <p className="settings-details">While Home is open, notify me when a thread completes.</p>
-    <label className="settings-row">
-      <span>Show completion toast</span>
-      <input type="checkbox" role="switch" className="setting-switch" checked={settings.toast} onChange={event => update('toast', event.target.checked)}/>
-    </label>
-    <label className="settings-row">
-      <span>Play completion sound</span>
-      <input type="checkbox" role="switch" className="setting-switch" checked={settings.sound} onChange={event => update('sound', event.target.checked)}/>
-    </label>
-    {error && <p className="settings-details" role="alert">{error}</p>}
-  </section>;
+  return <SettingsGroup title="Notifications" description="When a thread finishes while Home is open.">
+    <SettingsRow label="Show a toast" description="A small message in the corner with a link to the run." htmlFor="notify-toast"><Toggle id="notify-toast" label="Show completion toast" checked={settings.toast} onChange={event => update('toast', event.target.checked)}/></SettingsRow>
+    <SettingsRow label="Play a sound" description="A short chime, even when the tab is in the background." htmlFor="notify-sound"><Toggle id="notify-sound" label="Play completion sound" checked={settings.sound} onChange={event => update('sound', event.target.checked)}/></SettingsRow>
+    {error && <p className="settings-error" role="alert">{error}</p>}
+  </SettingsGroup>;
 }

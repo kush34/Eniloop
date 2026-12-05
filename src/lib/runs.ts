@@ -31,6 +31,12 @@ export async function enqueueRun(userId: string, repo: Repository, issue: { numb
   } finally { client.release(); }
 }
 
+/** Ids of the user's runs that need them (failed or awaiting approval); settle and snooze are applied in the browser. */
+export async function attentionRunIds(userId: string, repository: string) {
+  const result = await pool.query<{ id: string }>("SELECT id::text FROM runs WHERE requester=$1 AND repository=$2 AND status IN ('failed','awaiting_approval')", [userId, repository]);
+  return result.rows.map(row => row.id);
+}
+
 export async function getRuns(userId: string, repository: string, review?: { id: string; repositoryId: number }) {
   const result = await pool.query(`SELECT r.id::text, r.requester, r.issue_number, r.issue_snapshot->>'title' AS title, r.issue_snapshot->>'body' AS issue_body, r.issue_snapshot->>'_eniloo_prompt' AS prompt, r.status, r.created_at,
     r.issue_snapshot->'_eniloo_workflow' AS workflow,

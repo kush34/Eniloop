@@ -97,3 +97,32 @@ export function ProviderLogo({ name }: { name: string }) {
   return match[2] ? <span className="ui-provider ui-provider-mono" style={{ maskImage: `url(${url})`, WebkitMaskImage: `url(${url})` }} aria-hidden="true"/>
     : <span className="ui-provider ui-provider-img" style={{ backgroundImage: `url(${url})` }} aria-hidden="true"/>;
 }
+
+export function SettingsGroup({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+  return <section className="ui-settings-group"><div><h2>{title}</h2>{description && <p>{description}</p>}</div><div className="ui-settings-card">{children}</div></section>;
+}
+
+export function SettingsRow({ label, description, children, htmlFor, labelId }: { label: ReactNode; description?: ReactNode; children: ReactNode; htmlFor?: string; labelId?: string }) {
+  const Tag = htmlFor === undefined ? 'div' : 'label';
+  return <Tag className="ui-settings-row" {...(htmlFor ? { htmlFor } : {})}><div><div className="ui-settings-label" id={labelId}>{label}</div>{description && <div className="ui-settings-desc">{description}</div>}</div><div className="ui-settings-control">{children}</div></Tag>;
+}
+
+export function Segmented<T extends string>({ items, value, onChange, label }: { label: string; value: T; onChange: (value: T) => void; items: { id: T; label: string }[] }) {
+  return <div className="ui-segmented" role="radiogroup" aria-label={label}>{items.map(item => <button key={item.id} type="button" role="radio" aria-checked={value === item.id} onClick={() => onChange(item.id)}>{item.label}</button>)}</div>;
+}
+
+export function Kbd({ children }: { children: ReactNode }) {
+  return <kbd className="ui-kbd">{children}</kbd>;
+}
+
+/** The EniLoop mark, filled from the --logo theme token. */
+export function BrandLogo({ height = 16 }: { height?: number }) {
+  return <svg className="ui-logo" viewBox="0 0 673 306" height={height} width={height * 673 / 306} role="img" aria-label="EniLoop"><path d="M132 0h104l92 95-50 51-94-95-93 99 98 109L433 0h107l133 150-130 156H429l-84-84 52-55 91 91 94-108-94-98L247 306H130L0 150z"/></svg>;
+}
+
+/** A connector logo from public/connectors/<slug>.svg. Mono logos take the text color. */
+export function BrandMark({ slug, mono = false, size = 20 }: { slug: string; mono?: boolean; size?: number }) {
+  const url = `/connectors/${slug}.svg`;
+  return mono ? <span className="ui-brand ui-brand-mono" style={{ width: size, height: size, maskImage: `url(${url})`, WebkitMaskImage: `url(${url})` }} aria-hidden="true"/>
+    : <span className="ui-brand" style={{ width: size, height: size, backgroundImage: `url(${url})` }} aria-hidden="true"/>;
+}
