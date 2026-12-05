@@ -2,8 +2,61 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import pg from 'pg';
 import { snapshotIssue } from './github.ts';
-import { enqueueRun, scheduleQueuedRun, stopRun } from './runs.ts';
+import { enqueueRun, getThreadRun, retryRun, scheduleQueuedRun, stopRun } from './runs.ts';
+import { claimJob, finish } from '../../milestone/worker.ts';
 import { randomUUID } from 'node:crypto';
+
+test('retry adds one clean attempt to the same failed run and rejects duplicate or stale requests', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  if (process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL) throw new Error('The test and application database must match.');
+  const pool = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  const owner = randomUUID(), sha = 'a'.repeat(40);
+  const repo = { id: 7, name: 'test/repo', installation: 3 };
+  const snapshot = { _eniloo_repository_id: repo.id, title: 'Fix README', _eniloo_prompt: 'Update the header' };
+  let id: string | undefined;
+  try {
+    const run = await pool.query(`INSERT INTO runs (request_key, requester, repository, issue_snapshot, base_sha, status)
+      VALUES ($1,$1,$2,$3,$4,'failed') RETURNING id::text`, [owner, repo.name, snapshot, sha]);
+    const runId = id = run.rows[0].id;
+    const job = await pool.query(`INSERT INTO jobs (run_id, attempts, max_attempts, finished_at, workflow_checkpoint)
+      VALUES ($1,1,3,now(),'{"patch":"old changes"}') RETURNING id`, [runId]);
+    await pool.query("INSERT INTO job_attempts (job_id,attempt,status,finished_at) VALUES ($1,1,'failed',now())", [job.rows[0].id]);
+    await pool.query("INSERT INTO run_events (run_id,attempt,kind,message) VALUES ($1,1,'error','Checkout failed.')", [runId]);
+    assert.equal((await getThreadRun(owner, repo, runId)).retry_attempt, 1);
+    assert.equal(await retryRun('another-user', runId, 1), false);
+    const retries = await Promise.all([retryRun(owner, runId, 1), retryRun(owner, runId, 1)]);
+    assert.equal(retries.filter(Boolean).length, 1);
+    const queued = await getThreadRun(owner, repo, runId);
+    assert.equal(queued.status, 'queued');
+    assert.equal(queued.retry_attempt, null);
+    assert.equal(queued.events[0].message, 'Checkout failed.');
+
+    const claimed = await claimJob(pool, runId);
+    assert.ok(claimed);
+    assert.equal(claimed.id, job.rows[0].id);
+    const budget = await pool.query('SELECT attempts, max_attempts FROM jobs WHERE id=$1', [claimed.id]);
+    assert.deepEqual(budget.rows[0], { attempts: 2, max_attempts: 2 });
+    assert.equal(claimed.base_sha, sha);
+    assert.deepEqual(claimed.issue_snapshot, snapshot);
+    assert.equal(claimed.workflow_checkpoint, null);
+    assert.equal(await claimJob(pool, runId), undefined);
+    await finish(pool, claimed, 'failed');
+    assert.equal((await getThreadRun(owner, repo, runId)).retry_attempt, 2);
+    assert.equal(await retryRun(owner, runId, 1), false);
+    assert.equal(await retryRun(owner, runId, 2), true);
+    const next = await claimJob(pool, runId);
+    assert.ok(next);
+    await finish(pool, next, 'completed');
+    assert.equal(await retryRun(owner, runId, 3), false);
+  } finally {
+    if (id) {
+      await pool.query('DELETE FROM run_events WHERE run_id=$1', [id]);
+      await pool.query('DELETE FROM job_attempts WHERE job_id IN (SELECT id FROM jobs WHERE run_id=$1)', [id]);
+      await pool.query('DELETE FROM jobs WHERE run_id=$1', [id]);
+      await pool.query('DELETE FROM runs WHERE id=$1', [id]);
+    }
+    await pool.end();
+  }
+});
 
 test('stop revokes a run lease only for its owner and prevents retry', { skip: !process.env.TEST_DATABASE_URL }, async () => {
   if (process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL) throw new Error('The test and application database must match.');

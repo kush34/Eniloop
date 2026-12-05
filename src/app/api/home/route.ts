@@ -45,8 +45,8 @@ async function threadDetail(userId: string, repository: Repository, id: string, 
   }
   const run = await getThreadRun(userId, repository, id);
   if (!run) return null;
-  const { title, issue_number, issue_body, prompt, status, workflow, model, events } = run;
-  return { kind: 'run', run: { id, title, issue_number, issue_body, prompt, status, workflow, model, events }, messages: await threadMessages({ run: id }).catch(error => {
+  const { title, issue_number, issue_body, prompt, status, workflow, model, events, retry_attempt } = run;
+  return { kind: 'run', run: { id, title, issue_number, issue_body, prompt, status, workflow, model, events, retry_attempt }, messages: await threadMessages({ run: id }).catch(error => {
     if (error?.code === '42P01') return [];
     throw error;
   }) };

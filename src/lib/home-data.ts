@@ -3,7 +3,7 @@ import type { getThreadRun } from './runs';
 import type { Chat, ThreadMessage } from './thread-chat';
 import type { ThreadSummary } from './threads';
 
-export type HomeRun = Pick<Awaited<ReturnType<typeof getThreadRun>>, 'id' | 'title' | 'issue_number' | 'issue_body' | 'prompt' | 'status' | 'workflow' | 'model' | 'events'>;
+export type HomeRun = Pick<Awaited<ReturnType<typeof getThreadRun>>, 'id' | 'title' | 'issue_number' | 'issue_body' | 'prompt' | 'status' | 'workflow' | 'model' | 'events' | 'retry_attempt'>;
 export type HomeDetail = { kind: 'run'; run: HomeRun; messages: ThreadMessage[] } |
   { kind: 'chat'; chat: Pick<Chat, 'id' | 'title' | 'prompt' | 'model'>; messages: ThreadMessage[] };
 

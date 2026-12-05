@@ -92,6 +92,7 @@ async function readRuns(userId: string, repository: string, review?: { id: strin
     r.issue_snapshot->'_eniloo_feedback'->>'submitted_by' AS feedback_submitted_by,
     r.issue_snapshot->'_eniloo_feedback'->'review'->'excerpts' AS feedback_excerpts,
     CASE WHEN r.status='awaiting_approval' THEN (SELECT workflow_checkpoint->>'approval' FROM jobs WHERE run_id=r.id) END AS approval_step,
+    CASE WHEN r.status='failed' AND r.requester=$1 THEN (SELECT attempts FROM jobs WHERE run_id=r.id AND finished_at IS NOT NULL) END AS retry_attempt,
     COALESCE((SELECT json_agg(json_build_object('id', e.id::text, 'attempt', e.attempt, 'kind', e.kind, 'message', e.message, 'created_at', e.created_at) ORDER BY e.id)
       FROM run_events e WHERE e.run_id=r.id), '[]'::json) AS events
     FROM runs r WHERE r.repository=$2 AND ($5::bigint IS NULL OR (r.id=$5 AND COALESCE(r.issue_snapshot->>'_eniloo_repository_id',$6)=$6)) AND (
@@ -99,7 +100,7 @@ async function readRuns(userId: string, repository: string, review?: { id: strin
       (r.id=$3 AND r.issue_snapshot->>'_eniloo_repository_id'=$4
         AND (r.issue_snapshot->'_eniloo_feedback' IS NOT NULL OR EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='approval')))
     ) ORDER BY r.id DESC`, [userId, repository, review?.id ?? null, review ? String(review.repositoryId) : null, thread?.id ?? null, thread ? String(thread.repositoryId) : null]);
-  return result.rows as { id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; prompt: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; feedback_url: string | null; feedback_commit: string | null; feedback_author: string | null; feedback_submitted_by: string | null; feedback_excerpts: unknown; approval_step: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
+  return result.rows as { id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; prompt: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; feedback_url: string | null; feedback_commit: string | null; feedback_author: string | null; feedback_submitted_by: string | null; feedback_excerpts: unknown; approval_step: string | null; retry_attempt: number | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
 }
 
 // Call only after verifying the viewer can access the selected GitHub repository.
@@ -126,6 +127,18 @@ export async function getProposals(runId: string) {
   const rows = result.rows as ProposalRow[];
   const inputs = rows.length ? await loadCommitInputs(pool, runId) : undefined;
   return rows.map(row => ({ ...row, stale: !!row.replay && (!inputs || isReplayOutOfDate(row.replay, rows[0].version, chooseReplayCommits(inputs.inputs))) }));
+}
+
+export async function retryRun(userId: string, runId: string, failedAttempt: number) {
+  // The observed attempt makes a duplicate submission harmless even if the retry has already failed.
+  const result = await pool.query(`WITH retried AS (
+    UPDATE jobs SET finished_at=NULL, lease_token=NULL, lease_until=NULL, workflow_checkpoint=NULL, max_attempts=jobs.attempts+1
+    FROM runs WHERE jobs.run_id=runs.id AND runs.id=$1 AND runs.requester=$2
+      AND runs.status='failed' AND jobs.finished_at IS NOT NULL AND jobs.attempts=$3
+    RETURNING jobs.run_id
+  ) UPDATE runs SET status='queued', updated_at=now()
+    FROM retried WHERE runs.id=retried.run_id RETURNING runs.id`, [runId, userId, failedAttempt]);
+  return !!result.rowCount;
 }
 
 export async function stopRun(userId: string, runId: string) {
