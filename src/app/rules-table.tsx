@@ -4,6 +4,7 @@ import { useId, useRef, useState, type FormEvent } from 'react';
 import type { Repository } from '../lib/github';
 import type { ApprovedRule } from '../lib/rules';
 import styles from './rules.module.css';
+import { usePagination } from '../components/pagination';
 import { Button, EmptyState, Notice, PageHeader, StatusPill, Tabs, Tag, Toggle } from '../components/ui';
 
 export function RulesTable({ initialRules, repository, csrf }: {
@@ -82,6 +83,7 @@ export function RulesTable({ initialRules, repository, csrf }: {
   }
 
   const shown = rules.filter(rule => tab === 'all' || (tab === 'enabled' ? rule.enabled : rule.source_run_id !== null));
+  const { items: paged, control: pager } = usePagination(shown, tab);
   return <section className={styles.rules} aria-label="Repository rules">
     <PageHeader title="Rules" description={`Instructions the agent follows on ${repository.name}. Approved feedback adds new ones.`}
       actions={csrf ? <Button variant="primary" ref={addButton} aria-expanded={showAddForm} aria-controls={addFormId} onClick={() => setShowAddForm(open => !open)}>Add rule</Button> : undefined}/>
@@ -101,7 +103,7 @@ export function RulesTable({ initialRules, repository, csrf }: {
     ]}/>
     {!csrf && rules.length > 0 && <p className="muted">Repository maintainers can change whether a rule is enabled.</p>}
     {shown.length === 0 ? <EmptyState title={rules.length ? 'No rules in this view' : 'No rules yet'}>{rules.length ? 'Try another tab.' : 'Rules for this repository will appear here.'}</EmptyState>
-      : <ul className={styles.list}>{shown.map(rule => <li key={rule.id} className={styles.rule}>
+      : <><ul className={styles.list}>{paged.map(rule => <li key={rule.id} className={styles.rule}>
         <div className={styles.ruleMain}>
           <div className={styles.ruleMeta}><Tag>{rule.rule_key}</Tag><span>v{rule.version}</span><span>{rule.source_run_id === null ? 'Added manually' : `From run #${rule.source_run_id}`}</span></div>
           <div className={styles.ruleTitle}>{rule.title}</div>
@@ -119,7 +121,7 @@ export function RulesTable({ initialRules, repository, csrf }: {
             <Toggle label={`Enable ${rule.title}`} checked={rule.enabled} disabled={pending.includes(rule.id)} onChange={event => void toggle(rule, event.target.checked)}/></label>
             : <StatusPill tone={rule.enabled ? 'success' : 'neutral'}>{rule.enabled ? 'On' : 'Off'}</StatusPill>}
         </div>
-      </li>)}</ul>}
+      </li>)}</ul>{pager}</>}
     <div className={styles.info}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h0"/></svg>
       <div>Rules come from you or from approved feedback on a run. Turning a rule on or off keeps its approval history. Applying rules to executions is pending.</div></div>
     <p role="status" className={feedback.error ? undefined : 'success'}>{feedback.error ? '' : feedback.message}</p>
