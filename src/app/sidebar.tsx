@@ -136,7 +136,7 @@ export function SidebarSettings() {
     </SettingsGroup>
     <SnoozeSettings/>
     <NotificationSettings/>
-    <p className="settings-credit">Composer, model picker and toast by <a href="https://www.rareui.com/" target="_blank" rel="noreferrer">Rare UI</a>.</p>
+    <p className="settings-credit">Composer, model picker, streaming response and toast by <a href="https://www.rareui.com/" target="_blank" rel="noreferrer">Rare UI</a>.</p>
     <p className="sidebar-narrow-note">Sidebar views are available on screens wider than 700px. On this screen, navigation stays at the top.</p>
   </div>;
 }
