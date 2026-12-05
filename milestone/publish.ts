@@ -1,11 +1,8 @@
-import { execFile as execFileCallback } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import { dig, errorMessage, type HttpFetch, type HttpResponse, type Job } from './shared.ts';
-
-const execFile = promisify(execFileCallback);
+import { execWorkerGit } from './worker-git.ts';
 
 export async function autoMergeIssueMatches(job: Pick<Job, 'repository' | 'issue_number'>, token: string, label: string, request: HttpFetch = fetch): Promise<boolean> {
   if (job.issue_number == null) return false;
@@ -118,7 +115,7 @@ export async function publish(job: Job, token: string, patch: string, checkLease
     const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}` } as unknown as NodeJS.ProcessEnv;
     const repoDir = join(dir, 'repo');
     await mkdir(repoDir);
-    const git = (...args: string[]) => execFile('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: repoDir, env, timeout: 120000, maxBuffer: 1024 * 1024 });
+    const git = (...args: string[]) => execWorkerGit(['-c', 'core.hooksPath=/dev/null', ...args], { cwd: repoDir, env, timeout: 120000, maxBuffer: 1024 * 1024 });
     try {
       await git('init', '-q');
       await git('fetch', '-q', `https://github.com/${job.repository}.git`, job.base_sha);

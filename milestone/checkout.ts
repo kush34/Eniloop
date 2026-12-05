@@ -1,11 +1,9 @@
-import { execFile as execFileCallback } from 'node:child_process';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import { errorField, type CommandSandbox, type FileSandbox } from './shared.ts';
+import { execWorkerGit } from './worker-git.ts';
 
-const execFile = promisify(execFileCallback);
 export const WORKSPACE = '/tmp/eniloo-workspace/repo';
 
 // The GitHub credential stays on the worker. The sandbox receives a local bundle only.
@@ -15,10 +13,14 @@ export async function checkout(sandbox: CommandSandbox & FileSandbox, repository
   const repo = join(dir, 'repo.git'), bundle = join(dir, 'repo.bundle');
   const credential = Buffer.from(`x-access-token:${token}`).toString('base64');
   const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${credential}`, GIT_CONFIG_KEY_1: 'safe.bareRepository', GIT_CONFIG_VALUE_1: 'all' };
-  const git = (args: string[], timeout: number) => execFile('git', args, { env, timeout, maxBuffer: 1024 * 1024 });
+  const git = (args: string[], timeout: number) => execWorkerGit(args, { env, timeout, maxBuffer: 1024 * 1024 });
   const checkoutError = (step: string, error: unknown): Error => {
     const code = errorField(error, 'code');
-    if (code === 'ENOENT') return new Error('Git is missing from the worker PATH. Run the worker on a host with Git installed.');
+    if (code === 'ENOENT') {
+      return new Error(process.env.VERCEL === '1'
+        ? 'Git is missing from the Vercel worker build. Check the deployment build output.'
+        : 'Git is missing from the worker PATH. Run the worker on a host with Git installed.');
+    }
     if (code === 'EACCES') return new Error('The worker does not have permission to execute Git.');
     const stderr = errorField(error, 'stderr');
     const diagnostics = (typeof stderr === 'string' ? stderr : '')
