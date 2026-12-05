@@ -79,9 +79,20 @@ header .crumb-current { color: var(--text); }
 .run-plan { margin-top: 10px; padding: 14px var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); font-size: var(--text-base); line-height: 1.6; color: var(--text-body); }
 .run-plan strong { display: block; margin-bottom: 6px; color: var(--text); }
 .run-plan p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-changes { margin-top: var(--space-4); }
+.run-changes-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
+.run-changes-head h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; }
+.run-changes-head p { margin: 3px 0 0; color: var(--muted); font-size: var(--text-sm); }
+.run-changes-head > span { display: flex; gap: var(--space-2); color: var(--muted); font-size: var(--text-sm); }
 .run-diff { margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; font: var(--text-sm) / 1.5 var(--font-mono); }
-.run-diff-file { display: flex; justify-content: space-between; gap: var(--space-3); padding: 8px var(--space-3); background: var(--surface-2); color: var(--text-body); }
-.run-diff-line { padding: 1px var(--space-3); white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-diff-file + .run-diff-file { border-top: 1px solid var(--border); }
+.run-diff-file > summary { display: flex; justify-content: space-between; gap: var(--space-3); padding: 8px var(--space-3); background: var(--surface-2); color: var(--text-body); cursor: pointer; list-style-position: inside; }
+.run-diff-line { display: grid; grid-template-columns: 4ch 4ch 1.5ch minmax(0, 1fr); padding: 1px var(--space-3); white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-diff-number { color: var(--faint); text-align: right; user-select: none; }
+.run-diff-marker { color: var(--muted); text-align: center; user-select: none; }
+.run-diff-hunk { padding: 2px var(--space-3); background: var(--surface-2); color: var(--muted); }
+.run-diff-text { min-width: 0; }
+.run-diff-binary { margin: 0; padding: 8px var(--space-3); color: var(--muted); }
 .run-diff-add { background: var(--success-soft); color: var(--success-text); }
 .run-diff-del { background: var(--danger-soft); color: var(--danger-text); }
 .run-diff-ctx { color: var(--muted); }

@@ -3,6 +3,7 @@ import { Card, Page, StatusPill, type Tone } from '../components/ui';
 import { isPullRequestUrl, threadState } from '../lib/threads';
 import type { ExecutionRun as Run } from '../lib/execution-data';
 import { formatRunLogs } from '../lib/run-logs';
+import { parseUnifiedDiff } from '../lib/unified-diff';
 import { CopyRunLogs } from './copy-run-logs';
 type RunEvent = Run['events'][number];
 type Step = { key: string; title: string; tone: 'ok' | 'error' | 'pr' | 'wait'; at: Date; seconds: number | null; events: RunEvent[] };
@@ -35,21 +36,6 @@ export function groupSteps(events: RunEvent[], finishedAt?: Date): Step[] {
   return steps;
 }
 
-export function parseDiff(message: string) {
-  const files: { name: string; added: number; removed: number; lines: { type: '+' | '-' | ' '; text: string }[] }[] = [];
-  for (const line of message.split('\n')) {
-    const header = line.match(/^diff --git a\/(.+?) b\/(.+)$/) ?? line.match(/^\+\+\+ b\/(.+)$/);
-    if (header && line.startsWith('diff')) { files.push({ name: header[2], added: 0, removed: 0, lines: [] }); continue; }
-    if (/^(index |--- |\+\+\+ |new file|deleted file|similarity)/.test(line)) continue;
-    if (!files.length) files.push({ name: 'Changes', added: 0, removed: 0, lines: [] });
-    const file = files.at(-1)!;
-    if (line.startsWith('+')) { file.added++; file.lines.push({ type: '+', text: line.slice(1) }); }
-    else if (line.startsWith('-')) { file.removed++; file.lines.push({ type: '-', text: line.slice(1) }); }
-    else if (line.startsWith('@@') || line.trim()) file.lines.push({ type: ' ', text: line });
-  }
-  return files.filter(file => file.lines.length);
-}
-
 const Check = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>;
 const Cross = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>;
 const Branch = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v8M18 16V9a3 3 0 0 0-3-3h-3"/></svg>;
@@ -57,17 +43,33 @@ const Branch = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none"
 function StepBody({ step }: { step: Step }) {
   const first = step.events[0];
   if (first.kind === 'plan') return <div className="run-plan"><strong>Implementation plan</strong><p>{first.message}</p></div>;
-  if (first.kind === 'diff') {
-    const files = parseDiff(first.message);
-    return files.length ? <div className="run-diff">{files.map((file, index) => <div key={index}>
-      <div className="run-diff-file"><span>{file.name}</span><span><b className="run-add">+{file.added}</b> <b className="run-del">−{file.removed}</b></span></div>
-      {file.lines.map((line, row) => <div key={row} className={`run-diff-line run-diff-${line.type === '+' ? 'add' : line.type === '-' ? 'del' : 'ctx'}`}>{line.type === ' ' ? '  ' : `${line.type} `}{line.text}</div>)}
-    </div>)}</div> : <p className="run-step-note">{first.message}</p>;
-  }
+  if (first.kind === 'diff') return <p className="run-step-note">Changes are shown in the Changes section above.</p>;
   if (first.kind === 'pull_request') return isPullRequestUrl(first.message)
     ? <p className="run-step-note"><a href={first.message} target="_blank" rel="noreferrer">{first.message.replace('https://github.com/', '').replace('/pull/', '#')}</a></p>
     : <p className="run-step-note">{first.message}</p>;
   return <>{step.events.map(event => <p key={event.id} className="run-step-note">{event.message.length > 400 ? `${event.message.slice(0, 400)}…` : event.message}</p>)}</>;
+}
+
+function Changes({ files }: { files: ReturnType<typeof parseUnifiedDiff> }) {
+  if (!files.length) return null;
+  const added = files.reduce((total, file) => total + file.added, 0);
+  const removed = files.reduce((total, file) => total + file.removed, 0);
+  return <section className="run-changes" aria-labelledby="run-changes-title">
+    <div className="run-changes-head">
+      <div><h2 id="run-changes-title">Changes</h2><p>Compared with the pinned default branch (main by default)</p></div>
+      <span>{files.length} file{files.length === 1 ? '' : 's'} <b className="run-add">+{added}</b> <b className="run-del">−{removed}</b></span>
+    </div>
+    <div className="run-diff">{files.map((file, index) => <details className="run-diff-file" key={`${file.name}:${index}`} open>
+      <summary><span>{file.name}</span><span><b className="run-add">+{file.added}</b> <b className="run-del">−{file.removed}</b></span></summary>
+      {file.binary ? <p className="run-diff-binary">Binary file changed.</p> : file.hunks.map((hunk, hunkIndex) => <div key={hunkIndex}>
+        <div className="run-diff-hunk">{hunk.header}</div>
+        {hunk.lines.map((line, row) => <div key={row} className={`run-diff-line run-diff-${line.type === '+' ? 'add' : line.type === '-' ? 'del' : 'ctx'}`}>
+          <span className="run-diff-number">{line.oldLine ?? ''}</span><span className="run-diff-number">{line.newLine ?? ''}</span>
+          <span className="run-diff-marker">{line.type}</span><span className="run-diff-text">{line.text}</span>
+        </div>)}
+      </div>)}
+    </details>)}</div>
+  </section>;
 }
 
 export function RunDetail({ run, extras, actions, details }: { run: Run; extras?: ReactNode; actions?: ReactNode; details?: { label: string; value: ReactNode }[] }) {
@@ -78,7 +80,8 @@ export function RunDetail({ run, extras, actions, details }: { run: Run; extras?
   const finished = live || !last ? undefined : new Date(last.created_at);
   const steps = groupSteps(run.events, finished);
   const pr = run.events.findLast(event => event.kind === 'pull_request' && isPullRequestUrl(event.message));
-  const diffs = run.events.filter(event => event.kind === 'diff').flatMap(event => parseDiff(event.message));
+  const diff = run.events.findLast(event => event.kind === 'diff');
+  const diffs = diff ? parseUnifiedDiff(diff.message) : [];
   const added = diffs.reduce((sum, file) => sum + file.added, 0), removed = diffs.reduce((sum, file) => sum + file.removed, 0);
   const attempt = run.events.reduce((max, event) => Math.max(max, event.attempt), 1);
   const logs = formatRunLogs(run.events);
@@ -100,6 +103,7 @@ export function RunDetail({ run, extras, actions, details }: { run: Run; extras?
       <div><dt>Steps</dt><dd>{steps.length}</dd></div>
       <div><dt>Duration</dt><dd>{took}</dd></div>
     </dl>
+    <Changes files={diffs}/>
     {extras}
     <div className="run-columns">
       <section className="run-timeline" aria-label="Timeline">
