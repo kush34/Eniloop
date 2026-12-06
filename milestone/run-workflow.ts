@@ -14,6 +14,16 @@ import { validateWorkflow } from './workflows.ts';
 export type RunState = { sandbox: Sandbox | null; lost: boolean };
 export type RunLog = (kind: string, message: string) => Promise<unknown>;
 
+export function workflowLogger(log: RunLog, assertActive: () => Promise<void>, isLost: () => boolean): (kind: string, message: string) => Promise<void> {
+  return async (kind, message) => {
+    if (kind === 'agent_trace' || kind === 'agent_diagnostic') {
+      if (isLost()) throw new Error('Job lease lost.');
+      // The underlying log still fences expired leases; diagnostics may be saved after the workflow deadline.
+    } else await assertActive();
+    await log(kind, message.replaceAll('\0', ''));
+  };
+}
+
 export async function workspaceTree(sandbox: CommandSandbox, timeoutMs: number): Promise<string> {
   // Use a separate index so inspecting the tree does not stage the agent's files.
   const result = await sandbox.commands.run("index=$(mktemp) && trap 'rm -f \"$index\"' EXIT && cp .git/index \"$index\" && GIT_INDEX_FILE=\"$index\" git add -A && GIT_INDEX_FILE=\"$index\" git write-tree", { cwd: WORKSPACE, timeoutMs });
@@ -35,10 +45,7 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
     const result = await pool.query('SELECT 1 FROM jobs WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL', [job.id, job.lease_token]);
     if (!result.rowCount) throw new Error('Job lease lost.');
   };
-  const event = async (kind: string, message: string): Promise<void> => {
-    await assertActive();
-    await log(kind, message.replaceAll('\0', ''));
-  };
+  const event = workflowLogger(log, assertActive, () => state.lost);
 
   let workspace: Sandbox | undefined;
   let environment: string | undefined;
@@ -142,7 +149,7 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
         if (upstream.length) {
           await event('handoff', `Inputs for ${step.name} · ${upstream.length} earlier results\n\n${JSON.stringify(upstream, null, 2)}`);
         }
-        const summary = await runAgent(client, sandbox, issue, message => event('agent_progress', message), model, step, upstream, rules, undefined, environment, message => event('agent_diagnostic', message));
+        const summary = await runAgent(client, sandbox, issue, message => event('agent_progress', message), model, step, upstream, rules, undefined, environment, message => event('agent_diagnostic', message), message => event('agent_trace', message));
         await event('agent', summary);
         if (issue._eniloo_feedback) await captureProposal(sandbox, pool, job, event);
         return summary;

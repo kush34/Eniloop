@@ -98,7 +98,7 @@ async function event(client: Db, job: LeaseJob, kind: string, message: string): 
   // Fence stale workers after a lease expires; their output must not overwrite a later attempt.
   const result = await client.query(`INSERT INTO run_events (run_id, attempt, kind, message)
     SELECT run_id, attempts, $3, $4 FROM jobs WHERE id=$1 AND lease_token=$2 AND lease_until > now()`,
-  [job.id, job.lease_token, kind, message.slice(0, 16000)]);
+  [job.id, job.lease_token, kind, kind === 'agent_trace' ? message : message.slice(0, 16000)]);
   if (!result.rowCount) throw new Error('Job lease lost.');
 }
 
@@ -287,7 +287,7 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
       sie, sandbox, job.issue_snapshot, message => event(pool, job, 'agent_progress', message),
       job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim(), undefined, undefined, rules,
       deadline || workspace?.checkpoint ? { deadline: deadline ?? Infinity, checkpoint: workspace?.checkpoint, beforeCommand: beforeMutation } : undefined,
-      environment, message => event(pool, job, 'agent_diagnostic', message)
+      environment, message => event(pool, job, 'agent_diagnostic', message), message => event(pool, job, 'agent_trace', message)
     );
     if (deadline && !workspace?.summary && remaining() < 120000) {
       handoff = { sandboxId: sandbox.sandboxId, summary };
