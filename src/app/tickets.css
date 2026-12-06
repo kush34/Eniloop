@@ -31,3 +31,19 @@
 .ticket-list li:last-child { padding-bottom: 0; }
 .ticket-list a { overflow-wrap: anywhere; }
 .ticket-labels { display: flex; flex-wrap: wrap; gap: 4px; }
+.ticket-filters { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-4); }
+.ticket-filters label, .ticket-run-actions label { display: grid; gap: 6px; font-size: var(--text-sm); }
+.ticket-filters select, .ticket-run-actions select { min-width: 160px; padding: 8px 10px; border: 1px solid var(--input-border); border-radius: var(--radius); background: var(--input-background); color: var(--foreground); font: inherit; }
+.ticket-open { padding: 0; border: 0; background: none; color: var(--foreground); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.ticket-open:hover { text-decoration: underline; }
+.ticket-dialog { position: fixed; inset: 0 0 0 auto; width: min(600px, 100%); max-width: 100%; height: 100%; max-height: 100%; margin: 0; padding: 0; border: 0; background: var(--surface); color: var(--foreground); box-shadow: 0 0 30px #0003; }
+.ticket-dialog::backdrop { background: #0008; }
+.ticket-panel { display: flex; flex-direction: column; height: 100%; }
+.ticket-panel-header { display: flex; justify-content: space-between; gap: 20px; padding: 24px; border-bottom: 1px solid var(--border); }
+.ticket-panel-header p { margin: 0 0 8px; }.ticket-panel-header h2 { margin: 0; }
+.ticket-close { align-self: flex-start; border: 0; background: transparent; color: inherit; font-size: 28px; line-height: 1; cursor: pointer; }
+.ticket-panel-content { flex: 1; overflow: auto; padding: 24px; }.ticket-panel-content h3 { margin-top: 28px; }
+.ticket-description-body { overflow-wrap: anywhere; }.ticket-description-body img { max-width: 100%; height: auto; }.ticket-description-body pre { overflow: auto; }
+.ticket-runs { list-style: none; margin: 0; padding: 0; }.ticket-runs li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }.ticket-runs li span { color: var(--muted); }
+.ticket-run-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 16px 0; }
+.ticket-panel-footer { padding: 18px 24px; border-top: 1px solid var(--border); }.ticket-panel-footer a { display: inline-flex; align-items: center; gap: 8px; color: #2684ff; font-weight: 600; }

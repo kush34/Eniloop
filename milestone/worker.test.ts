@@ -143,7 +143,7 @@ test('a slow plan checkpoints checkout before starting another sandbox', async t
   assert.deepEqual(checkpoint, { agent: { phase: 'checkout' } });
 });
 
-test('direct tasks preserve changes without publishing and fail when no changes were made', async t => {
+test('direct tasks preserve changes without publishing and complete when no changes were made', async t => {
   t.mock.method(globalThis, 'fetch', async (url: string) => url.endsWith('/user')
     ? Response.json({ id: 1 })
     : Response.json({ repositories: [{ id: 9, full_name: 'a/b' }] }));
@@ -183,8 +183,8 @@ test('direct tasks preserve changes without publishing and fail when no changes 
   patch = '';
   events.length = 0;
   await runJob(pool, job, undefined, true);
-  assert.ok(events.some(([kind, message]) => kind === 'error' && message.includes('produced no changes')));
-  assert.equal(status, 'failed');
+  assert.ok(!events.some(([kind]) => kind === 'error'));
+  assert.equal(status, 'completed');
 });
 
 test('planning uses the model selected for the run', async () => {

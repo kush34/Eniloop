@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import pg from 'pg';
-import { createIssue, equal, feedbackPullHead, getSession, githubAppInstallUrl, openIssues, openTickets, putSession, deleteSession, repositoryLabels, reviewFeedback, pullRequestView } from './github.ts';
+import { allTickets, createIssue, equal, feedbackPullHead, getSession, githubAppInstallUrl, openIssues, openTickets, putSession, deleteSession, repositoryLabels, reviewFeedback, pullRequestView } from './github.ts';
 
 test('GitHub App slugs and links produce the same installation URL', () => {
   const install = 'https://github.com/apps/eniloo-dev/installations/new';
@@ -41,6 +41,16 @@ test('ticket creation sends raw Markdown and exact repository labels to GitHub a
     number: 101, title: draft.title, url: 'https://github.com/example/wisemon/issues/101', labels: draft.labels
   });
   assert.deepEqual(await openIssues(repo, token), [issue]);
+});
+
+test('all tickets include closed issues and their details, excluding pull requests', async t => {
+  const repo = { id: 12, name: 'example/wisemon', installation: 4 };
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const url = new URL(input);
+    assert.equal(url.searchParams.get('state'), 'all');
+    return Response.json([{ number: 7, title: 'Fixed', state: 'closed', body: 'Details', user: { login: 'author' }, created_at: '2026-01-01', updated_at: '2026-01-02', labels: [{ name: 'bug' }] }, { number: 8, pull_request: {} }]);
+  });
+  assert.deepEqual(await allTickets(repo, 'all-tickets-token'), [{ number: 7, title: 'Fixed', url: 'https://github.com/example/wisemon/issues/7', labels: ['bug'], body: 'Details', state: 'closed', author: 'author', created: '2026-01-01', updated: '2026-01-02' }]);
 });
 
 test('open tickets include issues after a full first page of pull requests', async t => {

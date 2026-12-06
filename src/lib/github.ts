@@ -118,6 +118,17 @@ export async function openTickets(repo: Repository, token: string): Promise<Tick
   });
 }
 
+export type TicketDetail = Ticket & { body: string; state: string; author: string; created: string; updated: string };
+
+/** All issues visible to the installation, excluding pull requests. */
+export async function allTickets(repo: Repository, token: string): Promise<TicketDetail[]> {
+  const issues = await pages<Issue & { updated_at?: string }>(`/repos/${repo.name}/issues?state=all`, token);
+  return issues.filter(issue => !issue.pull_request).map(issue => ({
+    ...ticketSummary(repo, issue), body: issue.body ?? '', state: issue.state,
+    author: issue.user?.login ?? '', created: issue.created_at ?? '', updated: issue.updated_at ?? '',
+  }));
+}
+
 export async function createIssue(repo: Repository, token: string, draft: { title: string; body: string; labels: string[] }): Promise<Ticket> {
   const issue: Issue = await github(`/repos/${repo.name}/issues`, token, draft);
   if (!Number.isSafeInteger(issue?.number) || issue.number < 1 || typeof issue.title !== 'string' || issue.pull_request) {
