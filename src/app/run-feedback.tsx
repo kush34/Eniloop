@@ -12,7 +12,8 @@ function excerptsOf(value: unknown): { body: string; path?: string; line?: numbe
   });
 }
 
-export function RunFeedback({ run, proposals, selected, csrf }: { run: Run; proposals: Proposals; selected?: string; csrf?: string }) {
+export function RunFeedback({ run, proposals, selected, csrf, repositoryId }: { run: Run; proposals: Proposals; selected?: string; csrf?: string; repositoryId?: number }) {
+  const repositoryParam = repositoryId ? `&repo=${repositoryId}` : '';
   if (!run.feedback_run) return null;
   const excerpts = excerptsOf(run.feedback_excerpts);
   const commit = run.feedback_commit && /^[0-9a-f]{40}$/.test(run.feedback_commit) ? run.feedback_commit : null;
@@ -20,7 +21,7 @@ export function RunFeedback({ run, proposals, selected, csrf }: { run: Run; prop
   return <section id="feedback" className="workflow-feedback">
     <h2>Feedback &amp; improvement</h2>
     <h3 id="linked-feedback">Linked feedback</h3>
-    <p>Continues <ExecutionLink href={`/?tab=executions&run=${run.feedback_run}`}>run #{run.feedback_run}</ExecutionLink>.</p>
+    <p>Continues <ExecutionLink href={`/?tab=executions&run=${run.feedback_run}${repositoryParam}`}>run #{run.feedback_run}</ExecutionLink>.</p>
     {(run.feedback_author || run.feedback_submitted_by) && <p>{run.feedback_author && `Feedback from ${run.feedback_author}`}{run.feedback_submitted_by && run.feedback_author !== run.feedback_submitted_by && `${run.feedback_author ? ' · ' : ''}Submitted by ${run.feedback_submitted_by}`}</p>}
     {run.feedback_notes && <p>{run.feedback_notes}</p>}
     <p className="muted">Source: {run.feedback_url?.startsWith('https://github.com/') ? <a href={run.feedback_url} target="_blank" rel="noreferrer">{run.feedback_url}</a> : 'unknown'} · Affected commit: {commit ? <code>{commit.slice(0, 7)}</code> : 'unknown'}</p>
@@ -50,7 +51,7 @@ export function RunFeedback({ run, proposals, selected, csrf }: { run: Run; prop
             <ExecutionForm action="/api/runs/proposal"><input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="run" value={run.id}/><input type="hidden" name="version" value={shown.version}/><button name="action" value="approve" disabled={!shown.rule_title || !shown.rule_instructions || shown.pending || (!!shown.test_path && (!shown.replay || shown.stale || shown.replay.result !== 'reproduced'))}>Approve rule</button></ExecutionForm>
             <ExecutionForm action="/api/runs/proposal"><input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="run" value={run.id}/><input type="hidden" name="version" value={shown.version}/><label>Reason for rejection <input name="reason" maxLength={1000} required/></label><button name="action" value="reject">Reject</button></ExecutionForm>
           </>}
-          {proposals.length > 1 && <p className="muted">Other versions: {proposals.filter(item => item !== shown).map((item, index) => <span key={item.version}>{index > 0 && ', '}<ExecutionLink href={`/?tab=executions&run=${run.id}&proposal=${item.version}#proposal`}>v{item.version}</ExecutionLink></span>)}</p>}
+          {proposals.length > 1 && <p className="muted">Other versions: {proposals.filter(item => item !== shown).map((item, index) => <span key={item.version}>{index > 0 && ', '}<ExecutionLink href={`/?tab=executions&run=${run.id}&proposal=${item.version}${repositoryParam}#proposal`}>v{item.version}</ExecutionLink></span>)}</p>}
         </>}
     </div>
   </section>;

@@ -47,10 +47,10 @@ export async function github(path: string, token: string, body?: Record<string, 
   if (!response.ok) throw new Error(`GitHub returned ${response.status}. Check access or sign in again.`);
   return response.json();
 }
-async function pages<T>(path: string, token: string, key?: string) {
+async function pages<T>(path: string, token: string, key?: string, maxPages = 100) {
   const results: T[] = [];
   const separator = path.includes('?') ? '&' : '?';
-  for (let page = 1; page <= 100; page++) {
+  for (let page = 1; page <= maxPages; page++) {
     const data = await github(`${path}${separator}per_page=100&page=${page}`, token);
     const batch = key ? data[key] : data;
     if (!Array.isArray(batch)) throw new Error('Unexpected GitHub response.');
@@ -81,9 +81,9 @@ export async function repositoryLabels(repo: Repository, token: string): Promise
   });
 }
 
-export type Issue = { number: number; title: string; body: string | null; html_url: string; state: string; pull_request?: unknown; labels?: ({ name?: string } | string)[]; user?: { login?: string } | null; created_at?: string };
+export type Issue = { number: number; title: string; body: string | null; html_url: string; state: string; pull_request?: unknown; labels?: ({ name?: string } | string)[]; user?: { login?: string } | null; created_at?: string; updated_at?: string };
 const issueLabels = (issue: Issue) => (issue.labels ?? []).map(label => typeof label === 'string' ? label : label.name ?? '').filter(Boolean);
-export type Ticket = { number: number; title: string; url: string; labels: string[] };
+export type Ticket = { number: number; title: string; url: string; labels: string[]; state?: string; body?: string; author?: string; created?: string; updated?: string };
 export function ticketSummary(repo: Repository, issue: Issue): Ticket {
   return { number: issue.number, title: issue.title, url: `https://github.com/${repo.name}/issues/${issue.number}`, labels: issueLabels(issue) };
 }
@@ -95,6 +95,7 @@ export function issueSummary(issue: Issue, runs: number): IssueSummary {
 }
 const recentIssues = recentResults<Issue[]>();
 const recentTickets = recentResults<Ticket[]>();
+const recentAllTickets = recentResults<Ticket[]>();
 const recentLabels = recentResults<string[]>();
 const recentFiles = recentResults<string[]>();
 
@@ -118,6 +119,13 @@ export async function openTickets(repo: Repository, token: string): Promise<Tick
   });
 }
 
+export async function allTickets(repo: Repository, token: string): Promise<Ticket[]> {
+  return recentAllTickets(repositoryReadKey(repo, token), async () => {
+    const issues = await pages<Issue>(`/repos/${repo.name}/issues?state=all`, token, undefined, 10000);
+    return issues.filter(issue => !issue.pull_request).map(issue => ({ ...ticketSummary(repo, issue), state: issue.state, body: issue.body ?? '', author: issue.user?.login ?? '', created: issue.created_at ?? '', updated: issue.updated_at ?? '' }));
+  });
+}
+
 export async function createIssue(repo: Repository, token: string, draft: { title: string; body: string; labels: string[] }): Promise<Ticket> {
   const issue: Issue = await github(`/repos/${repo.name}/issues`, token, draft);
   if (!Number.isSafeInteger(issue?.number) || issue.number < 1 || typeof issue.title !== 'string' || issue.pull_request) {
@@ -125,6 +133,7 @@ export async function createIssue(repo: Repository, token: string, draft: { titl
   }
   recentIssues.invalidate(repositoryReadKey(repo, token));
   recentTickets.invalidate(repositoryReadKey(repo, token));
+  recentAllTickets.invalidate(repositoryReadKey(repo, token));
   return ticketSummary(repo, issue);
 }
 /** File paths on the default branch, for `@file` suggestions in the composer. */

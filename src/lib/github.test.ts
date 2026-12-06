@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import pg from 'pg';
-import { createIssue, equal, feedbackPullHead, getSession, githubAppInstallUrl, openIssues, openTickets, putSession, deleteSession, repositoryLabels, reviewFeedback, pullRequestView } from './github.ts';
+import { createIssue, equal, feedbackPullHead, getSession, githubAppInstallUrl, openIssues, openTickets, allTickets, putSession, deleteSession, repositoryLabels, reviewFeedback, pullRequestView } from './github.ts';
 
 test('GitHub App slugs and links produce the same installation URL', () => {
   const install = 'https://github.com/apps/eniloo-dev/installations/new';
@@ -60,6 +60,29 @@ test('open tickets include issues after a full first page of pull requests', asy
     { number: 1, title: 'Older ticket', url: 'https://github.com/example/wisemon/issues/1', labels: ['good'] },
   ]);
   assert.deepEqual(pages, ['1', '2']);
+});
+
+test('all tickets retain issue details and exclude pull requests', async t => {
+  const repo = { id: 13, name: 'example/project', installation: 4 };
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    assert.equal(new URL(input).searchParams.get('state'), 'all');
+    return Response.json([{ number: 5, title: 'Closed issue', state: 'closed', body: 'Details', user: { login: 'author' }, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-02T00:00:00Z', labels: ['bug'] }, { number: 6, pull_request: {} }]);
+  });
+  assert.deepEqual(await allTickets(repo, 'all-ticket-token'), [{ number: 5, title: 'Closed issue', url: 'https://github.com/example/project/issues/5', labels: ['bug'], state: 'closed', body: 'Details', author: 'author', created: '2026-01-01T00:00:00Z', updated: '2026-01-02T00:00:00Z' }]);
+});
+
+test('all tickets continue past 100 full pages of issue history', async t => {
+  const repo = { id: 14, name: 'example/large', installation: 4 };
+  const requested: number[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const page = Number(new URL(input).searchParams.get('page'));
+    requested.push(page);
+    return Response.json(page <= 100 ? Array.from({ length: 100 }, () => ({ pull_request: {} })) : [{ number: 1, title: 'Older issue', state: 'open' }]);
+  });
+  const tickets = await allTickets(repo, 'large-ticket-token');
+  assert.equal(requested.length, 101);
+  assert.equal(tickets.length, 1);
+  assert.equal(tickets[0].number, 1);
 });
 
 test('pull request checks expand GitHub Actions jobs into named CI steps', async t => {
