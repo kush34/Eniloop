@@ -7,7 +7,7 @@ import type { ChatMessage } from '@superlinked/sie-sdk';
 import type { ChatClient, ChatReply } from './agent.ts';
 import { dig, type HttpFetch, type IssueSnapshot } from './shared.ts';
 import { fakeDb, fakePool, reply } from './test-support.ts';
-import { credential, generatePlan, plan, rankFiles, renewLease, runJob, sandboxSmokeTest, scheduleWorkerTick, type Scorer, type TreeItem } from './worker.ts';
+import { credential, generatePlan, modelGate, plan, rankFiles, renewLease, runJob, sandboxSmokeTest, scheduleWorkerTick, type Scorer, type TreeItem } from './worker.ts';
 
 const stop = (content: string): ChatReply => ({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content } }] });
 const content = (message?: ChatMessage): string => typeof message?.content === 'string' ? message.content : '';
@@ -43,6 +43,18 @@ test('a persisted webhook delivery schedules one worker tick after acknowledgmen
   assert.ok(scheduled);
   await scheduled();
   assert.equal(runs, 1);
+});
+test('external worker mode does not schedule a webhook worker tick', () => {
+  const previous = process.env.WORKER_MODE;
+  process.env.WORKER_MODE = 'external';
+  try {
+    let scheduled = false;
+    scheduleWorkerTick(fakePool(() => ({ rowCount: 0 })), () => { scheduled = true; });
+    assert.equal(scheduled, false);
+  } finally {
+    if (previous === undefined) delete process.env.WORKER_MODE;
+    else process.env.WORKER_MODE = previous;
+  }
 });
 test('lost lease triggers sandbox cancellation', async () => {
   let stopped = false;
@@ -192,4 +204,27 @@ test('planning uses the model selected for the run', async () => {
   const client: ChatClient = { chatCompletions: async request => { used = request.model; return stop('Plan'); } };
   await generatePlan({ title: 'Test' }, [], client, 'test/selected');
   assert.equal(used, 'test/selected');
+});
+
+test('coding jobs wait for the models without blocking the rest of the worker', async () => {
+  let clock = 0, available = false, checks = 0;
+  const gate = modelGate(async () => { checks++; if (!available) throw new Error('SIE is down'); }, 30000, () => clock);
+  const log = console.error;
+  console.error = () => {};
+  try {
+    assert.equal(await gate(), false);
+    assert.equal(await gate(), false);
+    assert.equal(checks, 1);
+    clock = 30000;
+    assert.equal(await gate(), false);
+    assert.equal(checks, 2);
+    assert.equal(gate.ready(), false);
+    available = true;
+    clock = 60000;
+    assert.equal(await gate(), true);
+    assert.equal(gate.ready(), true);
+    available = false;
+    assert.equal(await gate(), true);
+    assert.equal(checks, 3);
+  } finally { console.error = log; }
 });

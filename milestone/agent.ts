@@ -26,7 +26,7 @@ export class AgentHandoff extends Error {
 }
 
 const MAX_COMPLETION_TOKENS = 15000;
-const COMMAND_TIMEOUT_MS = 60000;
+const COMMAND_TIMEOUT_MS = 120000;
 
 // Commands run only in the disposable, network-isolated sandbox, never on the worker host.
 export async function runAgent(

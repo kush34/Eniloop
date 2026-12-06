@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Sandbox as E2BSandbox } from 'e2b';
 import { checkout, WORKSPACE } from './checkout.ts';
 import { chooseReplayCommits, classifyCase, classifyReplay, loadCommitInputs, type CaseName, type CaseResult, type Target } from './replay.ts';
-import { errorField, errorMessage, type Db, type IssueSnapshot, type Pool, type Sandbox } from './shared.ts';
+import { CLAIM_GATE, errorField, errorMessage, type Db, type IssueSnapshot, type Pool, type Sandbox } from './shared.ts';
 
 type Request = { id: string; run_id: string; version: number; requested_by: string; lease_token: string; repository: string; issue_snapshot: IssueSnapshot; test_path: string; test_code: string; test_command: string; expected_failure: string | null };
 type Case = { name: CaseName; result: CaseResult; sha: string | null; exitCode: number | null; output: string; started: Date; finished: Date };
@@ -10,7 +10,7 @@ type Case = { name: CaseName; result: CaseResult; sha: string | null; exitCode: 
 export async function claimReplay(db: Db): Promise<Request | undefined> {
   const token = randomUUID();
   const result = await db.query<Request>(`WITH candidate AS (
-    SELECT id FROM proposal_replay_requests WHERE completed_at IS NULL AND available_at <= now() AND (lease_until IS NULL OR lease_until < now()) ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
+    SELECT id FROM proposal_replay_requests WHERE completed_at IS NULL AND available_at <= now() AND (lease_until IS NULL OR lease_until < now()) AND ${CLAIM_GATE} ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
   ), claimed AS (UPDATE proposal_replay_requests SET lease_token=$1, lease_until=now()+interval '20 minutes', attempts=attempts+1 WHERE id=(SELECT id FROM candidate) RETURNING *)
   SELECT claimed.*, r.repository, r.issue_snapshot, p.test_path, p.test_code, p.test_command, p.expected_failure
   FROM claimed JOIN runs r ON r.id=claimed.run_id JOIN regression_proposals p ON p.run_id=claimed.run_id AND p.version=claimed.version`, [token]);

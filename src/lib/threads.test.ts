@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { isPullRequestUrl, matchesThread, threadAge, threadState } from './threads.ts';
+import { isPullRequestUrl, liveSeconds, matchesThread, threadAge, threadState } from './threads.ts';
 
 test('groups runs into attention, working and settled threads', () => {
   const state = (status: string, kinds: string[] = []) => threadState({ status, events: kinds.map(kind => ({ kind })) });
@@ -26,4 +26,14 @@ test('searches threads by title, issue, run and status', () => {
 test('links only GitHub pull request URLs', () => {
   assert.equal(isPullRequestUrl('https://github.com/owner/repo/pull/3'), true);
   for (const value of ['javascript:alert(1)', 'https://github.com.evil.test/a/b/pull/3', 'https://github.com/a/b/pull/3?x=1']) assert.equal(isPullRequestUrl(value), false, value);
+});
+
+test('a live run keeps counting while it works but stops while it waits for approval', () => {
+  const created = '2026-01-01T00:00:00Z', approval = { created_at: '2026-01-01T00:02:00Z' };
+  const at = (minutes: number) => Date.parse(created) + minutes * 60000;
+  assert.equal(liveSeconds({ status: 'inspecting', created_at: created, events: [approval] }, at(10)), 600);
+  assert.equal(liveSeconds({ status: 'queued', created_at: created, events: [] }, at(1)), 60);
+  assert.equal(liveSeconds({ status: 'awaiting_approval', created_at: created, events: [approval] }, at(10)), 120);
+  assert.equal(liveSeconds({ status: 'awaiting_approval', created_at: created, events: [approval] }, at(60)), 120);
+  assert.equal(liveSeconds({ status: 'awaiting_approval', created_at: created, events: [] }, at(5)), 0);
 });

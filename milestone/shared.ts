@@ -77,6 +77,11 @@ export interface Job {
   draft?: boolean;
 }
 
+/** A scaler holds this advisory lock exclusively while it shrinks the worker pool; claims try it shared, so none start meanwhile. */
+export const DRAIN_LOCK_ID = 1162762573;
+/** SQL condition for every claim: true unless a scaler is draining. Evaluated once per statement and released with it. */
+export const CLAIM_GATE = `(SELECT pg_try_advisory_xact_lock_shared(${DRAIN_LOCK_ID}))`;
+
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
 // Reads a nested field from untrusted JSON; every step may be missing or the wrong type.

@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Button, Card, Page, StatusPill, type Tone } from '../components/ui';
-import { isPullRequestUrl, threadState } from '../lib/threads';
+import { isPullRequestUrl, liveSeconds, runWorking, threadState } from '../lib/threads';
 import type { ExecutionRun as Run } from '../lib/execution-data';
 import { formatRunLogs } from '../lib/run-logs';
 import { parseUnifiedDiff } from '../lib/unified-diff';
@@ -26,6 +26,16 @@ const legacyProgressKinds: Record<string, string> = {
 const hidden = new Set(['step_id', 'steer_ready', 'handoff']);
 const time = (date: Date) => new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const duration = (seconds: number) => seconds >= 60 ? `${Math.floor(seconds / 60)}m ${String(Math.round(seconds % 60)).padStart(2, '0')}s` : `${Math.round(seconds)}s`;
+// Re-renders every second while `active`, so a running run shows a ticking clock.
+function useNow(active: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+  return now;
+}
 const statusTone = (tone: string): Tone => tone === 'success' ? 'success' : tone === 'danger' ? 'danger' : 'neutral';
 
 /** Consecutive progress notes in the same phase and attempt form a single step. */
@@ -145,6 +155,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const last = run.events.at(-1);
   const created = new Date(run.created_at);
   const finished = live || !last ? undefined : new Date(last.created_at);
+  const now = useNow(runWorking(run.status));
   const steps = groupSteps(run.events, finished);
   const latestStep = steps.at(-1);
   const attempts = [...new Set(steps.map(step => step.events[0].attempt))].map(number => {
@@ -161,9 +172,9 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const attempt = run.events.reduce((max, event) => Math.max(max, event.attempt), 1);
   const stoppedAttempts = new Set(run.events.filter(event => event.kind === 'stopped').map(event => event.attempt)).size;
   const logs = formatRunLogs(run.events);
-  const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : '—';
+  const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : live ? duration(liveSeconds(run, now)) : '—';
   const progressNotes = run.events.filter(event => progressKinds.has(event.kind)).length;
-  const meta = [run.issue_number === null ? 'Task' : `Issue #${run.issue_number}`, run.model, `Started ${created.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, finished && `Took ${took}`].filter(Boolean);
+  const meta = [run.issue_number === null ? 'Task' : `Issue #${run.issue_number}`, run.model, `Started ${created.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, finished ? `Took ${took}` : live && `${runWorking(run.status) ? 'Running for' : 'Paused after'} ${took}`].filter(Boolean);
   return <Page>
     <div className="run-head">
       <div className="run-head-main">

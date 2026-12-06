@@ -1,0 +1,8 @@
+.claude/
+.git/
+.next/
+.vercel/
+node_modules/
+milestone/node_modules/
+.env*
+!.env.sample

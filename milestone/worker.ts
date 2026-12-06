@@ -1,5 +1,4 @@
 import pg from 'pg';
-import { send } from '@vercel/queue';
 import { SIEClient } from '@superlinked/sie-sdk';
 import { Sandbox as E2BSandbox } from 'e2b';
 import type { Item, ScoreResult } from '@superlinked/sie-sdk';
@@ -14,7 +13,8 @@ import { connectedInstallationToken } from './github-app.ts';
 import { processOneGithubDelivery } from './github-events.ts';
 import { loadRules, rulesPrompt } from './rules.ts';
 import { claimReplay, processReplay } from './proposal-replay-worker.ts';
-import { dig, errorField, errorMessage, type AgentContinuation, type CommandSandbox, type Db, type HttpFetch, type IssueSnapshot, type Job, type Pool } from './shared.ts';
+import { scaleWorkerPool } from './worker-scaling.ts';
+import { CLAIM_GATE, dig, errorField, errorMessage, type AgentContinuation, type CommandSandbox, type Db, type HttpFetch, type IssueSnapshot, type Job, type Pool } from './shared.ts';
 
 export type TreeItem = { type?: string; path: string; sha?: string; size?: number };
 type TreeFile = { type: 'blob'; path: string; sha: string; size: number };
@@ -48,6 +48,7 @@ async function withinDeadline<T>(deadline: number | undefined, message: string, 
 }
 
 async function startHandoffQueue(job: Job) {
+  const { send } = await import('@vercel/queue');
   const enqueue = () => send(HANDOFF_QUEUE, { runId: String(job.run_id) }, { delaySeconds: 30, idempotencyKey: job.lease_token });
   const deadline = Date.now() + 15000;
   await withinDeadline(deadline, 'Could not schedule the coding worker.', async () => enqueue().catch(enqueue));
@@ -330,6 +331,7 @@ export async function claimJob(pool: Db, runId: string | null = null): Promise<J
         AND (jobs.attempts < jobs.max_attempts OR jobs.workflow_checkpoint ? 'agent')
         AND ($2::bigint IS NULL OR jobs.run_id=$2)
         AND (jobs.lease_until IS NULL OR jobs.lease_until < now())
+        AND ${CLAIM_GATE}
       ORDER BY jobs.id FOR UPDATE OF jobs SKIP LOCKED LIMIT 1
     ), claimed AS (
       UPDATE jobs SET lease_token=$1, lease_until=now()+interval '2 minutes',
@@ -408,18 +410,51 @@ export type WorkerScheduler = (task: () => void | Promise<void>) => void;
 
 /** Schedule one worker pass only after a delivery has been persisted and the webhook can acknowledge it. */
 export function scheduleWorkerTick(pool: Pool, schedule: WorkerScheduler, run: (pool: Pool) => Promise<void> = tick): void {
+  if (process.env.WORKER_MODE === 'external') return;
   schedule(() => run(pool).catch(error => {
     console.error(`Webhook-triggered worker tick failed: ${errorMessage(error)}`);
   }));
 }
 
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+/** Webhooks and replays do not need SIE, so only coding jobs wait for the models. Once they pass they stay trusted. */
+export function modelGate(check: () => Promise<void>, retryMs = 30000, now: () => number = Date.now) {
+  let ready = false, last = -Infinity;
+  const gate = async () => {
+    if (ready) return true;
+    if (now() - last < retryMs) return false;
+    last = now();
+    try { await check(); ready = true; console.log('SIE models are available. Starting coding jobs.'); }
+    catch (error) { console.error(`Coding jobs are paused until SIE is usable: ${errorMessage(error)}`); }
+    return ready;
+  };
+  gate.ready = () => ready;
+  return gate;
+}
+
 async function main(): Promise<void> {
   if (!process.env.DATABASE_URL || !process.env.CREDENTIAL_ENCRYPTION_KEY) throw new Error('DATABASE_URL and CREDENTIAL_ENCRYPTION_KEY are required.');
-  await checkModels();
+  const modelsReady = modelGate(() => checkModels());
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-  void (async () => {
+  // Cloud Run sends SIGTERM before it stops an instance; take no new work from then on.
+  let stopping = false;
+  process.once('SIGTERM', () => { stopping = true; console.log('Stopping: no more work will be claimed.'); });
+  const loops: Promise<void>[] = [];
+  if (process.env.ENILOO_WORKER_POOL_RESOURCE) {
+    const resource = process.env.ENILOO_WORKER_POOL_RESOURCE;
+    const maximum = Number(process.env.WORKER_MAX_INSTANCES || '4');
+    loops.push((async () => {
+      while (!stopping) {
+        try { await scaleWorkerPool(pool, resource, maximum, fetch, { grow: modelsReady.ready() }); }
+        catch (error) { console.error(`Worker autoscaling failed: ${errorMessage(error)}`); }
+        await sleep(15000);
+      }
+    })());
+  }
+  loops.push((async () => {
     let inboxMissing = false;
-    for (;;) {
+    while (!stopping) {
       try { await processOneGithubDelivery(pool); inboxMissing = false; }
       catch (error) {
         if (errorField(error, 'code') === '42P01') {
@@ -427,29 +462,32 @@ async function main(): Promise<void> {
           inboxMissing = true;
         } else console.error(`GitHub webhook inbox failed: ${errorMessage(error)}`);
       }
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      await sleep(2000);
     }
-  })();
-  void (async () => {
+  })());
+  loops.push((async () => {
     let missing = false;
-    for (;;) {
+    while (!stopping) {
       try {
         const request = await claimReplay(pool);
         missing = false;
         if (request) await processReplay(pool, request, item => credential(pool, { requester: item.requested_by, repository: item.repository, issue_snapshot: item.issue_snapshot }));
-        else await new Promise(resolve => setTimeout(resolve, 2000));
+        else await sleep(2000);
       } catch (error) {
         if (errorField(error, 'code') !== '42P01' || !missing) console.error(`Proposal replay worker: ${errorMessage(error)}`);
         if (errorField(error, 'code') === '42P01') missing = true;
-        await new Promise(resolve => setTimeout(resolve, 2000));
+        await sleep(2000);
       }
     }
-  })();
-  for (;;) {
+  })());
+  while (!stopping) {
+    if (!await modelsReady()) { await sleep(2000); continue; }
     await expireJobs(pool);
     const job = await claimJob(pool);
-    if (!job) { await new Promise(resolve => setTimeout(resolve, 2000)); continue; }
+    if (!job) { await sleep(2000); continue; }
     await runJob(pool, job);
   }
+  await Promise.all(loops);
+  await pool.end();
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(error => { console.error(errorMessage(error)); process.exitCode = 1; });
