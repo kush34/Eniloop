@@ -13,7 +13,7 @@ const titles: Record<string, string> = {
   progress: 'Inspected repository', plan: 'Wrote implementation plan', agent: 'Ran coding agent', diff: 'Produced diff', pull_request: 'Opened pull request',
   check: 'Ran verification', replay: 'Replay verdict', rules: 'Applied approved rules', approval: 'Approval requested', approved: 'Approved', rejected: 'Rejected',
   step: 'Workflow step', error: 'Error', stopped: 'Stopped', steer: 'Instruction added',
-  sandbox: 'Sandbox setup', agent_progress: 'Coding agent activity', publish: 'Publishing changes',
+  sandbox: 'Sandbox setup', agent_progress: 'Coding agent activity', agent_diagnostic: 'Sandbox command failed', publish: 'Publishing changes',
 };
 const progressKinds = new Set(['progress', 'sandbox', 'agent_progress', 'publish']);
 const legacyProgressKinds: Record<string, string> = {
@@ -50,7 +50,7 @@ export function groupSteps(events: RunEvent[], finishedAt?: Date): Step[] {
     }
     steps.push({
       key: event.id, kind, title: titles[kind] ?? kind, at: new Date(event.created_at), seconds: null, events: [event],
-      tone: event.kind === 'error' || event.kind === 'rejected' ? 'error' : event.kind === 'pull_request' ? 'pr' : event.kind === 'approval' ? 'wait' : 'ok',
+      tone: event.kind === 'error' || event.kind === 'agent_diagnostic' || event.kind === 'rejected' ? 'error' : event.kind === 'pull_request' ? 'pr' : event.kind === 'approval' ? 'wait' : 'ok',
     });
   }
   steps.forEach((step, index) => {

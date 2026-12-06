@@ -1,4 +1,5 @@
 import { defaultBuildLogger, Template } from 'e2b';
+import { SANDBOX_CONTEXT_BASE } from './sandbox-context.ts';
 
 // Builds the E2B template the coding agent runs in: common language toolchains and CLI tools on a bigger VM.
 // Run `npm run build-template --prefix milestone` (needs E2B_API_KEY), then set E2B_TEMPLATE to the name below.
@@ -15,6 +16,7 @@ export const template = Template()
     'ln -sf "$(command -v fdfind)" /usr/local/bin/fd',
     'rm -rf /var/lib/apt/lists/*',
   ], root)
+  .runCmd(`mkdir -p /opt/eniloo && printf '%s' '${Buffer.from(SANDBOX_CONTEXT_BASE).toString('base64')}' | base64 -d > /opt/eniloo/README.md && chmod 644 /opt/eniloo/README.md`, root)
   // pnpm and yarn come from corepack, which also honors a repository's packageManager field.
   .runCmd(['corepack enable', 'corepack prepare pnpm@latest --activate', 'npm install -g typescript'], root)
   .runCmd('pip3 install --no-cache-dir --break-system-packages uv pytest ruff', root)

@@ -5,6 +5,7 @@ import type { Item, ScoreResult } from '@superlinked/sie-sdk';
 import { randomUUID, createDecipheriv } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { createAgentSandbox } from './dependencies.ts';
+import { writeSandboxContext } from './sandbox-context.ts';
 import { checkout, WORKSPACE } from './checkout.ts';
 import { AgentHandoff, runAgent, type ChatClient, type ChatRequest } from './agent.ts';
 import { checkModels } from './check-models.ts';
@@ -259,11 +260,16 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
     sandboxState.sandbox = sandbox;
     if (sandboxState.lost) throw new Error('Job lease lost.');
     let rules = '';
+    let environment: string | undefined;
     if (!workspace) {
       const activeSandbox = sandbox;
       const dependencies = await withinDeadline(deadline, 'Checkout exceeded its time budget.',
         () => checkout(activeSandbox, job.repository, job.base_sha, token, deadline));
+      environment = dependencies;
       if (typeof dependencies === 'string') await event(pool, job, 'progress', dependencies);
+      const plans = await pool.query<{ message: string }>("SELECT message FROM run_events WHERE run_id=$1 AND attempt=(SELECT attempts FROM jobs WHERE id=$2) AND kind='plan' ORDER BY id DESC LIMIT 1", [job.run_id, job.id]);
+      const publication = job.issue_snapshot._eniloo_pr_branch ? 'Eniloop updates the existing pull request branch.' : job.issue_snapshot._eniloo_direct_task && !job.issue_snapshot._eniloo_publish_task ? 'Eniloop records the patch without publishing a pull request.' : 'Eniloop publishes changes according to the run settings.';
+      await writeSandboxContext(activeSandbox, dependencies, publication, plans.rows[0]?.message);
       const repositoryId = Number(job.issue_snapshot._eniloo_repository_id);
       const loaded = Number.isSafeInteger(repositoryId) && repositoryId > 0 ? rulesPrompt(await loadRules(pool, repositoryId)) : rulesPrompt([]);
       rules = loaded.prompt;
@@ -281,7 +287,8 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
     const summary = workspace?.summary ?? await runAgent(
       sie, sandbox, job.issue_snapshot, message => event(pool, job, 'agent_progress', message),
       job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim(), undefined, undefined, rules,
-      deadline || workspace?.checkpoint ? { deadline: deadline ?? Infinity, checkpoint: workspace?.checkpoint, beforeCommand: beforeMutation } : undefined
+      deadline || workspace?.checkpoint ? { deadline: deadline ?? Infinity, checkpoint: workspace?.checkpoint, beforeCommand: beforeMutation } : undefined,
+      environment, message => event(pool, job, 'agent_diagnostic', message)
     );
     if (deadline && !workspace?.summary && remaining() < 120000) {
       handoff = { sandboxId: sandbox.sandboxId, summary };

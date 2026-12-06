@@ -1,6 +1,7 @@
 import { SIEClient } from '@superlinked/sie-sdk';
 import { connectedInstallationToken } from './github-app.ts';
 import { createAgentSandbox } from './dependencies.ts';
+import { writeSandboxContext } from './sandbox-context.ts';
 import { checkout, WORKSPACE } from './checkout.ts';
 import { runAgent } from './agent.ts';
 import { captureProposal } from './proposals.ts';
@@ -40,13 +41,18 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
   };
 
   let workspace: Sandbox | undefined;
+  let environment: string | undefined;
   async function createSandbox(sha: string): Promise<Sandbox> {
     await assertActive();
     const sandbox = await createAgentSandbox({ timeoutMs: remaining() });
     state.sandbox = sandbox;
     try {
       await assertActive();
-      await checkout(sandbox, job.repository, sha, token);
+      const setup = await checkout(sandbox, job.repository, sha, token);
+      if (sha === job.base_sha && !workspace) {
+        environment = setup;
+        await writeSandboxContext(sandbox, setup, 'Workflow steps control verification, approval, and publication.');
+      }
       await assertActive();
       return sandbox;
     } catch (error) {
@@ -85,7 +91,10 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
       ({ exitCode, stdout, stderr } = await sandbox.commands.run(`set -e\n${command}`, { cwd: WORKSPACE, timeoutMs: Math.min(120000, remaining()) }));
     } catch (error) {
       const code = errorField(error, 'exitCode');
-      if (typeof code !== 'number') throw new Error(`${label} could not finish.`);
+      if (typeof code !== 'number') {
+        await event('check', `${label} could not finish. ${errorMessage(error)}`);
+        throw new Error(`${label} could not finish.`);
+      }
       exitCode = code;
       stdout = errorField(error, 'stdout');
       stderr = errorField(error, 'stderr');
@@ -133,7 +142,7 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
         if (upstream.length) {
           await event('handoff', `Inputs for ${step.name} · ${upstream.length} earlier results\n\n${JSON.stringify(upstream, null, 2)}`);
         }
-        const summary = await runAgent(client, sandbox, issue, message => event('agent_progress', message), model, step, upstream, rules);
+        const summary = await runAgent(client, sandbox, issue, message => event('agent_progress', message), model, step, upstream, rules, undefined, environment, message => event('agent_diagnostic', message));
         await event('agent', summary);
         if (issue._eniloo_feedback) await captureProposal(sandbox, pool, job, event);
         return summary;
