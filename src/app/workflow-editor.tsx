@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { stepLabels, stepOutputs, validateWorkflow, type Port, type SavedWorkflow, type Step, type StepType, type Workflow } from '../../milestone/workflows.ts';
 import { ReactFlowProvider, useReactFlow, useViewport } from '@xyflow/react';
 import { Icon } from './sidebar';
+import { SieModelBadge } from '../components/sie-model-badge';
 import { Tabs } from '../components/ui';
 import { WorkflowCanvas, arrangeSteps, canConnect, nodeWidth, nodeHeight, stepIcons, type StepEdge } from './workflow-canvas';
 
@@ -64,13 +65,14 @@ type EditorProps = {
   sources: { id: string; number: number; title: string | null }[];
   issueError: boolean;
   requestKey: string;
+  model?: string;
 };
 
 export function WorkflowEditor(props: EditorProps) {
   return <ReactFlowProvider><Editor {...props}/></ReactFlowProvider>;
 }
 
-function Editor({ initial, historical, template, csrf, repository, issues, sources, issueError, requestKey }: EditorProps) {
+function Editor({ initial, historical, template, csrf, repository, issues, sources, issueError, requestKey, model }: EditorProps) {
   const [saved, setSaved] = useState(initial);
   const [runKey, setRunKey] = useState(requestKey);
   const [sourceMode, setSourceMode] = useState(false);
@@ -235,7 +237,10 @@ function Editor({ initial, historical, template, csrf, repository, issues, sourc
     <div className="workflow-main" inert={compact && showAssistant}>
       <div className="workflow-editor-head">
         <div><Link href={loops} onClick={event => { if (dirty && !window.confirm('Leave without saving workflow changes?')) event.preventDefault(); }}>← Loops</Link>
-          <h1>{draft.name || 'Untitled workflow'}</h1>
+          <div className="workflow-model-title">
+            {model && (!historical || draft.nodes.some(node => node.type === 'agent')) && <SieModelBadge model={model}/>}
+            <h1>{draft.name || 'Untitled workflow'}</h1>
+          </div>
           <span className="muted">{historical ? `Version ${saved?.version} · history` : dirty || !saved ? 'Unsaved draft' : `Saved · v${saved.version}`}</span>
         </div>
         <div className="workflow-actions">

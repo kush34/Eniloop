@@ -354,7 +354,7 @@ function renderInline(nodes: Inline[], ctx: Ctx): React.ReactNode[] {
 
 type CaretTrack = { x: number; y: number; glide?: Animation } | null
 
-function Caret({ ink, reduced, trackRef }: { ink?: string; reduced: boolean; trackRef: React.RefObject<CaretTrack> }) {
+function Caret({ ink, reduced, trackRef, children }: { ink?: string; reduced: boolean; trackRef: React.RefObject<CaretTrack>; children?: React.ReactNode }) {
     const ref = useRef<HTMLSpanElement>(null)
 
     // the dot slides to each new word, starting from wherever it visibly is so a slide cut short never snaps back
@@ -391,9 +391,9 @@ function Caret({ ink, reduced, trackRef }: { ink?: string; reduced: boolean; tra
             ref={ref}
             aria-hidden
             data-slot="streaming-response-caret"
-            className="ml-1.5 inline-block size-[0.4em] rounded-full bg-current align-[0.05em] opacity-60 motion-safe:animate-pulse"
-            style={ink ? { backgroundColor: ink } : undefined}
-        />
+            className={cn('ml-1.5 inline-block', children ? 'align-middle' : 'size-[0.4em] rounded-full bg-current align-[0.05em] opacity-60 motion-safe:animate-pulse')}
+            style={!children && ink ? { backgroundColor: ink } : undefined}
+        >{children}</span>
     )
 }
 
@@ -471,6 +471,7 @@ export type StreamingResponseProps = Omit<React.ComponentProps<'div'>, 'children
     status?: StreamingResponseStatus
     speed?: number
     ink?: string
+    caretContent?: React.ReactNode
     actions?: boolean
     onRetry?: () => void
     onCopy?: (text: string) => void
@@ -481,6 +482,7 @@ function StreamingResponse({
     status = 'done',
     speed = SPEED,
     ink,
+    caretContent,
     actions = true,
     onRetry,
     onCopy,
@@ -547,7 +549,7 @@ function StreamingResponse({
     const visible = text.slice(0, shown)
     const settled = status === 'stopped' || (!streaming && shown >= text.length)
     const caretTrack = useRef<CaretTrack>(null)
-    const caret = !settled ? <Caret key="caret" ink={ink} reduced={reduced} trackRef={caretTrack} /> : null
+    const caret = !settled ? <Caret key="caret" ink={ink} reduced={reduced} trackRef={caretTrack}>{caretContent}</Caret> : null
 
     const ctx: Ctx = { i: 0, from: reduced ? Infinity : run ? 0 : initialWords, ink, caret }
     const blocks = parseBlocks(visible)

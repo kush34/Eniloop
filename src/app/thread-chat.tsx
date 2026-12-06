@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { PromptBox } from '../components/prompt-box';
+import { SieModelBadge } from '../components/sie-model-badge';
 import { StreamingResponse, type StreamingResponseStatus } from '../components/streaming-response';
 import type { ThreadMessage } from '../lib/thread-chat';
 
@@ -12,7 +13,7 @@ type Shown = ThreadMessage & { status?: StreamingResponseStatus };
  * Server history refreshes while idle, and a reply in progress stays visible.
  * `opening` is sent once after the server confirms there is no history yet.
  */
-export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions, onChanged }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[]; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void }) {
+export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions, onChanged, model }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[]; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void; model?: string }) {
   const [messages, setMessages] = useState<Shown[]>(initial);
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
@@ -82,6 +83,7 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
       {messages.map((message, index) => message.role === 'user'
         ? <p key={message.id} className="thread-ask-question">{message.content}</p>
         : <StreamingResponse key={message.id} className="thread-ask-answer" text={message.content} status={message.status ?? 'done'}
+            caretContent={model ? <SieModelBadge model={model}/> : undefined}
             onRetry={index === messages.length - 1 && !busy && lastQuestion ? () => void ask(lastQuestion) : undefined}/>)}
       <div ref={end}/>
     </div>}
