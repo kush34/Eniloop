@@ -15,7 +15,6 @@ import { connectedInstallationToken } from './github-app.ts';
 import { processOneGithubDelivery } from './github-events.ts';
 import { loadRules, rulesPrompt } from './rules.ts';
 import { claimReplay, processReplay } from './proposal-replay-worker.ts';
-import { scaleWorkerPool } from './worker-scaling.ts';
 import { CLAIM_GATE, dig, errorField, errorMessage, type AgentContinuation, type CommandSandbox, type Db, type HttpFetch, type IssueSnapshot, type Job, type Pool } from './shared.ts';
 
 export type TreeItem = { type?: string; path: string; sha?: string; size?: number };
@@ -449,17 +448,6 @@ async function main(): Promise<void> {
   let stopping = false;
   process.once('SIGTERM', () => { stopping = true; console.log('Stopping: no more work will be claimed.'); });
   const loops: Promise<void>[] = [];
-  if (process.env.ENILOO_WORKER_POOL_RESOURCE) {
-    const resource = process.env.ENILOO_WORKER_POOL_RESOURCE;
-    const maximum = Number(process.env.WORKER_MAX_INSTANCES || '4');
-    loops.push((async () => {
-      while (!stopping) {
-        try { await scaleWorkerPool(pool, resource, maximum, fetch, { grow: modelsReady.ready() }); }
-        catch (error) { console.error(`Worker autoscaling failed: ${errorMessage(error)}`); }
-        await sleep(15000);
-      }
-    })());
-  }
   loops.push((async () => {
     let inboxMissing = false;
     while (!stopping) {

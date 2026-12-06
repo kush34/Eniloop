@@ -16,7 +16,7 @@ export type ScaleOptions = {
 // Keep the current capacity while work is active: Cloud Run chooses which
 // instance to terminate, so shrinking a busy pool can interrupt a task.
 export function desiredWorkers(current: number, jobs: number, otherWork: number, maximum: number, grow = true): number {
-  if (jobs === 0 && otherWork === 0) return 1;
+  if (jobs === 0 && otherWork === 0) return 0;
   return grow ? Math.max(current, Math.min(maximum, Math.max(1, jobs))) : current;
 }
 
@@ -52,8 +52,8 @@ export async function scaleWorkerPool(pool: Pool, resource: string, maximum: num
       return await response.json() as WorkerPool;
     };
     const before = await lookup();
-    const current = before.scaling?.manualInstanceCount;
-    if (before.scaling?.scalingMode !== 'MANUAL' || !Number.isSafeInteger(current) || !current || current < 1) throw new Error('Worker pool must use manual scaling with at least one instance.');
+    const current = before.scaling?.manualInstanceCount ?? 0;
+    if (before.scaling?.scalingMode !== 'MANUAL' || !Number.isSafeInteger(current) || current < 0) throw new Error('Worker pool must use manual scaling.');
     const target = desiredWorkers(current, work.jobs, work.otherWork, maximum, grow);
     if (target === current) return;
     const resize = async () => {
@@ -73,7 +73,7 @@ export async function scaleWorkerPool(pool: Pool, resource: string, maximum: num
     const started = Date.now();
     for (;;) {
       const state = await lookup();
-      const settled = state.observedGeneration === state.generation && !state.reconciling && state.terminalCondition?.state === 'CONDITION_SUCCEEDED' && state.scaling?.manualInstanceCount === target;
+      const settled = state.observedGeneration === state.generation && !state.reconciling && state.terminalCondition?.state === 'CONDITION_SUCCEEDED' && (state.scaling?.manualInstanceCount ?? 0) === target;
       // A resize bumps the generation; without one, give Cloud Run a moment to start before trusting the settled state.
       if (settled && (state.generation !== before.generation || Date.now() - started >= 30000)) return;
       if (Date.now() - started >= drainTimeoutMs) throw new Error('Cloud Run did not finish resizing the worker pool; claims resume.');
