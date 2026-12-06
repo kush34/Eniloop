@@ -73,7 +73,7 @@ export async function checkout(sandbox: CommandSandbox & FileSandbox, repository
       const detail = typeof stderr === 'string' ? stderr.replaceAll(token, '[redacted]').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 1000) : '';
       throw new Error(`Sandbox checkout failed${detail ? `: ${detail}` : '.'}`);
     }
-    return await installDependencies(sandbox, WORKSPACE, dir, remaining);
+    return await installDependencies(sandbox, WORKSPACE, remaining);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -1,6 +1,6 @@
-import { Sandbox as E2BSandbox } from 'e2b';
 import { SIEClient } from '@superlinked/sie-sdk';
 import { connectedInstallationToken } from './github-app.ts';
+import { createAgentSandbox } from './dependencies.ts';
 import { checkout, WORKSPACE } from './checkout.ts';
 import { runAgent } from './agent.ts';
 import { captureProposal } from './proposals.ts';
@@ -42,7 +42,7 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
   let workspace: Sandbox | undefined;
   async function createSandbox(sha: string): Promise<Sandbox> {
     await assertActive();
-    const sandbox = await E2BSandbox.create({ timeoutMs: remaining(), allowInternetAccess: false });
+    const sandbox = await createAgentSandbox({ timeoutMs: remaining() });
     state.sandbox = sandbox;
     try {
       await assertActive();

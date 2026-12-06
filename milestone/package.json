@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build-template": "node build-template.ts",
     "worker": "node worker.ts",
     "test": "node --test *.test.ts",
     "start": "node server.ts"
