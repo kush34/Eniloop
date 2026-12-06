@@ -133,6 +133,8 @@ header .crumb-current { color: var(--text); }
 .run-step-chevron { color: var(--faint); }
 .run-step-toggle[aria-expanded="true"] .run-step-chevron { transform: rotate(90deg); }
 .run-step-body { margin: 0 0 8px calc(28px + var(--space-3) + 4px); }
+.run-step-content { display: flex; align-items: flex-start; gap: var(--space-2); }
+.run-step-scroll { flex: 1; min-width: 0; max-height: 300px; overflow: auto; overscroll-behavior: contain; }
 .run-marker { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--success-soft); color: var(--success); }
 .run-marker-error { background: var(--danger-soft); color: var(--danger); }
 .run-marker-pr, .run-marker-wait { background: var(--accent-soft); color: var(--accent); }
