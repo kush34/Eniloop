@@ -34,7 +34,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
   if (activeTab === 'Tickets') return <SidebarProvider initialMode={initialMode}>
     <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
     <section className="content"><WorkspaceHeader activeTab={activeTab}/>
-      <Suspense fallback={<Page><PageHeader title="Tickets"/><p role="status">Loading tickets…</p></Page>}><TicketsView selectedRepo={repo}/></Suspense>
+      <Suspense fallback={<Page><div className="tickets-header"><div><h1>Tickets</h1><p>Pick a ticket to start a run, or open a new one.</p></div></div><div className="tickets-filters" aria-hidden="true"><div className="skeleton skeleton-line"/></div><div className="tickets-tabs" aria-hidden="true">Open · Closed · All</div><div className="tickets-box" role="status" aria-label="Loading tickets"><div className="tickets-table-head ticket-grid"><span>Ticket</span><span>Source</span><span>Label</span><span>Updated</span><span/></div>{[0, 1, 2, 3, 4, 5].map(row => <div className="ticket-grid" key={row}><div className="skeleton skeleton-line"/></div>)}</div></Page>}><TicketsView selectedRepo={repo}/></Suspense>
     </section>
   </SidebarProvider>;
   const connectors = activeTab === 'Connectors';

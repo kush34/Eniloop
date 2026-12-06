@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getConnection } from '../../../lib/connections';
+import { executionRepository } from '../../../lib/execution-repository';
 import { canReviewRepository, config, getSession, openIssues, pullRequestView, repositories, type Repository } from '../../../lib/github';
 import { getProposals, getRuns, getThreadRun, getThreadRuns } from '../../../lib/runs';
 import type { ExecutionDetail, ExecutionIssues, ExecutionResponse } from '../../../lib/execution-data';
@@ -37,21 +38,22 @@ export async function GET(request: NextRequest) {
     const session = await getSession(request.cookies.get('eniloo')?.value);
     if (!session?.token || !session.userId) return NextResponse.json<ExecutionResponse>({ status: 'disconnected' }, { headers });
     const saved = await getConnection(session.userId);
-    const repository = saved && (await repositories(session.token)).find(repo =>
-      repo.id === saved.id && repo.installation === saved.installation && repo.name === saved.name);
-    if (!repository) return NextResponse.json<ExecutionResponse>({ status: 'disconnected' }, { headers });
-
     const params = request.nextUrl.searchParams;
     const id = params.get('run');
+    const requestedRepo = params.get('repo');
+    if (requestedRepo !== null && (!id || !/^[1-9]\d{0,15}$/.test(requestedRepo))) return NextResponse.json({ error: 'Invalid repository.' }, { status: 400, headers });
+    const available = await repositories(session.token);
+    const { repository, connected } = executionRepository(available, saved, requestedRepo);
+    if (!repository) return NextResponse.json<ExecutionResponse>({ status: 'disconnected' }, { headers });
     const [runs, detail, options] = await Promise.all([
       id === null ? getThreadRuns(session.userId, repository) : undefined,
       id !== null ? runDetail(repository, session.userId, session.token, id) : undefined,
       id === null && params.has('issues') ? issueOptions(repository, session.token) : undefined,
     ]);
     return NextResponse.json<ExecutionResponse>({ status: 'ready', workspace: {
-      scope: `${session.userId}:${repository.id}`, userId: session.userId, csrf: session.csrf,
+      scope: `${session.userId}:${repository.id}`, userId: session.userId, connected, csrf: connected ? session.csrf : undefined,
       repository: { id: repository.id, name: repository.name },
-    }, list: runs?.map(({ own, created_at, ...run }) => ({ ...run, created_at: created_at.toISOString() })), detail, options }, { headers });
+    }, list: runs?.map(({ own, created_at, ...run }) => ({ ...run, created_at: created_at.toISOString() })), detail: detail && !connected ? { ...detail, canApprove: false, canMerge: false } : detail, options }, { headers });
   } catch {
     return NextResponse.json({ error: 'Unable to load executions. Try again.' }, { status: 502, headers });
   }

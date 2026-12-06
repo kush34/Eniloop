@@ -81,9 +81,9 @@ function RunExtras({ detail, proposal, queued, workspace, onChanged }: {
   const { run, proposals, canApprove } = detail;
   const { csrf, userId } = workspace;
   return <>
-    <RunFeedback run={run} proposals={proposals} selected={proposal} csrf={canApprove ? csrf : undefined}/>
+    <RunFeedback run={run} proposals={proposals} selected={proposal} csrf={canApprove ? csrf : undefined} repositoryId={workspace.connected === false ? workspace.repository.id : undefined}/>
     {queued === run.id && <Notice tone="success">Run #{queued} submitted.</Notice>}
-    {run.approval_step && !canApprove && <Notice>Share this execution link with a repository maintainer for approval.</Notice>}
+    {run.approval_step && !canApprove && <Notice>{workspace.connected === false ? 'Connect this repository to make a decision on this run.' : 'Share this execution link with a repository maintainer for approval.'}</Notice>}
     {run.approval_step && canApprove && csrf && <ExecutionForm action="/api/runs/decision" className="ui-card workflow-approval">
       <h2>Awaiting approval</h2><p>{run.events.findLast(event => event.kind === 'approval')?.message}</p>
       <p className="muted">A repository maintainer can approve and resume this run or reject it.</p>
@@ -121,6 +121,7 @@ function MergePullRequest({ run, csrf, onChanged }: { run: ExecutionDetail['run'
 export function ExecutionsView() {
   const params = useSearchParams();
   const runId = params.get('run') || null;
+  const repositoryId = runId ? params.get('repo') : null;
   const workflow = params.get('workflow') ?? '';
   const workflowFilter = workflowId.test(workflow) ? workflow : undefined;
   const proposal = params.get('proposal') ?? undefined;
@@ -131,8 +132,9 @@ export function ExecutionsView() {
   const { refresh: refreshHome } = useHomeCache();
   const [failedId, setFailedId] = useState<string | null>();
   const [refreshingId, setRefreshingId] = useState<string>();
-  const detail = runId ? cache.details.get(runId)?.data : undefined;
-  const list = cache.list?.data;
+  const matchingWorkspace = repositoryId ? String(cache.workspace?.repository.id) === repositoryId : cache.workspace?.connected !== false;
+  const detail = matchingWorkspace && runId ? cache.details.get(runId)?.data : undefined;
+  const list = matchingWorkspace ? cache.list?.data : undefined;
   const latest = useRef(cache);
   const refreshRun = () => { refresh(); refreshHome(); };
   const includeIssues = !runId && !workflowFilter;
@@ -150,13 +152,15 @@ export function ExecutionsView() {
     async function load() {
       if (pending) return;
       const current = latest.current;
-      const entry = runId ? current.details.get(runId) : current.list;
+      const sameRepository = repositoryId ? String(current.workspace?.repository.id) === repositoryId : current.workspace?.connected !== false;
+      const entry = sameRepository ? (runId ? current.details.get(runId) : current.list) : undefined;
       const needsIssues = includeIssues && !isFresh(current.options, revision, issuesLifetime);
       if (isFresh(entry, revision) && !needsIssues) return;
       pending = true;
       const read = { revision, readAt: Date.now() };
       const request = new URLSearchParams();
       if (runId) request.set('run', runId);
+      if (repositoryId) request.set('repo', repositoryId);
       if (needsIssues) request.set('issues', '1');
       try {
         const response = await fetch(`/api/executions?${request}`, { cache: 'no-store', signal: controller.signal });
@@ -182,7 +186,7 @@ export function ExecutionsView() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', poll);
     };
-  }, [runId, includeIssues, revision, store]);
+  }, [runId, repositoryId, includeIssues, revision, store]);
 
   const loadedRun = detail?.run.id;
   useEffect(() => {
@@ -192,7 +196,7 @@ export function ExecutionsView() {
     }
   }, [loadedRun]);
 
-  const workspace = cache.workspace;
+  const workspace = matchingWorkspace ? cache.workspace : undefined;
   const failed = failedId === runId;
   const summary = runId ? list?.find(run => run.id === runId) : undefined;
   const body = () => {
@@ -205,14 +209,14 @@ export function ExecutionsView() {
           { label: 'Repository', value: <a href={`https://github.com/${workspace.repository.name}`} target="_blank" rel="noreferrer">{workspace.repository.name}</a> },
           ...(run.issue_number !== null ? [{ label: 'Issue', value: <a href={`https://github.com/${workspace.repository.name}/issues/${run.issue_number}`} target="_blank" rel="noreferrer">#{run.issue_number}</a> }] : []),
           ...(run.model ? [{ label: 'Model', value: run.model }] : []),
-          ...(run.workflow_id && run.requester === workspace.userId ? [{ label: 'Workflow', value: <Link href={`/?tab=loops&workflow=${run.workflow_id}&version=${run.workflow_version}`}>{run.workflow_name} · v{run.workflow_version}</Link> }] : []),
+          ...(workspace.connected !== false && run.workflow_id && run.requester === workspace.userId ? [{ label: 'Workflow', value: <Link href={`/?tab=loops&workflow=${run.workflow_id}&version=${run.workflow_version}`}>{run.workflow_name} · v{run.workflow_version}</Link> }] : []),
           { label: 'Created', value: new Date(run.created_at).toLocaleString() },
         ]}
         actions={<>
           {detail.canMerge && detail.pullRequest?.state === 'open' && detail.pullRequest.mergeable && workspace.csrf &&
             <MergePullRequest run={run} csrf={workspace.csrf} onChanged={refreshRun}/>}
           {run.retry_finished_at && workspace.csrf && <RetryRun key={run.retry_finished_at} id={run.id} finishedAt={run.retry_finished_at} csrf={workspace.csrf} onChanged={refreshRun}/>}
-          {run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) && <Link className="ui-btn ui-btn-secondary ui-btn-md" href={`/feedback/${run.id}`}>Give feedback</Link>}
+          {workspace.connected !== false && run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) && <Link className="ui-btn ui-btn-secondary ui-btn-md" href={`/feedback/${run.id}`}>Give feedback</Link>}
         </>}
         extras={<RunExtras detail={detail} proposal={proposal} queued={queued} workspace={workspace} onChanged={refreshRun}/>}/>;
     }
