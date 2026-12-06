@@ -290,7 +290,7 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
     await sandbox.commands.run('git add -A && git -c core.pager=cat diff --no-ext-diff --cached --binary ' + job.base_sha + ' > /tmp/eniloo.patch && test "$(wc -c < /tmp/eniloo.patch)" -le 16000', { cwd: WORKSPACE, timeoutMs: 30000 });
     const diff = await sandbox.files.read('/tmp/eniloo.patch');
     if (!diff.trim()) {
-      if (!job.issue_snapshot._eniloo_comment_url) throw new Error('The agent produced no changes.');
+      if (!job.issue_snapshot._eniloo_comment_url && !job.issue_snapshot._eniloo_direct_task) throw new Error('The agent produced no changes.');
       await finish(pool, job, 'completed');
       return;
     }
