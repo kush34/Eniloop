@@ -4,6 +4,7 @@ import { getConnection } from '../lib/connections';
 import { getSession, allTickets, repositories, repositoryLabels } from '../lib/github';
 import { Tickets } from './tickets';
 import { getThreadRuns } from '../lib/runs';
+import { listWorkflows } from '../lib/workflows';
 
 export async function TicketsView({ selectedRepo }: { selectedRepo?: string }) {
   try {
@@ -22,19 +23,19 @@ export async function TicketsView({ selectedRepo }: { selectedRepo?: string }) {
       <div><ButtonLink href="/?tab=connectors" variant="primary">Connect a repository</ButtonLink></div>
     </Page>;
 
-    const scope = selectedRepo === 'all' ? repos : [repo];
-    const results = await Promise.all(scope.map(async source => {
+    const allRepositories = !selectedRepo || selectedRepo === 'all';
+    const scope = allRepositories ? repos : [repo];
+    const [results, workflowResult, labelResults] = await Promise.all([Promise.all(scope.map(async source => {
       const [issues, labels, runs] = await Promise.allSettled([allTickets(source, session.token!), repositoryLabels(source, session.token!), getThreadRuns(session.userId!, source)]);
       return { source, issues, labels, runs };
-    }));
+    })), listWorkflows(session.userId).catch(() => null), Promise.all(repos.map(async source => ({ id: source.id, labels: await repositoryLabels(source, session.token!).catch(() => null) })))]);
     const failedRepositories = results.filter(result => result.issues.status === 'rejected').map(result => result.source.name);
     const tickets = results.flatMap(({ source, issues }) => issues.status === 'fulfilled' ? issues.value.map(ticket => ({ ...ticket, source })) : []);
     const labels = Array.from(new Set(results.flatMap(result => result.labels.status === 'fulfilled' ? result.labels.value : []))).sort((a, b) => a.localeCompare(b));
     const runs = results.flatMap(({ source, runs }) => runs.status === 'fulfilled' ? runs.value.map(({ id, issue_number, status, created_at }) => ({ id, issue_number, status, created_at: created_at.toISOString(), repositoryId: source.id })) : []);
-    const formLabelResult = results.find(result => result.source.id === repo.id)?.labels;
-    return <Tickets key={selectedRepo === 'all' ? 'all' : `${repo.id}:${repo.installation}`} repository={repo} repositories={repos} csrf={session.csrf}
-      allRepositories={selectedRepo === 'all'} issues={failedRepositories.length === results.length ? undefined : tickets} failedRepositories={failedRepositories} labels={labels}
-      formLabels={formLabelResult?.status === 'fulfilled' ? formLabelResult.value : undefined}
+    return <Tickets key={allRepositories ? 'all' : `${repo.id}:${repo.installation}`} repository={repo} repositories={repos} csrf={session.csrf}
+      allRepositories={allRepositories} issues={failedRepositories.length === results.length ? undefined : tickets} failedRepositories={failedRepositories} labels={labels}
+      labelsByRepository={labelResults} workflows={workflowResult?.map(({ id, version, name }) => ({ id, version, name })) ?? null}
       canRunRepositoryId={saved?.id} runs={results.some(result => result.runs.status === 'rejected') ? undefined : runs}/>;
   } catch {
     return <Page>

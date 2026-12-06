@@ -32,13 +32,15 @@ function descriptionParts(body: string) {
   const remaining = lines.slice(start + 1, end).filter(line => !/^\s*[-*]\s+(?:\[[ xX]\]\s*)?(.+)$/.test(line));
   return { description: [...lines.slice(0, start), ...remaining, ...lines.slice(end)].join('\n').replace(/^#{1,6}\s*description:?\s*\n/i, ''), criteria };
 }
-export function Tickets({ repository, repositories, csrf, issues, failedRepositories = [], labels, formLabels, runs, canRunRepositoryId, allRepositories = false }: {
-  repository: Repository; repositories: Repository[]; csrf: string; issues?: SourcedTicket[]; failedRepositories?: string[]; labels?: string[]; formLabels?: string[]; runs?: Run[]; canRunRepositoryId?: number; allRepositories?: boolean;
+export function Tickets({ repository, repositories, csrf, issues, failedRepositories = [], labels, labelsByRepository, workflows, runs, canRunRepositoryId, allRepositories = false }: {
+  repository: Repository; repositories: Repository[]; csrf: string; issues?: SourcedTicket[]; failedRepositories?: string[]; labels?: string[]; labelsByRepository: { id: number; labels: string[] | null }[]; workflows: { id: string; version: number; name: string }[] | null; runs?: Run[]; canRunRepositoryId?: number; allRepositories?: boolean;
 }) {
   const router = useRouter();
   const [composing, setComposing] = useState(false);
   const [mode, setMode] = useState<'write' | 'preview'>('write');
   const [title, setTitle] = useState('');
+  const [createRepoId, setCreateRepoId] = useState(String(repository.id));
+  const [workflow, setWorkflow] = useState('');
   const [body, setBody] = useState('');
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -87,6 +89,19 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('keydown', onKey); opener.current?.focus(); };
   }, [selected]);
+  async function switchRepository(source: Repository) {
+    if (source.id === canRunRepositoryId) return;
+    const data = new FormData();
+    data.set('csrf', csrf); data.set('repository', String(source.id)); data.set('return_to', 'home');
+    const response = await fetch('/api/repository', { method: 'POST', body: data });
+    if (!response.ok || !response.redirected || new URL(response.url).origin !== window.location.origin) throw new Error('Unable to switch repositories. Check Connectors and try again.');
+  }
+  async function runWithoutTicket() {
+    if (!selectedTicket || runBusy) return;
+    setRunBusy(true); setRunError('');
+    try { await switchRepository(selectedTicket.source); window.location.assign('/?tab=home'); }
+    catch (failure) { setRunError(failure instanceof Error ? failure.message : 'Unable to switch repositories.'); setRunBusy(false); }
+  }
   async function startRun() {
     if (!selectedTicket || runBusy) return;
     setRunBusy(true); setRunError('');
@@ -94,6 +109,12 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
     const data = new FormData();
     data.set('csrf', csrf); data.set('repository', String(selectedTicket.source.id)); data.set('issue', String(selectedTicket.number)); data.set('request_key', requestKey.current); data.set('response', 'json');
     try {
+      await switchRepository(selectedTicket.source);
+      if (workflow) {
+        const chosen = workflows?.find(item => item.id === workflow);
+        if (!chosen) throw new Error('Workflow is unavailable.');
+        data.set('workflow', chosen.id); data.set('workflow_version', String(chosen.version));
+      }
       const response = await fetch('/api/runs', { method: 'POST', body: data });
       if (!response.ok) throw new Error(await response.text() || 'Unable to start the run.');
       const result = await response.json();
@@ -104,13 +125,15 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!title.trim() || busy) return;
+    const createRepo = repositories.find(item => String(item.id) === createRepoId);
+    if (!createRepo) return;
     setBusy(true);
     setError('');
     try {
       const response = await fetch('/api/tickets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-        body: JSON.stringify({ repository: repository.id, installation: repository.installation, title, body, labels: selectedLabels }),
+        body: JSON.stringify({ repository: createRepo.id, installation: createRepo.installation, title, body, labels: selectedLabels }),
       });
       if (!response.ok) {
         setError(await response.text());
@@ -118,7 +141,7 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
       }
       const ticket: Ticket = await response.json();
       setLatest(ticket);
-      setCreated(previous => [{ ...ticket, source: repository, state: 'open', body, created: new Date().toISOString(), updated: new Date().toISOString() }, ...previous]);
+      setCreated(previous => [{ ...ticket, source: createRepo, state: 'open', body, created: new Date().toISOString(), updated: new Date().toISOString() }, ...previous]);
       setMissingLabels(selectedLabels.filter(label => !ticket.labels.includes(label)));
       setTitle('');
       setBody('');
@@ -132,7 +155,8 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
     }
   }
 
-  const tickets = [...(issues ?? []), ...created.filter(ticket => !issues?.some(issue => ticket.number === issue.number && ticket.source.id === issue.source.id))];
+  const formLabels = labelsByRepository.find(item => String(item.id) === createRepoId)?.labels;
+  const tickets = [...(issues ?? []), ...created.filter(ticket => (allRepositories || ticket.source.id === repository.id) && !issues?.some(issue => ticket.number === issue.number && ticket.source.id === issue.source.id))];
   const selectedTicket = selected ? tickets.find(ticket => ticket.number === selected.number && ticket.source.id === selected.source.id) ?? selected : null;
   const filtered = tickets.filter(ticket => (!labelFilter || ticket.labels.includes(labelFilter)) && (platform === 'All platforms' || platform === 'GitHub') && `${ticket.title} #${ticket.number}`.toLowerCase().includes(query.toLowerCase().trim()));
   const shown = filtered.filter(ticket => status === 'all' || (ticket.state ?? 'open') === status).sort((a, b) => Date.parse((sort === 'newest' ? b.created : b.updated) || '') - Date.parse((sort === 'newest' ? a.created : a.updated) || ''));
@@ -163,7 +187,7 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
     </Notice>}
     {composing && <Card title="New ticket">
       <form className="ticket-form" onSubmit={submit} aria-busy={busy}>
-        <p className="muted">Creating in {repository.name}.</p>
+        <label>Repository<select value={createRepoId} disabled={busy} onChange={event => { setCreateRepoId(event.target.value); setSelectedLabels([]); }}>{repositories.map(item => <option key={`${item.installation}:${item.id}`} value={item.id}>{item.name}</option>)}</select></label>
         <label>Title
           <input value={title} required maxLength={256} readOnly={busy} autoFocus onChange={event => setTitle(event.target.value)}/>
         </label>
@@ -202,7 +226,7 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
     {!!issues && !!failedRepositories.length && <Notice role="status">Could not load tickets from {failedRepositories.join(', ')}. <button type="button" onClick={() => router.refresh()}>Try again</button></Notice>}
     <div className="tickets-box"><div className="tickets-scroll"><div className="tickets-table" aria-label="Tickets">
       <div className="tickets-table-head ticket-grid"><span>Ticket</span><span>Source</span><span>Label</span><span>Updated</span><span/></div>
-      {shown.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(ticket => <button className="ticket-row ticket-grid" key={`${ticket.source.id}:${ticket.number}`} onClick={event => { opener.current = event.currentTarget; requestKey.current = ''; setRunError(''); setSelected(ticket); }}>
+      {shown.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(ticket => <button className="ticket-row ticket-grid" key={`${ticket.source.id}:${ticket.number}`} onClick={event => { opener.current = event.currentTarget; requestKey.current = ''; setRunError(''); setWorkflow(''); setSelected(ticket); }}>
         <span className="ticket-identity"><span className="ticket-activity-slot">{liveTickets.has(`${ticket.source.id}:${ticket.number}`) && <span className="ticket-loader" role="img" aria-label="Execution in progress"/>}</span><span className="ticket-title"><strong>{ticket.title}</strong><small>#{ticket.number} · {ticket.state === 'closed' ? 'Closed' : 'Open'}</small></span></span>
         <span className="ticket-source"><PlatformBadge platform="GitHub"/><span><strong>{ticket.source.name}</strong><small>GitHub</small></span></span>
         <span className="ticket-labels">{ticket.labels.map(label => <Tag key={label}>{label}</Tag>)}</span><span className="ticket-date" title={ticket.updated ? new Date(ticket.updated).toLocaleString() : undefined}>{relative(ticket.updated)}</span><ChevronRight size={16}/>
@@ -216,9 +240,9 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
       <div className="ticket-panel-body"><section><h3>What it’s about</h3><div className="ticket-markdown">{parts?.description.trim() ? <Markdown remarkPlugins={[remarkGfm]} skipHtml>{parts.description}</Markdown> : <p>No description provided.</p>}</div>{!!parts?.criteria.length && <div className="ticket-criteria"><strong>Done when</strong>{parts.criteria.map((item, index) => <div key={index}><span className="ticket-checkbox"/><span><Markdown remarkPlugins={[remarkGfm]} skipHtml>{item}</Markdown></span></div>)}</div>}</section>
       <section><h3>Runs {ticketRuns?.length ?? ''}</h3>{!ticketRuns ? <p className="muted">Runs could not be loaded.</p> : ticketRuns.length ? <div className="ticket-runs">{ticketRuns.map(run => <a key={run.id} href={`/?tab=executions&run=${run.id}&repo=${selectedTicket.source.id}`}>Run #{run.id} <span>{run.status} · {relative(run.created_at)}</span></a>)}</div> : <div className="ticket-runs-empty"><span><Play size={16}/></span>Nothing has run on this ticket yet. Start one below and it’ll show up here.</div>}</section></div>
       <footer className="ticket-panel-footer"><h3>Send updates to</h3><div className="ticket-platforms">{platforms.map(item => <button key={item} className={updates.includes(item) ? 'selected' : ''} aria-pressed={updates.includes(item)} onClick={() => setUpdates(current => current.includes(item) ? current.filter(value => value !== item) : [...current, item])}><PlatformBadge platform={item} round/>{item}</button>)}</div><p className="ticket-run-note">Update destinations are saved in this view only; delivery is not connected yet.</p>
-      <div className="ticket-run-controls"><label><span>Mode</span><select aria-label="Run mode"><option>Default run</option></select><ChevronDown size={14}/></label><button className="tickets-primary" onClick={startRun} disabled={selectedTicket.source.id !== canRunRepositoryId || selectedTicket.state === 'closed' || runBusy}><Play size={14} fill="currentColor"/>{runBusy ? 'Starting…' : 'Start run'}</button></div>
-      {selectedTicket.source.id !== canRunRepositoryId && <p className="ticket-run-note">Connect this repository in Connectors to start a run.</p>}{selectedTicket.state === 'closed' && <p className="ticket-run-note">Reopen this ticket on GitHub to start a run.</p>}{runError && <p className="ticket-run-note" role="alert">{runError}</p>}
-      <div className="ticket-footer-links"><a href={selectedTicket.url} target="_blank" rel="noreferrer">View on GitHub <ExternalLink size={13}/></a><a href="/?tab=home">Run without a ticket</a></div></footer>
+      <div className="ticket-run-controls"><label><span>Mode</span><select aria-label="Run mode" value={workflow} onChange={event => { setWorkflow(event.target.value); requestKey.current = ''; }}><option value="">Default run</option>{workflows?.map(item => <option key={item.id} value={item.id}>{item.name} · v{item.version}</option>)}</select><ChevronDown size={14}/></label><button className="tickets-primary" onClick={startRun} disabled={selectedTicket.state === 'closed' || runBusy}><Play size={14} fill="currentColor"/>{runBusy ? 'Starting…' : 'Start run'}</button></div>
+      {workflows === null && <p className="ticket-run-note">Workflows could not be loaded.</p>}{selectedTicket.state === 'closed' && <p className="ticket-run-note">Reopen this ticket on GitHub to start a run.</p>}{runError && <p className="ticket-run-note" role="alert">{runError}</p>}
+      <div className="ticket-footer-links"><a href={selectedTicket.url} target="_blank" rel="noreferrer">View on GitHub <ExternalLink size={13}/></a><button type="button" onClick={runWithoutTicket} disabled={runBusy}>Run without a ticket</button></div></footer>
     </section></div>}
   </Page>;
 }
