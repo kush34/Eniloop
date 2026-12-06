@@ -1,10 +1,10 @@
 import { cookies } from 'next/headers';
 import { ButtonLink, Notice, Page, PageHeader } from '../components/ui';
 import { getConnection } from '../lib/connections';
-import { getSession, openTickets, repositoryLabels, verifyRepository } from '../lib/github';
+import { getSession, openTickets, repositories, repositoryLabels } from '../lib/github';
 import { Tickets } from './tickets';
 
-export async function TicketsView() {
+export async function TicketsView({ selectedRepo }: { selectedRepo?: string }) {
   try {
     const session = await getSession((await cookies()).get('eniloo')?.value);
     if (!session?.token || !session.userId || !session.csrf) return <Page>
@@ -13,14 +13,16 @@ export async function TicketsView() {
     </Page>;
 
     const saved = await getConnection(session.userId);
-    const repo = saved && await verifyRepository(saved, session.token);
+    const repos = await repositories(session.token);
+    const repo = repos.find(item => selectedRepo ? String(item.id) === selectedRepo : item.id === saved?.id && item.installation === saved?.installation)
+      ?? repos.find(item => item.id === saved?.id && item.installation === saved?.installation) ?? repos[0];
     if (!repo) return <Page>
       <PageHeader title="Tickets" description="Connect a GitHub repository to view and create tickets."/>
       <div><ButtonLink href="/?tab=connectors" variant="primary">Connect a repository</ButtonLink></div>
     </Page>;
 
     const [issues, labels] = await Promise.allSettled([openTickets(repo, session.token), repositoryLabels(repo, session.token)]);
-    return <Tickets key={`${repo.id}:${repo.installation}`} repository={repo} csrf={session.csrf}
+    return <Tickets key={`${repo.id}:${repo.installation}`} repository={repo} repositories={repos} csrf={session.csrf}
       issues={issues.status === 'fulfilled' ? issues.value : undefined}
       labels={labels.status === 'fulfilled' ? labels.value : undefined}/>;
   } catch {

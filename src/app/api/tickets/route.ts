@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { getConnection } from '../../../lib/connections';
-import { config, createIssue, equal, getSession, github, repositoryLabels, verifyRepository } from '../../../lib/github';
+import { config, createIssue, equal, getSession, github, repositories, repositoryLabels } from '../../../lib/github';
 
 export async function POST(request: NextRequest) {
   try {
@@ -21,11 +20,7 @@ export async function POST(request: NextRequest) {
       return new NextResponse('Choose up to 100 repository labels.', { status: 400 });
     }
 
-    const saved = await getConnection(session.userId);
-    if (!saved || saved.id !== payload.repository || saved.installation !== payload.installation) {
-      return new NextResponse('The connected repository changed. Reload Tickets and try again.', { status: 409 });
-    }
-    const repo = await verifyRepository(saved, session.token);
+    const repo = (await repositories(session.token)).find(item => item.id === payload.repository && item.installation === payload.installation);
     if (!repo) return new NextResponse('Reconnect the repository before creating a ticket.', { status: 403 });
 
     const selectedLabels = [...new Set<string>(labels)];

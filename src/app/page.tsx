@@ -13,8 +13,8 @@ import { Page, PageHeader } from '../components/ui';
 import { config, getSession, githubAppInstallUrl, repositories, type Session, type Repository } from '../lib/github';
 export const dynamic = 'force-dynamic';
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Settings'];
-export default async function Home({ searchParams }: { searchParams: Promise<{ tab?: string; workflow?: string; version?: string }> }) {
-  const { tab, workflow, version } = await searchParams;
+export default async function Home({ searchParams }: { searchParams: Promise<{ tab?: string; workflow?: string; version?: string; repo?: string }> }) {
+  const { tab, workflow, version, repo } = await searchParams;
   const savedMode = (await cookies()).get('eniloo-sidebar')?.value;
   const initialMode = savedMode === 'collapsed' || savedMode === 'hidden' || savedMode === 'hover' ? savedMode : 'full';
   const activeTab = tabs.find(name => name.toLowerCase() === tab) ?? 'Home';
@@ -34,7 +34,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
   if (activeTab === 'Tickets') return <SidebarProvider initialMode={initialMode}>
     <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
     <section className="content"><WorkspaceHeader activeTab={activeTab}/>
-      <Suspense fallback={<Page><PageHeader title="Tickets"/><p role="status">Loading tickets…</p></Page>}><TicketsView/></Suspense>
+      <Suspense fallback={<Page><PageHeader title="Tickets"/><p role="status">Loading tickets…</p></Page>}><TicketsView selectedRepo={repo}/></Suspense>
     </section>
   </SidebarProvider>;
   const connectors = activeTab === 'Connectors';
