@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Sandbox as E2BSandbox } from 'e2b';
+import { createAgentSandbox } from './dependencies.ts';
 import { checkout, WORKSPACE } from './checkout.ts';
 import { chooseReplayCommits, classifyCase, classifyReplay, loadCommitInputs, type CaseName, type CaseResult, type Target } from './replay.ts';
 import { CLAIM_GATE, errorField, errorMessage, type Db, type IssueSnapshot, type Pool, type Sandbox } from './shared.ts';
@@ -18,7 +18,7 @@ export async function claimReplay(db: Db): Promise<Request | undefined> {
 }
 
 export async function processReplay(pool: Pool, request: Request, credential: (request: Request) => Promise<string>, runtime: { create(): Promise<Sandbox>; checkout: typeof checkout } = {
-  create: () => E2BSandbox.create({ timeoutMs: 600000, allowInternetAccess: false }), checkout
+  create: () => createAgentSandbox({ timeoutMs: 600000 }), checkout
 }): Promise<void> {
   const inputs = await loadCommitInputs(pool, request.run_id);
   const chosen = inputs ? chooseReplayCommits(inputs.inputs) : { buggy: null, fixed: null };

@@ -4,6 +4,7 @@ import { Sandbox as E2BSandbox } from 'e2b';
 import type { Item, ScoreResult } from '@superlinked/sie-sdk';
 import { randomUUID, createDecipheriv } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { createAgentSandbox } from './dependencies.ts';
 import { checkout, WORKSPACE } from './checkout.ts';
 import { AgentHandoff, runAgent, type ChatClient, type ChatRequest } from './agent.ts';
 import { checkModels } from './check-models.ts';
@@ -248,12 +249,11 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
     }
     if (!workspace && remaining() < 170000) return { phase: 'checkout' };
     if (!process.env.E2B_API_KEY) throw new Error('E2B_API_KEY is required to run the coding agent.');
-    await event(pool, job, 'progress', workspace ? 'Reconnecting to the coding sandbox.' : 'Creating an offline sandbox and checking out the pinned commit.');
+    await event(pool, job, 'progress', workspace ? 'Reconnecting to the coding sandbox.' : 'Creating a sandbox limited to package registries and checking out the pinned commit.');
     sandbox = workspace
       ? await E2BSandbox.connect(workspace.sandboxId, { timeoutMs: 1800000, requestTimeoutMs: 15000 })
-      : await E2BSandbox.create({
+      : await createAgentSandbox({
         timeoutMs: 1800000,
-        allowInternetAccess: false,
         ...(deadline ? { requestTimeoutMs: 15000, lifecycle: { onTimeout: 'pause', pausedRetentionMs: 86400000 } } : {})
       });
     sandboxState.sandbox = sandbox;
