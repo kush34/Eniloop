@@ -58,9 +58,42 @@ test('agent accepts a task without an issue', async () => {
   assert.equal(await runAgent(client, idle, { title: 'Add tests', body: 'Add five backend tests' }), 'Done');
 });
 
+test('agent receives the actual dependency setup result and bounded network guidance', async () => {
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => {
+    assert.match(text(messages[0]), /at most one bounded retry/);
+    assert.doesNotMatch(text(messages[0]), /already installed with npm ci/);
+    assert.equal(JSON.parse(text(messages[1])).sandbox_setup, 'Dependencies could not be installed: npm error code ENOTFOUND');
+    return stop('Done');
+  } };
+  await runAgent(client, idle, { title: 'Fix' }, undefined, undefined, undefined, [], '', undefined,
+    'Dependencies could not be installed: npm error code ENOTFOUND');
+});
+
 test('agent rejects malformed tool calls before execution', async () => {
   const client = { chatCompletions: async () => shell('{"command":42}') };
   await assert.rejects(runAgent(client, idle, {}), /invalid shell arguments/);
+});
+
+test('failed commands record bounded diagnostics without recording successful commands', async () => {
+  let call = 0;
+  const client = { chatCompletions: async () => ++call === 1 ? shell('{"command":"npm test","description":"Run tests"}') : stop('Done') };
+  const sandbox: CommandSandbox = { commands: { run: async () => ({ exitCode: 1, stdout: 'x'.repeat(4000), stderr: 'npm ENOTFOUND token=secret-value' }) } };
+  const diagnostics: string[] = [];
+  await runAgent(client, sandbox, {}, undefined, undefined, undefined, [], '', undefined, undefined, message => diagnostics.push(message));
+  assert.equal(diagnostics.length, 1);
+  assert.match(diagnostics[0], /exit 1 · Run tests/);
+  assert.match(diagnostics[0], /npm ENOTFOUND token=\[redacted\]/);
+  assert.doesNotMatch(diagnostics[0], /secret-value/);
+  assert.ok(diagnostics[0].length < 3200);
+});
+
+test('unknown command failures are recorded before a handoff sandbox is discarded', async () => {
+  const client = { chatCompletions: async () => shell('{"command":"npm install","description":"Install dependencies"}') };
+  const sandbox: CommandSandbox = { commands: { run: async () => { throw Object.assign(new Error('Command timed out'), { stderr: 'registry unavailable' }); } } };
+  const diagnostics: string[] = [];
+  await assert.rejects(runAgent(client, sandbox, {}, undefined, undefined, undefined, [], '', { deadline: Date.now() + 240000 }, undefined, message => diagnostics.push(message)), /Lost confirmation/);
+  assert.match(diagnostics[0], /did not finish.*Install dependencies.*120s/);
+  assert.match(diagnostics[0], /registry unavailable/);
 });
 
 test('a worker handoff keeps the transcript and a pending command without repeating completed commands', async t => {
