@@ -32,7 +32,7 @@ export async function enqueueRun(userId: string, repo: Repository, issue: { numb
 }
 
 export function scheduleQueuedRun(runId: string, schedule: (task: () => Promise<void>) => void) {
-  if (process.env.VERCEL !== '1') return;
+  if (process.env.VERCEL !== '1' || process.env.WORKER_MODE === 'external') return;
   schedule(async () => {
     try {
       const { claimJob, runJob } = await import('../../milestone/worker.ts');

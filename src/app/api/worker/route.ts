@@ -10,6 +10,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 5 })
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
   if (!secret || !equal(request.headers.get('authorization'), `Bearer ${secret}`)) return new Response('Unauthorized', { status: 401 });
+  if (process.env.WORKER_MODE === 'external') return Response.json({ ok: true, worker: 'external' });
   await tick(pool);
   return Response.json({ ok: true });
 }

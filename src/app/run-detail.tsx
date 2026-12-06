@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button, Card, Page, StatusPill, type Tone } from '../components/ui';
-import { isPullRequestUrl, threadState } from '../lib/threads';
+import { isPullRequestUrl, liveSeconds, runWorking, threadState } from '../lib/threads';
 import type { ExecutionRun as Run } from '../lib/execution-data';
 import { formatRunLogs } from '../lib/run-logs';
 import { parseUnifiedDiff } from '../lib/unified-diff';
@@ -155,7 +155,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const last = run.events.at(-1);
   const created = new Date(run.created_at);
   const finished = live || !last ? undefined : new Date(last.created_at);
-  const now = useNow(live);
+  const now = useNow(runWorking(run.status));
   const steps = groupSteps(run.events, finished);
   const latestStep = steps.at(-1);
   const attempts = [...new Set(steps.map(step => step.events[0].attempt))].map(number => {
@@ -172,9 +172,9 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const attempt = run.events.reduce((max, event) => Math.max(max, event.attempt), 1);
   const stoppedAttempts = new Set(run.events.filter(event => event.kind === 'stopped').map(event => event.attempt)).size;
   const logs = formatRunLogs(run.events);
-  const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : live ? duration(Math.max(0, now - created.getTime()) / 1000) : '—';
+  const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : live ? duration(liveSeconds(run, now)) : '—';
   const progressNotes = run.events.filter(event => progressKinds.has(event.kind)).length;
-  const meta = [run.issue_number === null ? 'Task' : `Issue #${run.issue_number}`, run.model, `Started ${created.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, finished ? `Took ${took}` : live && `Running for ${took}`].filter(Boolean);
+  const meta = [run.issue_number === null ? 'Task' : `Issue #${run.issue_number}`, run.model, `Started ${created.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, finished ? `Took ${took}` : live && `${runWorking(run.status) ? 'Running for' : 'Paused after'} ${took}`].filter(Boolean);
   return <Page>
     <div className="run-head">
       <div className="run-head-main">

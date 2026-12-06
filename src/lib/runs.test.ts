@@ -4,6 +4,20 @@ import pg from 'pg';
 import { snapshotIssue } from './github.ts';
 import { enqueueRun, getRunCompletions, getThreadRun, retryRun, scheduleQueuedRun, stopRun } from './runs.ts';
 import { claimJob, continueQueuedRun, expireJobs, finish, saveAgentHandoff } from '../../milestone/worker.ts';
+
+test('external worker mode leaves queued runs for the separate worker', () => {
+  const oldVercel = process.env.VERCEL, oldMode = process.env.WORKER_MODE;
+  process.env.VERCEL = '1';
+  process.env.WORKER_MODE = 'external';
+  try {
+    let scheduled = false;
+    scheduleQueuedRun('1', () => { scheduled = true; });
+    assert.equal(scheduled, false);
+  } finally {
+    if (oldVercel === undefined) delete process.env.VERCEL; else process.env.VERCEL = oldVercel;
+    if (oldMode === undefined) delete process.env.WORKER_MODE; else process.env.WORKER_MODE = oldMode;
+  }
+});
 import { randomUUID } from 'node:crypto';
 
 test('the first poll finds recent runs and shared workflows for authorized thread viewers', { skip: !process.env.TEST_DATABASE_URL }, async () => {

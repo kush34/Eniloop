@@ -18,6 +18,14 @@ export function threadState(run: { status: string; events: { kind: string }[] })
   return { label: run.status === 'stopped' ? 'Stopped' : run.status, tone: 'muted', group: 'settled' };
 }
 
+export const runWorking = (status: string) => status === 'queued' || status === 'inspecting';
+
+/** Seconds a live run has been going: ticks while it works, and stops at its last event while it waits for a person. */
+export function liveSeconds(run: { status: string; created_at: Date | string; events: { created_at: Date | string }[] }, now: number) {
+  const end = runWorking(run.status) ? now : new Date(run.events.at(-1)?.created_at ?? run.created_at).getTime();
+  return Math.max(0, (end - new Date(run.created_at).getTime()) / 1000);
+}
+
 export function threadAge(created: Date, now: number) {
   const minutes = Math.floor((now - created.getTime()) / 60000);
   if (minutes < 1) return 'now';

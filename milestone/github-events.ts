@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { connectedInstallationToken, installationToken } from './github-app.ts';
-import { dig, errorMessage, type HttpFetch, type IssueSnapshot, type Pool } from './shared.ts';
+import { CLAIM_GATE, dig, errorMessage, type HttpFetch, type IssueSnapshot, type Pool } from './shared.ts';
 import { isWorkflow, type SavedWorkflow } from './workflows.ts';
 
 export type IssuePayload = { repoId: number; name: string; installation: number | string; number: number };
@@ -199,7 +199,7 @@ export async function processOneGithubDelivery(pool: Pool, request: HttpFetch = 
     SELECT delivery_id FROM github_deliveries WHERE completed_at IS NULL AND available_at <= now()
       AND (payload->>'kind' IS DISTINCT FROM 'comment-result' OR EXISTS (
         SELECT 1 FROM runs WHERE id=(payload->>'runId')::bigint AND status IN ('completed','failed','stopped')
-      )) AND (lease_until IS NULL OR lease_until < now()) ORDER BY available_at FOR UPDATE SKIP LOCKED LIMIT 1
+      )) AND (lease_until IS NULL OR lease_until < now()) AND ${CLAIM_GATE} ORDER BY available_at FOR UPDATE SKIP LOCKED LIMIT 1
   ) UPDATE github_deliveries SET lease_token=$1,lease_until=now()+interval '10 minutes',attempts=attempts+1
     WHERE delivery_id=(SELECT delivery_id FROM next) RETURNING delivery_id,payload`, [token]);
   if (!claimed.rowCount) return false;
