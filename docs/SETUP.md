@@ -35,6 +35,8 @@ Use **Stop run** on an active execution to prevent retries and revoke its lease.
 
 The selected repository and encrypted GitHub user token persist in Postgres. GitHub access is checked when selecting a repository and again by the worker. Tokens expire and require another sign-in. `npm run dev` and `npm start` launch the worker alongside the web app; stopping either process stops both. The worker uses the same `DATABASE_URL` and `CREDENTIAL_ENCRYPTION_KEY`. In deployments that manage services independently, run the worker separately and supervise both processes. Runs must identify the requester by their numeric GitHub user ID and the repository by its full name. Select an open issue and start a run to snapshot it, pin the default branch commit, and queue execution. The picker shows issues among the first 100 open items. Run status and the execution timeline appear on Home; refresh to see updates. Use HTTPS for non-local deployments; `BASE_URL` must be the exact public origin.
 
+On Vercel, standalone coding runs register a Vercel Queues message before starting inspection. A run can hand off between inspection, planning, checkout, and agent turns. The queue keeps delivering until the job finishes, and Postgres keeps the same attempt across handoffs. If a queued sandbox reaches its 30-minute runtime, E2B pauses it and retains it for another day. `CRON_SECRET` still authenticates scheduled polls.
+
 ## Tickets
 
 In **Tickets**, choose **New ticket**, write the description in Markdown, and switch to **Preview** to check it. Creating a ticket posts a GitHub issue as the signed-in user in the connected repository. Select its labels from the repository's GitHub labels. Setting labels requires push access.

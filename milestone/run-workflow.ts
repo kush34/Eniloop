@@ -25,7 +25,7 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
   const { _eniloo_workflow: workflow, _eniloo_model: model, ...issue } = job.issue_snapshot;
   const errors = validateWorkflow(workflow);
   if (errors.length || !workflow) throw new Error(errors.join(' ') || 'Workflow is missing.');
-  const checkpoint = job.workflow_checkpoint ?? null;
+  const checkpoint = job.workflow_checkpoint && 'next' in job.workflow_checkpoint ? job.workflow_checkpoint : null;
   const deadline = Date.now() + workflow.minutes * 60000;
   const remaining = () => Math.max(1, deadline - Date.now());
   const assertActive = async () => {

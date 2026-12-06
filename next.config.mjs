@@ -3,6 +3,7 @@ export default {
   eslint: { ignoreDuringBuilds: true },
   outputFileTracingIncludes: Object.fromEntries([
     '/api/worker',
+    '/api/worker/resume',
     '/api/runs',
     '/api/runs/retry',
     '/api/webhooks/github',

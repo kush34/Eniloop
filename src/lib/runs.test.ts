@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import pg from 'pg';
 import { snapshotIssue } from './github.ts';
 import { enqueueRun, getRunCompletions, getThreadRun, retryRun, scheduleQueuedRun, stopRun } from './runs.ts';
-import { claimJob, finish } from '../../milestone/worker.ts';
+import { claimJob, continueQueuedRun, expireJobs, finish, saveAgentHandoff } from '../../milestone/worker.ts';
 import { randomUUID } from 'node:crypto';
 
 test('the first poll finds recent runs and shared workflows for authorized thread viewers', { skip: !process.env.TEST_DATABASE_URL }, async () => {
@@ -210,6 +210,50 @@ test('Vercel wake-ups claim only the requested run, once', { skip: !process.env.
     await pool.query('DELETE FROM job_attempts WHERE job_id IN (SELECT id FROM jobs WHERE run_id=ANY($1::bigint[]))', [ids]);
     await pool.query('DELETE FROM jobs WHERE run_id=ANY($1::bigint[])', [ids]);
     await pool.query('DELETE FROM runs WHERE id=ANY($1::bigint[])', [ids]);
+    await pool.end();
+  }
+});
+
+test('a handoff preserves the last allowed attempt and gives its sandbox one new lease', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  if (process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL) throw new Error('The test and application database must match.');
+  const pool = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  let runId: string | undefined;
+  try {
+    const { rows } = await pool.query<{ run_id: string }>(`WITH run AS (
+      INSERT INTO runs (request_key, requester, repository, issue_snapshot, base_sha)
+      VALUES ($1, $1, 'test/repo', '{}', $2) RETURNING id
+    ) INSERT INTO jobs (run_id, max_attempts) SELECT id, 1 FROM run RETURNING run_id::text`, [randomUUID(), 'a'.repeat(40)]);
+    runId = rows[0].run_id;
+    const first = await claimJob(pool, runId);
+    assert.ok(first);
+    assert.equal(await continueQueuedRun(pool, runId), true);
+    const handoff = { sandboxId: 'saved-sandbox', summary: 'Ready to publish' };
+    assert.equal(await saveAgentHandoff(pool, first, handoff), true);
+    const claims = await Promise.all([claimJob(pool, runId), claimJob(pool, runId)]);
+    const [next] = claims.filter(job => job !== undefined);
+    assert.equal(claims.filter(Boolean).length, 1);
+    assert.ok(next);
+    assert.notEqual(next.lease_token, first.lease_token);
+    assert.deepEqual(next.workflow_checkpoint, { agent: handoff });
+    assert.equal(await saveAgentHandoff(pool, first, handoff), false);
+    await pool.query("UPDATE jobs SET lease_until=now()-interval '1 second' WHERE id=$1", [next.id]);
+    await expireJobs(pool, runId);
+    const recovered = await claimJob(pool, runId);
+    assert.ok(recovered);
+    assert.notEqual(recovered.lease_token, next.lease_token);
+    assert.deepEqual(recovered.workflow_checkpoint, { agent: handoff });
+    await finish(pool, next, 'failed');
+    await finish(pool, recovered, 'completed');
+    const attempts = await pool.query('SELECT attempt,status FROM job_attempts WHERE job_id=$1', [first.id]);
+    assert.deepEqual(attempts.rows, [{ attempt: 1, status: 'completed' }]);
+    assert.equal(await continueQueuedRun(pool, runId), false);
+  } finally {
+    if (runId) {
+      await pool.query('DELETE FROM run_events WHERE run_id=$1', [runId]);
+      await pool.query('DELETE FROM job_attempts WHERE job_id IN (SELECT id FROM jobs WHERE run_id=$1)', [runId]);
+      await pool.query('DELETE FROM jobs WHERE run_id=$1', [runId]);
+      await pool.query('DELETE FROM runs WHERE id=$1', [runId]);
+    }
     await pool.end();
   }
 });

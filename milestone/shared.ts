@@ -1,4 +1,5 @@
 import type { Checkpoint } from './workflow-runner.ts';
+import type { AgentCheckpoint } from './agent.ts';
 import type { SavedWorkflow } from './workflows.ts';
 
 // Structural types so production code and test fakes share one contract with no loose typing.
@@ -54,6 +55,13 @@ export interface IssueSnapshot {
   _eniloo_github_requester?: { id: number; login: string };
 }
 
+export type AgentWorkspaceCheckpoint = { sandboxId: string } & (
+  { checkpoint: AgentCheckpoint; summary?: never } | { summary: string; checkpoint?: never }
+);
+export type AgentContinuation = AgentWorkspaceCheckpoint
+  | { phase: 'plan'; files: { path: string; content: string }[]; sandboxId?: never }
+  | { phase: 'inspect' | 'checkout'; sandboxId?: never };
+
 export interface Job {
   id: number | string;
   run_id: number | string;
@@ -63,7 +71,7 @@ export interface Job {
   base_sha: string;
   issue_number: number | null;
   issue_snapshot: IssueSnapshot;
-  workflow_checkpoint?: Checkpoint | null;
+  workflow_checkpoint?: Checkpoint | { agent: AgentContinuation } | null;
   draft?: boolean;
 }
 

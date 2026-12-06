@@ -160,18 +160,30 @@ export async function retryRun(userId: string, runId: string, finishedAt: string
 }
 
 export async function stopRun(userId: string, runId: string) {
-  const result = await pool.query(`WITH stopped AS (
-    UPDATE jobs SET finished_at=now(), lease_token=NULL, lease_until=NULL, workflow_checkpoint=NULL
-    FROM runs WHERE jobs.run_id=runs.id AND runs.id=$1 AND runs.requester=$2
+  const result = await pool.query<{ id: string; sandbox_id: string | null }>(`WITH candidate AS (
+    SELECT jobs.id, jobs.workflow_checkpoint #>> '{agent,sandboxId}' AS sandbox_id
+    FROM jobs JOIN runs ON jobs.run_id=runs.id
+    WHERE runs.id=$1 AND runs.requester=$2
       AND runs.status IN ('queued', 'inspecting', 'awaiting_approval') AND jobs.finished_at IS NULL
-    RETURNING jobs.id, jobs.run_id, jobs.attempts
+    FOR UPDATE OF jobs
+  ), stopped AS (
+    UPDATE jobs SET finished_at=now(), lease_token=NULL, lease_until=NULL, workflow_checkpoint=NULL
+    FROM candidate WHERE jobs.id=candidate.id
+    RETURNING jobs.id, jobs.run_id, jobs.attempts, candidate.sandbox_id
   ), attempts AS (
     UPDATE job_attempts SET status='stopped', finished_at=now() FROM stopped
     WHERE job_attempts.job_id=stopped.id AND job_attempts.attempt=stopped.attempts AND job_attempts.status='running'
   ), logged AS (
     INSERT INTO run_events (run_id, attempt, kind, message)
     SELECT run_id, attempts, 'stopped', 'Stop requested by the run owner.' FROM stopped
-  ) UPDATE runs SET status='stopped', updated_at=now() FROM stopped WHERE runs.id=stopped.run_id RETURNING runs.id`, [runId, userId]);
+  ) UPDATE runs SET status='stopped', updated_at=now() FROM stopped WHERE runs.id=stopped.run_id RETURNING runs.id, stopped.sandbox_id`, [runId, userId]);
+  const sandboxId = result.rows[0]?.sandbox_id;
+  if (sandboxId) {
+    const { Sandbox } = await import('e2b');
+    await Sandbox.kill(sandboxId, { requestTimeoutMs: 5000 }).catch(error => {
+      console.error(`Unable to stop sandbox for run ${runId}:`, error instanceof Error ? error.message : 'unknown error');
+    });
+  }
   return !!result.rowCount;
 }
 

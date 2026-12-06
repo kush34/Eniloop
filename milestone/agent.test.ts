@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatMessage } from '@superlinked/sie-sdk';
-import { runAgent, type ChatReply, type ChatRequest } from './agent.ts';
+import { AgentHandoff, runAgent, type ChatReply, type ChatRequest } from './agent.ts';
 import { checkout, WORKSPACE } from './checkout.ts';
 import type { CommandSandbox, FileSandbox } from './shared.ts';
 import type { StepOutput } from './workflows.ts';
@@ -52,6 +52,78 @@ test('agent executes sandbox commands and returns the model result', async () =>
 test('agent rejects malformed tool calls before execution', async () => {
   const client = { chatCompletions: async () => shell('{"command":42}') };
   await assert.rejects(runAgent(client, idle, {}), /invalid shell arguments/);
+});
+
+test('a worker handoff keeps the transcript and a pending command without repeating completed commands', async t => {
+  let now = 1000000;
+  t.mock.method(Date, 'now', () => now);
+  const deadline = now + 240000;
+  const executed: string[] = [];
+  const sandbox: CommandSandbox = { commands: { run: async command => {
+    executed.push(command);
+    return { exitCode: 0, stdout: command };
+  } } };
+  let checkpoint: AgentHandoff['checkpoint'] | undefined;
+  let requests = 0;
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => {
+    if (++requests === 1) return shell('{"command":"first"}');
+    assert.match(text(messages.at(-1)), /first/);
+    now = deadline - 30000;
+    return shell('{"command":"second"}');
+  } };
+  await assert.rejects(runAgent(client, sandbox, {}, undefined, undefined, undefined, [], '', { deadline }), error => {
+    assert.ok(error instanceof AgentHandoff);
+    checkpoint = JSON.parse(JSON.stringify(error.checkpoint));
+    return true;
+  });
+  assert.deepEqual(executed, ['first']);
+  assert.equal(checkpoint?.turn, 1);
+  const resumed = { chatCompletions: async ({ messages }: ChatRequest) => {
+    assert.match(text(messages.at(-1)), /second/);
+    return stop('Done');
+  } };
+  const events: string[] = [];
+  assert.equal(await runAgent(resumed, sandbox, {}, message => events.push(message), undefined, undefined, [], '', {
+    deadline: now + 240000, checkpoint
+  }), 'Done');
+  assert.deepEqual(executed, ['first', 'second']);
+  assert.deepEqual(events, ['Running a sandbox command.', 'Sandbox command exited with code 0.', 'Waiting for SIE · turn 3']);
+});
+
+test('a slow model turn is saved before the worker deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let modelStarted!: () => void;
+  const started = new Promise<void>(resolve => { modelStarted = resolve; });
+  const client = { chatCompletions: async (): Promise<ChatReply> => {
+    modelStarted();
+    return new Promise(() => {});
+  } };
+  const result = runAgent(client, idle, {}, undefined, undefined, undefined, [], '', { deadline: Date.now() + 20000 });
+  const paused = assert.rejects(result, error => {
+    assert.ok(error instanceof AgentHandoff);
+    assert.equal(error.checkpoint.turn, 0);
+    assert.equal(error.checkpoint.reply, undefined);
+    return true;
+  });
+  await started;
+  t.mock.timers.tick(20000);
+  await paused;
+});
+
+test('an unknown command exit discards the sandbox instead of handing it off', async () => {
+  let modelCalls = 0;
+  let commandsAllowed = 0;
+  const client = { chatCompletions: async () => {
+    modelCalls++;
+    return shell('{"command":"edit file"}');
+  } };
+  const sandbox: CommandSandbox = { commands: { run: async () => { throw new Error('Stream closed'); } } };
+  await assert.rejects(runAgent(client, sandbox, {}, undefined, undefined, undefined, [], '', {
+    deadline: Date.now() + 240000,
+    beforeCommand: async () => { commandsAllowed++; }
+  }), /Lost confirmation that the sandbox command stopped/);
+  assert.equal(modelCalls, 1);
+  assert.equal(commandsAllowed, 1);
 });
 
 test('agent retries a truncated turn before processing tool calls', async () => {
