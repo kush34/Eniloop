@@ -71,7 +71,7 @@ function StepBody({ step }: { step: Step }) {
   if (first.kind === 'pull_request') return isPullRequestUrl(first.message)
     ? <p className="run-step-note"><a href={first.message} target="_blank" rel="noreferrer">{first.message.replace('https://github.com/', '').replace('/pull/', '#')}</a></p>
     : <p className="run-step-note">{first.message}</p>;
-  return <>{step.events.map(event => <p key={event.id} className="run-step-note">{event.message.length > 400 ? `${event.message.slice(0, 400)}…` : event.message}</p>)}</>;
+  return <>{step.events.map(event => <p key={event.id} className="run-step-note">{event.message}</p>)}</>;
 }
 
 const collapsedLines = 24;
@@ -182,7 +182,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
         <h1>{run.title || 'Task'}</h1>
         <div className="run-meta">{meta.map((item, index) => <span key={index}>{item}</span>)}</div>
       </div>
-      <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!run.events.length}/>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md run-view-pr" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
+      <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!run.events.length}/><Button className="run-icon-btn" onClick={onRefresh} disabled={refreshing} aria-label={refreshing ? 'Refreshing timeline' : 'Refresh timeline'} title={refreshing ? 'Refreshing…' : 'Refresh'}><svg className={refreshing ? 'run-spin' : undefined} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></Button>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md run-view-pr" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
     </div>
     <dl className="run-stats">
       <div><dt>Changes</dt><dd>{diffs.length} file{diffs.length === 1 ? '' : 's'} <span className="run-add">+{added}</span> <span className="run-del">−{removed}</span></dd></div>
@@ -198,7 +198,6 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
           <h2>Timeline</h2>
           <div className="run-timeline-actions">
             <span className="run-live"><span className="ui-dot"/>{live ? 'Updates automatically' : 'Finished'}</span>
-            <Button size="sm" className="run-icon-btn" onClick={onRefresh} disabled={refreshing} aria-label={refreshing ? 'Refreshing timeline' : 'Refresh timeline'} title={refreshing ? 'Refreshing…' : 'Refresh'}><svg className={refreshing ? 'run-spin' : undefined} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></Button>
           </div>
         </div>
         {refreshFailed && <p className="run-step-note" role="alert">Unable to refresh the timeline. Try again.</p>}
@@ -226,7 +225,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
                   {when}
                   <svg className="run-step-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
                 </button>
-                <div className="run-step-body" id={panelId} hidden={!expanded}>{expanded && <StepBody step={step}/>}</div>
+                <div className="run-step-body" id={panelId} hidden={!expanded}>{expanded && <div className="run-step-content"><div className="run-step-scroll" tabIndex={0}><StepBody step={step}/></div><CopyRunLogs logs={step.events.map(event => event.message).join('\n')} disabled={false} label={`${step.title} step`}/></div>}</div>
               </li>;
             })}</ol>
           </div>;

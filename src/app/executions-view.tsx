@@ -75,11 +75,11 @@ function ExecutionsList({ workspace, workflowFilter, options, runs, queued, stat
   </Page>;
 }
 
-function RunExtras({ detail, proposal, queued, workspace, onChanged }: {
-  detail: ExecutionDetail; proposal?: string; queued?: string; workspace: ExecutionWorkspace; onChanged: () => void;
+function RunExtras({ detail, proposal, queued, workspace }: {
+  detail: ExecutionDetail; proposal?: string; queued?: string; workspace: ExecutionWorkspace;
 }): ReactNode {
   const { run, proposals, canApprove } = detail;
-  const { csrf, userId } = workspace;
+  const { csrf } = workspace;
   return <>
     <RunFeedback run={run} proposals={proposals} selected={proposal} csrf={canApprove ? csrf : undefined} repositoryId={workspace.connected === false ? workspace.repository.id : undefined}/>
     {queued === run.id && <Notice tone="success">Run #{queued} submitted.</Notice>}
@@ -90,7 +90,6 @@ function RunExtras({ detail, proposal, queued, workspace, onChanged }: {
       <input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="run" value={run.id}/><input type="hidden" name="step" value={run.approval_step}/>
       <div className="workflow-actions"><Button type="submit" variant="primary" name="decision" value="approve">Approve and resume</Button><Button type="submit" name="decision" value="reject">Reject</Button></div>
     </ExecutionForm>}
-    {['queued', 'inspecting', 'awaiting_approval'].includes(run.status) && run.requester === userId && csrf && <StopRun key={run.id} id={run.id} csrf={csrf} onChanged={onChanged}/>}
   </>;
 }
 
@@ -213,12 +212,13 @@ export function ExecutionsView() {
           { label: 'Created', value: new Date(run.created_at).toLocaleString() },
         ]}
         actions={<>
+          {['queued', 'inspecting', 'awaiting_approval'].includes(run.status) && run.requester === workspace.userId && workspace.csrf && <StopRun key={run.id} id={run.id} csrf={workspace.csrf} onChanged={refreshRun} iconOnly/>}
           {detail.canMerge && detail.pullRequest?.state === 'open' && detail.pullRequest.mergeable && workspace.csrf &&
             <MergePullRequest run={run} csrf={workspace.csrf} onChanged={refreshRun}/>}
           {run.retry_finished_at && workspace.csrf && <RetryRun key={run.retry_finished_at} id={run.id} finishedAt={run.retry_finished_at} csrf={workspace.csrf} onChanged={refreshRun}/>}
           {workspace.connected !== false && run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) && <Link className="ui-btn ui-btn-secondary ui-btn-md" href={`/feedback/${run.id}`}>Give feedback</Link>}
         </>}
-        extras={<RunExtras detail={detail} proposal={proposal} queued={queued} workspace={workspace} onChanged={refreshRun}/>}/>;
+        extras={<RunExtras detail={detail} proposal={proposal} queued={queued} workspace={workspace}/>}/>;
     }
     if (!runId && workspace && list) return <ExecutionsList workspace={workspace} workflowFilter={workflowFilter} options={cache.options?.data}
       runs={workflowFilter ? list.filter(run => run.workflow_id === workflowFilter) : list} queued={queued} statusFilter={statusFilter} query={query}/>;
