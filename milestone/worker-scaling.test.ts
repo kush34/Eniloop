@@ -8,9 +8,11 @@ test('pool scales up for queued and active jobs, and shrinks only when all work 
   assert.equal(desiredWorkers(1, 9, 0, 4), 4);
   assert.equal(desiredWorkers(4, 1, 0, 4), 4);
   assert.equal(desiredWorkers(4, 0, 1, 4), 4);
-  assert.equal(desiredWorkers(4, 0, 0, 4), 1);
+  assert.equal(desiredWorkers(4, 0, 0, 4), 0);
   assert.equal(desiredWorkers(2, 4, 0, 4, false), 2);
-  assert.equal(desiredWorkers(3, 0, 0, 4, false), 1);
+  assert.equal(desiredWorkers(3, 0, 0, 4, false), 0);
+  assert.equal(desiredWorkers(0, 0, 1, 4), 1);
+  assert.equal(desiredWorkers(0, 2, 0, 4), 2);
 });
 
 test('one elected worker updates Cloud Run and releases the lock', async () => {
@@ -37,6 +39,20 @@ test('one elected worker updates Cloud Run and releases the lock', async () => {
 test('worker skips scaling when another instance holds the lock', async () => {
   const db = fakePool(() => ({ rows: [{ locked: false }] }));
   await scaleWorkerPool(db, 'projects/eniloop/locations/asia-south1/workerPools/worker', 4, async () => { throw new Error('Unexpected request'); });
+});
+
+test('scaler starts a pool at zero for pending work', async () => {
+  const db = fakePool(sql => sql.includes('pg_try_advisory_xact_lock')
+    ? { rows: [{ locked: true }] }
+    : { rows: [{ jobs: '0', other_work: '1' }] });
+  let target: number | undefined;
+  const request: typeof fetch = async (input, init) => {
+    if (String(input).includes('metadata.google.internal')) return Response.json({ access_token: 'test-token' });
+    if (init?.method === 'PATCH') { target = JSON.parse(String(init.body)).scaling.manualInstanceCount; return Response.json({}); }
+    return Response.json({ scaling: { scalingMode: 'MANUAL' } });
+  };
+  await scaleWorkerPool(db, 'projects/eniloop/locations/asia-south1/workerPools/worker', 4, request);
+  assert.equal(target, 1);
 });
 
 const resource = 'projects/eniloop/locations/asia-south1/workerPools/worker';
