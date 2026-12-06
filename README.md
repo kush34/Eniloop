@@ -1,22 +1,48 @@
-# Eniloop
+# Eniloop — From GitHub issues to working code
 
-Eniloop turns GitHub issues into coding-agent runs and lets maintainers build delivery workflows with checks, approval steps, and pull requests. See the [setup guide](docs/SETUP.md) to connect GitHub, PostgreSQL, E2B, and Superlinked SIE.
+<p align="center">
+  <img src="public/brand/logo.png" alt="Eniloop logo" width="160">
+</p>
 
-## Where Eniloop uses Superlinked SIE
+<p align="center">
+  <a href="https://github.com/kush34/Eniloop/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kush34/Eniloop/ci.yml?style=flat-square&label=ci" alt="CI status"></a>
+  <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-15-black?style=flat-square&logo=next.js" alt="Next.js 15"></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript"></a>
+</p>
 
-| Feature | Model served by SIE | What SIE does |
-| --- | --- | --- |
-| Repository path ranking | `Qwen/Qwen3-Reranker-0.6B` by default (`SIE_MODEL`) | The [issue worker](milestone/worker.ts) calls `SIEClient.score` with the issue title and body against up to 500 eligible paths from the pinned commit. The worker fetches up to five top-ranked files. |
-| Issue planning | The run's selected generation model, or `SIE_CODE_MODEL` | The [issue worker](milestone/worker.ts) sends the issue and inspected files to `SIEClient.chatCompletions` and records the generated implementation plan in the run timeline. |
-| Workflow drafting | `SIE_CODE_MODEL` | The [workflow assistant](src/app/api/workflows/draft/route.ts) calls `/v1/chat/completions` to turn a description into a workflow graph, then validates it before offering it in the editor. |
-| Workflow execution and coding | The run's generation model, with `SIE_CODE_MODEL` for runs started from Loops | Each [workflow Agent step](milestone/run-workflow.ts) uses the [coding agent](milestone/agent.ts) to call `SIEClient.chatCompletions` with tools. The agent executes those tool calls in an offline E2B checkout. Standalone issue runs use the same agent. |
-| Direct chat and run Q&A | The model saved on the chat or run. Older runs without a saved model use `SIE_CODE_MODEL`. | The [chat backend](src/lib/thread-chat.ts) calls `/v1/chat/completions` with `stream: true` and forwards SIE's text deltas into the thread. |
+Eniloop helps you turn a GitHub issue or task into a code change. Give its coding agent a task, follow its progress, and review the resulting changes or pull request.
 
-Set `SIE_BASE_URL` to your SIE server and set `SIE_API_KEY` if it requires authentication. `SIE_CODE_MODEL` is required and must be a deployed, tool-capable generation model. The [sample configuration](.env.sample) uses `Qwen/Qwen3.5-4B`. The [startup check](milestone/check-models.ts) verifies that the server advertises scoring for the ranker and token generation with tool calling for the coding model. The [Superlinked quickstart](https://superlinked.com/docs/quickstart) and [SIE cookbook](https://github.com/superlinked/cookbook) cover server setup and examples.
+[Setup guide](docs/SETUP.md) · [Architecture](docs/system-diagram.md) · [How SIE is used](#how-eniloop-uses-superlinked-sie) · [Demo](#try-it-out)
 
-## What to show in the demo
+## What you can do
 
-1. In **Loops**, open a workflow with an Agent step and show the model and Superlinked marks taking turns in front. Use the AI assistant to draft a workflow from a description, then apply the generated steps to the canvas.
-2. Run a saved workflow with an Agent step on a small test issue. Show **Waiting for SIE** and the sandbox command events in the execution timeline, followed by the resulting diff or draft PR.
-3. For scoring and planning, start a standalone issue run from **Home** with `#<issue number>`. Show the SIE-ranked file inspection and the generated plan in the timeline.
-4. From **Home**, select a model and send a prompt without an issue number. Show the reply streaming with the rotating model and Superlinked marks in the caret.
+- **Run a coding agent:** Start from an issue or describe a task. The agent inspects the repository, plans its work, and makes changes in an E2B sandbox.
+- **Build workflows:** In Loops, combine agent steps with checks, approvals, and pull request steps. You can also describe a workflow and have the assistant draft it.
+- **Follow and review work:** Watch the execution timeline, inspect the resulting diff, and review a pull request when one is created.
+- **Ask questions:** Chat with a model or ask about a run from its thread.
+
+## Getting started
+
+Eniloop needs a GitHub App, PostgreSQL, an E2B account, and a Superlinked SIE server with ranking and tool-capable generation models. Follow the [setup guide](docs/SETUP.md) to configure them, start the app, and connect a repository.
+
+Once connected, start a task from **Home**, or open **Loops** to create and run a workflow.
+
+## How Eniloop uses Superlinked SIE
+
+[Superlinked SIE](https://superlinked.com/docs/quickstart) serves the models Eniloop uses for ranking and generation:
+
+| Task | How Eniloop uses SIE |
+| --- | --- |
+| Find relevant files | Scores up to 500 eligible repository paths against an issue and inspects up to five of the best matches. The default ranker is `Qwen/Qwen3-Reranker-0.6B` (`SIE_MODEL`). |
+| Plan and write code | Uses a generation model to plan the work and direct the coding agent's tools in an E2B sandbox. |
+| Draft workflows | Turns a description into a workflow for you to review in the editor. |
+| Chat | Streams responses in direct chats and answers questions about runs. |
+
+Set `SIE_BASE_URL` to your SIE server and `SIE_API_KEY` if authentication is required. Set `SIE_CODE_MODEL` to a deployed generation model that supports tool calling; the [sample configuration](.env.sample) uses `Qwen/Qwen3.5-4B`. Runs can use their selected generation model; workflow drafts and runs started from Loops use `SIE_CODE_MODEL`. Older runs without a saved model also use it for chat. At startup, Eniloop checks that the server provides the required scoring and generation capabilities. See the [SIE cookbook](https://github.com/superlinked/cookbook) for more examples.
+
+## Try it out
+
+1. In **Home**, start a run with a small test issue using `#<issue number>`. Follow the file inspection, plan, and agent activity in the timeline.
+2. Review the resulting diff or pull request.
+3. In **Loops**, describe a workflow to the assistant, review its draft, and apply it to the canvas. Add an Agent step if needed, then run the saved workflow on a test issue.
+4. In **Home**, switch to Chat mode, select a model, and ask a question without starting a coding run.
