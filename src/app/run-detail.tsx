@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Card, Page, StatusPill, type Tone } from '../components/ui';
 import { isPullRequestUrl, liveSeconds, runWorking, threadState } from '../lib/threads';
 import type { ExecutionRun as Run } from '../lib/execution-data';
@@ -72,6 +72,37 @@ function StepBody({ step }: { step: Step }) {
     ? <p className="run-step-note"><a href={first.message} target="_blank" rel="noreferrer">{first.message.replace('https://github.com/', '').replace('/pull/', '#')}</a></p>
     : <p className="run-step-note">{first.message}</p>;
   return <>{step.events.map(event => <p key={event.id} className="run-step-note">{event.message}</p>)}</>;
+}
+
+function StepLogs({ step, latest, onFollowingChange }: { step: Step; latest: boolean; onFollowingChange: (following: boolean) => void }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const following = useRef(latest);
+  const [awayFromBottom, setAwayFromBottom] = useState(false);
+  const content = step.events.map(event => event.message).join('\n');
+
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (latest && following.current && element) element.scrollTop = element.scrollHeight;
+  }, [content, latest]);
+
+  function seeLatest() {
+    const element = scrollRef.current;
+    following.current = true;
+    if (element) element.scrollTop = element.scrollHeight;
+    setAwayFromBottom(false);
+    onFollowingChange(true);
+  }
+
+  return <div className="run-step-content"><div className="run-step-log">
+    <div className="run-step-scroll" ref={scrollRef} tabIndex={0} onScroll={event => {
+      const element = event.currentTarget;
+      const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight <= 4;
+      following.current = atBottom;
+      setAwayFromBottom(!atBottom);
+      if (latest) onFollowingChange(atBottom);
+    }}><StepBody step={step}/></div>
+    {latest && awayFromBottom && <button type="button" className="run-latest-logs" onClick={seeLatest}>See latest logs ↓</button>}
+  </div><CopyRunLogs logs={content} disabled={false} label={`${step.title} step`}/></div>;
 }
 
 const collapsedLines = 24;
@@ -163,8 +194,8 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
     return { attempt: number, steps: own, stop: own.find(step => step.kind === 'stopped'), opened: own.some(step => step.kind === 'pull_request') };
   });
   const latestKey = latestStep?.key;
-  const [selection, setSelection] = useState<{ latestKey: string | undefined; openKey: string | null }>();
-  const openKey = selection && selection.latestKey === latestKey ? selection.openKey : latestKey;
+  const [selection, setSelection] = useState<{ openKey: string | null }>();
+  const openKey = selection ? selection.openKey : latestKey;
   const pr = run.events.findLast(event => event.kind === 'pull_request' && isPullRequestUrl(event.message));
   const diff = run.events.findLast(event => event.kind === 'diff');
   const diffs = diff ? parseUnifiedDiff(diff.message) : [];
@@ -197,6 +228,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
         <div className="run-timeline-head">
           <h2>Timeline</h2>
           <div className="run-timeline-actions">
+            {latestKey && openKey !== latestKey && <button type="button" className="run-latest-logs" onClick={() => setSelection(undefined)}>See latest logs ↓</button>}
             <span className="run-live"><span className="ui-dot"/>{live ? 'Updates automatically' : 'Finished'}</span>
           </div>
         </div>
@@ -219,13 +251,13 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
               </li>;
               return <li key={step.key}>
                 <button type="button" className="run-step-toggle" aria-expanded={expanded} aria-controls={panelId}
-                  onClick={() => setSelection({ latestKey, openKey: expanded ? null : step.key })}>
+                  onClick={() => setSelection(!expanded && step.key === latestKey ? undefined : { openKey: expanded ? null : step.key })}>
                   {marker}
                   <span className="run-step-title">{step.title}{active && <span className="sr-only"> in progress</span>}</span>
                   {when}
                   <svg className="run-step-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
                 </button>
-                <div className="run-step-body" id={panelId} hidden={!expanded}>{expanded && <div className="run-step-content"><div className="run-step-scroll" tabIndex={0}><StepBody step={step}/></div><CopyRunLogs logs={step.events.map(event => event.message).join('\n')} disabled={false} label={`${step.title} step`}/></div>}</div>
+                <div className="run-step-body" id={panelId} hidden={!expanded}>{expanded && <StepLogs step={step} latest={step.key === latestKey} onFollowingChange={following => setSelection(current => following ? (current?.openKey === step.key ? undefined : current) : (current?.openKey === step.key ? current : { openKey: step.key }))}/>}</div>
               </li>;
             })}</ol>
           </div>;
