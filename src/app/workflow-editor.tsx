@@ -7,6 +7,7 @@ import { ReactFlowProvider, useReactFlow, useViewport } from '@xyflow/react';
 import { Icon } from './sidebar';
 import { SieModelBadge } from '../components/sie-model-badge';
 import { Tabs } from '../components/ui';
+import type { Repository } from '../lib/github';
 import { WorkflowCanvas, arrangeSteps, canConnect, nodeWidth, nodeHeight, stepIcons, type StepEdge } from './workflow-canvas';
 
 const loops = '/?tab=loops';
@@ -60,7 +61,8 @@ type EditorProps = {
   historical: boolean;
   template?: boolean;
   csrf: string;
-  repository?: { id: number; name: string };
+  repository?: Repository;
+  labels?: string[];
   issues: { number: number; title: string }[];
   sources: { id: string; number: number; title: string | null }[];
   issueError: boolean;
@@ -72,7 +74,7 @@ export function WorkflowEditor(props: EditorProps) {
   return <ReactFlowProvider><Editor {...props}/></ReactFlowProvider>;
 }
 
-function Editor({ initial, historical, template, csrf, repository, issues, sources, issueError, requestKey, model }: EditorProps) {
+function Editor({ initial, historical, template, csrf, repository, labels, issues, sources, issueError, requestKey, model }: EditorProps) {
   const [saved, setSaved] = useState(initial);
   const [runKey, setRunKey] = useState(requestKey);
   const [sourceMode, setSourceMode] = useState(false);
@@ -98,6 +100,7 @@ function Editor({ initial, historical, template, csrf, repository, issues, sourc
   const showAside = historical ? !!panel : showAssistant || !!panel;
   useEffect(() => { if (panel) setSide('step'); }, [panel, selected]);
   const picked = draft.nodes.find(step => step.id === selected);
+  const autoMergeLabel = picked?.type === 'pr' && picked.config.startsWith('auto-merge:') ? picked.config.slice(11) : '';
   const dirty = draft !== baseline;
 
   useEffect(() => {
@@ -201,7 +204,10 @@ function Editor({ initial, historical, template, csrf, repository, issues, sourc
     try {
       const response = await fetch('/api/workflows', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-        body: JSON.stringify({ definition: draft, previous: saved && { id: saved.id, version: saved.version } })
+        body: JSON.stringify({
+          definition: draft, previous: saved && { id: saved.id, version: saved.version },
+          repository: repository?.id, installation: repository?.installation,
+        })
       });
       if (!response.ok) throw new Error(await response.text());
       const workflow: SavedWorkflow = await response.json();
@@ -295,7 +301,21 @@ function Editor({ initial, historical, template, csrf, repository, issues, sourc
               {!['trigger', 'pr'].includes(picked.type) && <label>{picked.type === 'check' ? 'Commands' : picked.type === 'replay' ? 'Replay settings' : 'Instructions'}
                 <textarea value={picked.config} maxLength={4000} rows={6} readOnly={historical} onChange={event => updateStep(picked.id, { config: event.target.value })}/>
               </label>}
-              {picked.type === 'pr' && <label>Auto-merge issue label (optional)<input value={picked.config.startsWith('auto-merge:') ? picked.config.slice(11) : ''} maxLength={80} readOnly={historical} placeholder="Disabled" onChange={event => updateStep(picked.id, { config: event.target.value ? `auto-merge:${event.target.value}` : '' })}/></label>}
+              {picked.type === 'pr' && <>
+                <label>Auto-merge issue label
+                  <select value={autoMergeLabel} disabled={historical || (!autoMergeLabel && !labels?.length)}
+                    onChange={event => updateStep(picked.id, { config: event.target.value ? `auto-merge:${event.target.value}` : '' })}>
+                    <option value="">Disabled</option>
+                    {autoMergeLabel && !labels?.includes(autoMergeLabel) && <option value={autoMergeLabel} disabled>
+                      {autoMergeLabel}{!historical && labels && ' (unavailable)'}
+                    </option>}
+                    {labels?.map(label => <option key={label} value={label}>{label}</option>)}
+                  </select>
+                </label>
+                {!historical && <p className="muted">{!repository ? <><Link href="/?tab=connectors">Connect a repository</Link> to select a label.</>
+                  : !labels ? 'Unable to load GitHub labels. Refresh to try again.'
+                    : !labels.length ? `No labels found in ${repository.name}.` : `Labels from ${repository.name}`}</p>}
+              </>}
               <div className="workflow-actions workflow-position">
                 {(['x', 'y'] as const).map(axis => <label key={axis}>{axis.toUpperCase()} position
                   <PositionInput value={picked[axis]} readOnly={historical} onChange={value => updateStep(picked.id, { [axis]: value })}/>

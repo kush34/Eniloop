@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import pg from 'pg';
-import { equal, feedbackPullHead, getSession, githubAppInstallUrl, putSession, deleteSession, reviewFeedback, pullRequestView } from './github.ts';
+import { createIssue, equal, feedbackPullHead, getSession, githubAppInstallUrl, openIssues, openTickets, putSession, deleteSession, repositoryLabels, reviewFeedback, pullRequestView } from './github.ts';
 
 test('GitHub App slugs and links produce the same installation URL', () => {
   const install = 'https://github.com/apps/eniloo-dev/installations/new';
@@ -9,6 +9,57 @@ test('GitHub App slugs and links produce the same installation URL', () => {
     assert.equal(githubAppInstallUrl(app), install);
   }
   assert.throws(() => githubAppInstallUrl('https://example.com/apps/eniloo-dev'), /GITHUB_APP_SLUG/);
+});
+
+test('ticket creation sends raw Markdown and exact repository labels to GitHub and refreshes open issues', async t => {
+  const repo = { id: 12, name: 'example/wisemon', installation: 4 };
+  const draft = { title: 'Add ticket flow', body: '## Steps\n\n- [ ] Add **preview**', labels: ['good', 'type: bug'] };
+  const issue = { number: 101, title: draft.title, body: draft.body, labels: draft.labels.map(name => ({ name })) };
+  let posted = false;
+  t.mock.method(globalThis, 'fetch', async (input: string, options: RequestInit) => {
+    const url = new URL(input);
+    if (url.pathname === '/repos/example/wisemon/labels') {
+      return Response.json(url.searchParams.get('page') === '1' ?
+        Array.from({ length: 100 }, (_, index) => ({ name: `label ${index}` })) :
+        [{ name: 'good' }, { name: 'hard' }, { name: 'med' }, { name: 'type: bug' }]);
+    }
+    assert.equal(url.pathname, '/repos/example/wisemon/issues');
+    if (options.method === 'POST') {
+      assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer test-ticket-token');
+      assert.deepEqual(JSON.parse(String(options.body)), draft);
+      posted = true;
+      return Response.json(issue, { status: 201 });
+    }
+    return Response.json([{ number: 102, pull_request: {} }, ...(posted ? [issue] : [])]);
+  });
+  const token = 'test-ticket-token';
+  const labels = await repositoryLabels(repo, token);
+  assert.equal(labels.length, 104);
+  assert.ok(draft.labels.every(label => labels.includes(label)));
+  assert.deepEqual(await openIssues(repo, token), []);
+  assert.deepEqual(await createIssue(repo, token, draft), {
+    number: 101, title: draft.title, url: 'https://github.com/example/wisemon/issues/101', labels: draft.labels
+  });
+  assert.deepEqual(await openIssues(repo, token), [issue]);
+});
+
+test('open tickets include issues after a full first page of pull requests', async t => {
+  const repo = { id: 12, name: 'example/wisemon', installation: 4 };
+  const pages: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const url = new URL(input);
+    assert.equal(url.pathname, '/repos/example/wisemon/issues');
+    assert.equal(url.searchParams.get('state'), 'open');
+    assert.equal(url.searchParams.get('per_page'), '100');
+    const page = url.searchParams.get('page')!;
+    pages.push(page);
+    if (page === '1') return Response.json(Array.from({ length: 100 }, (_, index) => ({ number: index + 2, pull_request: {} })));
+    return Response.json([{ number: 1, title: 'Older ticket', labels: [{ name: 'good' }] }]);
+  });
+  assert.deepEqual(await openTickets(repo, 'ticket-pagination-token'), [
+    { number: 1, title: 'Older ticket', url: 'https://github.com/example/wisemon/issues/1', labels: ['good'] },
+  ]);
+  assert.deepEqual(pages, ['1', '2']);
 });
 
 test('pull request checks expand GitHub Actions jobs into named CI steps', async t => {
@@ -47,12 +98,51 @@ test('pull request checks expand GitHub Actions jobs into named CI steps', async
   });
   const view = await pullRequestView(repo, 'https://github.com/example/project/pull/12', 'token');
   assert.deepEqual(view?.checks.map(check => [check.name, check.status]), [
-    ['ci / lint', 'passed'],
-    ['ci / type check', 'running'],
+    ['ci / checks / lint', 'passed'],
+    ['ci / checks / type check', 'running'],
     ['preview / deploy', 'passed'],
   ]);
+  assert.equal(new Set(view?.checks.map(check => check.id)).size, view?.checks.length);
   assert.equal(view?.checks[0].url, 'https://github.com/example/project/actions/runs/1/job/2#step:3:1');
   assert.deepEqual([view?.title, view?.head, view?.base], ['Update the README', 'eniloop/issue-1', 'main']);
+});
+
+test('pull request checks retain matrix results, failed actions, and failed job conclusions', async t => {
+  const repo = { id: 7, name: 'example/project', installation: 3 };
+  const api = '/repos/example/project';
+  const sha = 'a'.repeat(40);
+  const jobs = [
+    { name: 'build (20)', conclusion: 'failure', steps: [{ name: 'Test', conclusion: 'failure' }] },
+    { name: 'build (22)', conclusion: 'success', steps: [{ name: 'Test', conclusion: 'success' }] },
+    { name: 'validate', conclusion: 'failure', steps: [{ name: 'Run actions/github-script@v8', conclusion: 'failure' }] },
+    { name: 'release', conclusion: 'cancelled', steps: [{ name: 'Prepare', conclusion: 'success' }] },
+  ];
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const path = new URL(input).pathname;
+    if (path === `${api}/pulls/12`) return Response.json({
+      number: 12, head: { sha, repo: { id: 7 } }, base: { repo: { id: 7 } },
+    });
+    if (path === `${api}/commits/${sha}/status`) return Response.json({ statuses: [] });
+    if (path === `${api}/actions/runs/1`) return Response.json({ name: 'CI' });
+    if (path === `${api}/commits/${sha}/check-runs`) return Response.json({
+      check_runs: jobs.map(({ name, conclusion }, index) => ({
+        id: index + 10, name, status: 'completed', conclusion,
+        details_url: `https://github.com/${repo.name}/actions/runs/1/job/${index + 10}`,
+      })),
+    });
+    const job = jobs[Number(path.split('/').at(-1)) - 10];
+    assert.ok(path.startsWith(`${api}/actions/jobs/`) && job, `Unexpected GitHub path ${path}`);
+    return Response.json({ steps: job.steps.map(step => ({ ...step, number: 1, status: 'completed' })) });
+  });
+  const view = await pullRequestView(repo, 'https://github.com/example/project/pull/12', 'token');
+  assert.deepEqual(view?.checks.map(({ name, status }) => [name, status]), [
+    ['ci / build (20) / test', 'failed'],
+    ['ci / build (22) / test', 'passed'],
+    ['ci / validate / run actions/github-script@v8', 'failed'],
+    ['ci / release / prepare', 'passed'],
+    ['release', 'failed'],
+  ]);
+  assert.equal(new Set(view?.checks.map(check => check.id)).size, view?.checks.length);
 });
 
 test('feedback pins the reviewed PR head and rejects a head from another repository', async t => {

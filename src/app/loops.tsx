@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { cookies } from 'next/headers';
-import { config, getSession, openIssues, random, repositories } from '../lib/github';
+import { config, getSession, openIssues, random, repositoryLabels, verifyRepository } from '../lib/github';
 import { workflowRunSources } from '../lib/runs';
 import { getConnection } from '../lib/connections';
 import { getWorkflow, listWorkflows, workflowId, workflowVersion } from '../lib/workflows';
@@ -34,22 +34,28 @@ export async function Loops({ id, version }: { id?: string; version?: string }) 
   if (!id) return <WorkflowList workflows={workflows} model={model}/>;
   if (id !== 'new' && !workflow) return <div className="loops-list"><Link href="/?tab=loops">Back to Loops</Link><h1>Workflow unavailable</h1><p>This workflow version could not be found.</p></div>;
 
-  let repository: Repository | undefined, issues: Issue[] = [], issueError = false;
+  const historical = !!workflow && workflows.find(item => item.id === id)?.version !== workflow.version;
+  let repository: Repository | undefined, issueError = false;
   try {
     const saved = await getConnection(session.userId);
-    if (saved) {
-      repository = (await repositories(session.token)).find(repo => repo.id === saved.id && repo.installation === saved.installation && repo.name === saved.name);
-      if (repository) issues = await openIssues(repository, session.token);
-    }
+    if (saved) repository = await verifyRepository(saved, session.token);
   } catch { issueError = true; }
 
+  let issues: Issue[] = [], labels: string[] | undefined;
   let sources: Awaited<ReturnType<typeof workflowRunSources>> = [];
   if (repository) {
-    try { sources = await workflowRunSources(session.userId, repository); }
-    catch { issueError = true; }
+    const [open, history, available] = await Promise.allSettled([
+      openIssues(repository, session.token),
+      workflowRunSources(session.userId, repository),
+      historical ? undefined : repositoryLabels(repository, session.token),
+    ]);
+    if (open.status === 'fulfilled') issues = open.value;
+    if (history.status === 'fulfilled') sources = history.value;
+    if (available.status === 'fulfilled') labels = available.value;
+    issueError = open.status === 'rejected' || history.status === 'rejected';
   }
   return <WorkflowEditor key={`${id}:${version ?? ''}`} initial={workflow}
-    historical={!!workflow && workflows.find(item => item.id === id)?.version !== workflow.version}
+    historical={historical} labels={labels}
     template={id === 'new' && version === 'starter'} csrf={session.csrf} repository={repository} issues={issues.map(({ number, title }) => ({ number, title }))}
     sources={sources} issueError={issueError} requestKey={random()} model={model}/>;
 }

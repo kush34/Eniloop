@@ -7,6 +7,7 @@ import { RulesSkeleton, RulesView } from './rules-view';
 import { Loops } from './loops';
 import { WorkspaceView } from './workspace-view';
 import { ConnectorsView } from './connectors-view';
+import { TicketsView } from './tickets-view';
 import { Page, PageHeader } from '../components/ui';
 import { config, getSession, githubAppInstallUrl, repositories, type Session, type Repository } from '../lib/github';
 export const dynamic = 'force-dynamic';
@@ -28,6 +29,12 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
   </SidebarProvider>;
   if (activeTab === 'Loops') return <SidebarProvider initialMode={initialMode}><Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
     <section className="content loops-content"><WorkspaceHeader activeTab={activeTab}/><Loops id={workflow} version={version}/></section>
+  </SidebarProvider>;
+  if (activeTab === 'Tickets') return <SidebarProvider initialMode={initialMode}>
+    <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
+    <section className="content"><WorkspaceHeader activeTab={activeTab}/>
+      <Suspense fallback={<Page><PageHeader title="Tickets"/><p role="status">Loading tickets…</p></Page>}><TicketsView/></Suspense>
+    </section>
   </SidebarProvider>;
   const connectors = activeTab === 'Connectors';
   let error: string | undefined, installUrl: string | undefined, repos: Repository[] = [], session: Session | null = null;

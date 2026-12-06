@@ -1,0 +1,33 @@
+.ticket-form { display: grid; gap: var(--space-4); }
+.ticket-form label { margin: 0; font-weight: 500; }
+.ticket-form input, .ticket-form textarea, .ticket-form select, .ticket-preview {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
+  background: var(--input-background);
+  color: var(--foreground);
+  font: inherit;
+}
+.ticket-form label > input, .ticket-form label > select { display: block; margin-top: 6px; }
+.ticket-form textarea { display: block; resize: vertical; min-height: 180px; font-family: ui-monospace, monospace; }
+.ticket-editor-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2); margin-bottom: 6px; }
+.ticket-markdown-help { display: inline-block; margin-top: 6px; font-size: var(--text-xs); }
+.ticket-preview { min-height: 180px; overflow: auto; overflow-wrap: anywhere; }
+.ticket-preview > :first-child { margin-top: 0; }
+.ticket-preview > :last-child { margin-bottom: 0; }
+.ticket-preview img { max-width: 100%; height: auto; }
+.ticket-preview pre { overflow-x: auto; padding: 10px; background: var(--surface-3); border-radius: var(--radius); }
+.ticket-preview table { border-collapse: collapse; }
+.ticket-preview th, .ticket-preview td { padding: 4px 8px; border: 1px solid var(--border); }
+.ticket-preview blockquote { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 3px solid var(--border-strong); }
+.ticket-preview .task-list-item { list-style: none; }
+.ticket-preview input[type="checkbox"] { width: auto; margin-inline-end: 4px; }
+.ticket-form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+.ticket-list { list-style: none; margin: 0; padding: 0; }
+.ticket-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2); padding: 12px 0; }
+.ticket-list li + li { border-top: 1px solid var(--border); }
+.ticket-list li:last-child { padding-bottom: 0; }
+.ticket-list a { overflow-wrap: anywhere; }
+.ticket-labels { display: flex; flex-wrap: wrap; gap: 4px; }

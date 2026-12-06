@@ -62,7 +62,7 @@ export function validateWorkflow(workflow: unknown): string[] {
     const step: Step = { id: node.id, type: node.type, name: node.name, config: node.config, x: node.x, y: node.y };
     byId.set(step.id, step);
     if (step.type === 'trigger' && step.config && !/^(github:opened|webhook:task)(:\d+:\d+)?$/.test(step.config)) errors.add(`“${step.name}” has an invalid trigger.`);
-    if (step.type === 'pr' && step.config && !/^auto-merge:[^\r\n:]{1,80}$/.test(step.config)) errors.add(`“${step.name}” has an invalid auto-merge label.`);
+    if (step.type === 'pr' && step.config && !/^auto-merge:[^\r\n]{1,80}$/u.test(step.config)) errors.add(`“${step.name}” has an invalid auto-merge label.`);
     if (['agent', 'check', 'approval'].includes(step.type) && !step.config.trim()) errors.add(`Configure “${step.name}”.`);
     if (step.type === 'replay') {
       const { buggy, fixed, marker, command } = parseReplay(step.config);
