@@ -1,11 +1,12 @@
 import pg from 'pg';
+import { send } from '@vercel/queue';
 import { SIEClient } from '@superlinked/sie-sdk';
 import { Sandbox as E2BSandbox } from 'e2b';
 import type { Item, ScoreResult } from '@superlinked/sie-sdk';
 import { randomUUID, createDecipheriv } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { checkout, WORKSPACE } from './checkout.ts';
-import { runAgent, type ChatClient, type ChatRequest } from './agent.ts';
+import { AgentHandoff, runAgent, type ChatClient, type ChatRequest } from './agent.ts';
 import { checkModels } from './check-models.ts';
 import { publish } from './publish.ts';
 import { runWorkflow, type RunState } from './run-workflow.ts';
@@ -13,13 +14,44 @@ import { connectedInstallationToken } from './github-app.ts';
 import { processOneGithubDelivery } from './github-events.ts';
 import { loadRules, rulesPrompt } from './rules.ts';
 import { claimReplay, processReplay } from './proposal-replay-worker.ts';
-import { dig, errorField, errorMessage, type CommandSandbox, type Db, type HttpFetch, type IssueSnapshot, type Job, type Pool } from './shared.ts';
+import { dig, errorField, errorMessage, type AgentContinuation, type CommandSandbox, type Db, type HttpFetch, type IssueSnapshot, type Job, type Pool } from './shared.ts';
 
 export type TreeItem = { type?: string; path: string; sha?: string; size?: number };
 type TreeFile = { type: 'blob'; path: string; sha: string; size: number };
 export type InspectedFile = { path: string; content: string };
 export interface Scorer { score(model: string, query: Item, items: Item[]): Promise<ScoreResult> }
 type LeaseJob = Pick<Job, 'id' | 'lease_token'>;
+type WorkerState = RunState & { sharedSandbox: boolean };
+export const HANDOFF_QUEUE = 'eniloop-worker';
+
+function continuationFor(job: Job): AgentContinuation | undefined {
+  return job.workflow_checkpoint && 'agent' in job.workflow_checkpoint ? job.workflow_checkpoint.agent : undefined;
+}
+
+export function workerDeadline(): number | undefined {
+  // Leave one minute for request setup and saving a checkpoint.
+  if (process.env.VERCEL === '1') return Date.now() + 240000;
+}
+
+async function withinDeadline<T>(deadline: number | undefined, message: string, work: () => Promise<T>): Promise<T> {
+  if (deadline === undefined) return work();
+  if (deadline <= Date.now()) throw new Error(message);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), deadline - Date.now());
+    });
+    return await Promise.race([timeout, work()]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function startHandoffQueue(job: Job) {
+  const enqueue = () => send(HANDOFF_QUEUE, { runId: String(job.run_id) }, { delaySeconds: 30, idempotencyKey: job.lease_token });
+  const deadline = Date.now() + 15000;
+  await withinDeadline(deadline, 'Could not schedule the coding worker.', async () => enqueue().catch(enqueue));
+}
 
 // Rank eligible paths before fetching bounded content; ranks are leads, not proof.
 export async function rankFiles(snapshot: Pick<IssueSnapshot, 'title' | 'body'>, tree: TreeItem[], client: Scorer): Promise<TreeFile[]> {
@@ -145,63 +177,115 @@ export async function finish(pool: Db, job: LeaseJob, status: string): Promise<v
   ) UPDATE runs SET status=$3, updated_at=now() WHERE id IN (SELECT run_id FROM finished)`, [job.id, job.lease_token, status]);
 }
 
-async function inspect(pool: Pool, job: Job, sandboxState: RunState): Promise<void> {
+async function inspectFiles(pool: Pool, job: Job, token: string, sie: Scorer): Promise<InspectedFile[]> {
+  await event(pool, job, 'progress', 'Ranking eligible file, test, and documentation paths with SIE.');
+  await event(pool, job, 'progress', 'Fetching the pinned repository tree from GitHub.');
+  const response = await fetch(`https://api.github.com/repos/${job.repository}/git/trees/${job.base_sha}?recursive=1`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' },
+    signal: AbortSignal.timeout(30000)
+  });
+  if (!response.ok) throw new Error(`GitHub tree request failed (HTTP ${response.status}). Check repository access and the pinned commit.`);
+  const data = await response.json();
+  const rawTree: unknown = dig(data, 'tree');
+  if (!Array.isArray(rawTree) || dig(data, 'truncated')) throw new Error('GitHub returned an incomplete repository tree; inspection stopped.');
+  const entries: unknown[] = rawTree;
+  const tree: TreeItem[] = [];
+  for (const entry of entries) {
+    const path = dig(entry, 'path'), type = dig(entry, 'type'), sha = dig(entry, 'sha'), size = dig(entry, 'size');
+    if (typeof path === 'string') tree.push({ path, type: typeof type === 'string' ? type : undefined, sha: typeof sha === 'string' ? sha : undefined, size: typeof size === 'number' ? size : undefined });
+  }
+  const files = await rankFiles(job.issue_snapshot, tree, sie);
+  await event(pool, job, 'progress', `Inspecting ${files.length} SIE-ranked text files (up to 50 KB each).`);
+  const inspected = await Promise.all(files.map(async file => {
+    const blob = await fetch(`https://api.github.com/repos/${job.repository}/git/blobs/${file.sha}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' },
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!blob.ok) throw new Error(`GitHub blob request failed (HTTP ${blob.status}) for ${file.path}.`);
+    const content = await blob.json();
+    const encoded = dig(content, 'content'), encodedSize = dig(content, 'size');
+    if (dig(content, 'encoding') !== 'base64' || typeof encoded !== 'string' || typeof encodedSize !== 'number' || encodedSize > 50000) throw new Error(`Unable to inspect ${file.path}: unsupported or oversized content.`);
+    const bytes = Buffer.from(encoded, 'base64');
+    if (bytes.length > 50000 || bytes.includes(0)) return;
+    return { path: file.path, content: bytes.toString('utf8').slice(0, 2000) };
+  }));
+  return inspected.filter(file => file !== undefined);
+}
+
+async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline?: number, queueBacked = false): Promise<AgentContinuation | undefined> {
+  const continuation = continuationFor(job);
+  const workspace = continuation && !('phase' in continuation) ? continuation : undefined;
+  const preparation = continuation && 'phase' in continuation ? continuation : undefined;
+  const remaining = () => (deadline ?? Infinity) - Date.now();
+  let sandbox: E2BSandbox | undefined;
+  let handoff: AgentContinuation | undefined;
   try {
-    const token = await credential(pool, job);
+    const credentialDeadline = !job.issue_snapshot._eniloo_workflow && deadline ? Math.min(deadline, Date.now() + 45000) : undefined;
+    const token = await withinDeadline(credentialDeadline, 'GitHub access verification exceeded its time budget.', () => credential(pool, job));
     if (job.issue_snapshot._eniloo_workflow) {
       const status = await runWorkflow(pool, job, sandboxState, token, (kind, message) => event(pool, job, kind, message));
       if (status !== 'paused') await finish(pool, job, status);
       return;
     }
+    if (deadline && !queueBacked) await startHandoffQueue(job);
     if (!process.env.SIE_BASE_URL) throw new Error('SIE_BASE_URL is required for file ranking.');
-    await event(pool, job, 'progress', 'Ranking eligible file, test, and documentation paths with SIE.');
     const sie = new SIEClient(process.env.SIE_BASE_URL, { apiKey: process.env.SIE_API_KEY, timeoutMs: 120000, waitForCapacity: false });
-    if (!job.issue_snapshot._eniloo_comment_url) {
-      await event(pool, job, 'progress', 'Fetching the pinned repository tree from GitHub.');
-      const response = await fetch(`https://api.github.com/repos/${job.repository}/git/trees/${job.base_sha}?recursive=1`, {
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' },
-        signal: AbortSignal.timeout(30000)
-      });
-      if (!response.ok) throw new Error(`GitHub tree request failed (HTTP ${response.status}). Check repository access and the pinned commit.`);
-      const data = await response.json();
-      const rawTree: unknown = dig(data, 'tree');
-      if (!Array.isArray(rawTree) || dig(data, 'truncated')) throw new Error('GitHub returned an incomplete repository tree; inspection stopped.');
-      const entries: unknown[] = rawTree;
-      const tree: TreeItem[] = [];
-      for (const entry of entries) {
-        const path = dig(entry, 'path'), type = dig(entry, 'type'), sha = dig(entry, 'sha'), size = dig(entry, 'size');
-        if (typeof path === 'string') tree.push({ path, type: typeof type === 'string' ? type : undefined, sha: typeof sha === 'string' ? sha : undefined, size: typeof size === 'number' ? size : undefined });
+    if (!workspace && preparation?.phase !== 'checkout' && !job.issue_snapshot._eniloo_comment_url) {
+      let inspected: InspectedFile[];
+      if (preparation?.phase === 'plan') inspected = preparation.files;
+      else {
+        if (remaining() < 170000) return { phase: 'inspect' };
+        inspected = await withinDeadline(deadline && Math.min(deadline, Date.now() + 165000), 'Repository inspection exceeded its time budget.',
+          () => inspectFiles(pool, job, token, sie));
       }
-      const files = await rankFiles(job.issue_snapshot, tree, sie);
-      await event(pool, job, 'progress', `Inspecting ${files.length} SIE-ranked text files (up to 50 KB each).`);
-      const inspected: InspectedFile[] = [];
-      for (const file of files) {
-        const blob = await fetch(`https://api.github.com/repos/${job.repository}/git/blobs/${file.sha}`, {
-          headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker' },
-          signal: AbortSignal.timeout(15000)
-        });
-        if (!blob.ok) throw new Error(`GitHub blob request failed (HTTP ${blob.status}) for ${file.path}.`);
-        const content = await blob.json();
-        const encoded = dig(content, 'content'), encodedSize = dig(content, 'size');
-        if (dig(content, 'encoding') !== 'base64' || typeof encoded !== 'string' || typeof encodedSize !== 'number' || encodedSize > 50000) throw new Error(`Unable to inspect ${file.path}: unsupported or oversized content.`);
-        const bytes = Buffer.from(encoded, 'base64');
-        if (bytes.length > 50000 || bytes.includes(0)) continue;
-        inspected.push({ path: file.path, content: bytes.toString('utf8') });
-      }
+      if (remaining() < 130000) return { phase: 'plan', files: inspected };
       await event(pool, job, 'progress', 'Generating an implementation plan with SIE.');
-      await event(pool, job, 'plan', await generatePlan(job.issue_snapshot, inspected, sie, job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim()));
+      const model = job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim();
+      const generated = await withinDeadline(deadline && Math.min(deadline, Date.now() + 120000), 'Planning exceeded its time budget.',
+        () => generatePlan(job.issue_snapshot, inspected, sie, model));
+      await event(pool, job, 'plan', generated);
     }
+    if (!workspace && remaining() < 170000) return { phase: 'checkout' };
     if (!process.env.E2B_API_KEY) throw new Error('E2B_API_KEY is required to run the coding agent.');
-    await event(pool, job, 'progress', 'Creating an offline sandbox and checking out the pinned commit.');
-    const sandbox = await E2BSandbox.create({ timeoutMs: 1800000, allowInternetAccess: false });
+    await event(pool, job, 'progress', workspace ? 'Reconnecting to the coding sandbox.' : 'Creating an offline sandbox and checking out the pinned commit.');
+    sandbox = workspace
+      ? await E2BSandbox.connect(workspace.sandboxId, { timeoutMs: 1800000, requestTimeoutMs: 15000 })
+      : await E2BSandbox.create({
+        timeoutMs: 1800000,
+        allowInternetAccess: false,
+        ...(deadline ? { requestTimeoutMs: 15000, lifecycle: { onTimeout: 'pause', pausedRetentionMs: 86400000 } } : {})
+      });
     sandboxState.sandbox = sandbox;
     if (sandboxState.lost) throw new Error('Job lease lost.');
-    await checkout(sandbox, job.repository, job.base_sha, token);
-    const repositoryId = Number(job.issue_snapshot._eniloo_repository_id);
-    const { prompt: rules, applied } = Number.isSafeInteger(repositoryId) && repositoryId > 0 ? rulesPrompt(await loadRules(pool, repositoryId)) : rulesPrompt([]);
-    if (applied.length) await event(pool, job, 'rules', `Applied ${applied.length} approved rules: ${applied.map(rule => `${rule.title} (${rule.id}, v${rule.version})`).join(', ')}`);
-    await event(pool, job, 'agent_progress', 'Running the SIE coding agent in the sandbox.');
-    const summary = await runAgent(sie, sandbox, job.issue_snapshot, message => event(pool, job, 'agent_progress', message), job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim(), undefined, undefined, rules);
+    let rules = '';
+    if (!workspace) {
+      const activeSandbox = sandbox;
+      await withinDeadline(deadline, 'Checkout exceeded its time budget.',
+        () => checkout(activeSandbox, job.repository, job.base_sha, token, deadline));
+      const repositoryId = Number(job.issue_snapshot._eniloo_repository_id);
+      const loaded = Number.isSafeInteger(repositoryId) && repositoryId > 0 ? rulesPrompt(await loadRules(pool, repositoryId)) : rulesPrompt([]);
+      rules = loaded.prompt;
+      if (loaded.applied.length) await event(pool, job, 'rules', `Applied ${loaded.applied.length} approved rules: ${loaded.applied.map(rule => `${rule.title} (${rule.id}, v${rule.version})`).join(', ')}`);
+      await event(pool, job, 'agent_progress', 'Running the SIE coding agent in the sandbox.');
+    }
+    const beforeMutation = async () => {
+      if (sandboxState.lost) throw new Error('Job lease lost.');
+      if (!sandboxState.sharedSandbox) return;
+      const result = await pool.query(`UPDATE jobs SET workflow_checkpoint=NULL
+        WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL`, [job.id, job.lease_token]);
+      if (!result.rowCount) throw new Error('Job lease lost.');
+      sandboxState.sharedSandbox = false;
+    };
+    const summary = workspace?.summary ?? await runAgent(
+      sie, sandbox, job.issue_snapshot, message => event(pool, job, 'agent_progress', message),
+      job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim(), undefined, undefined, rules,
+      deadline || workspace?.checkpoint ? { deadline: deadline ?? Infinity, checkpoint: workspace?.checkpoint, beforeCommand: beforeMutation } : undefined
+    );
+    if (deadline && !workspace?.summary && remaining() < 120000) {
+      handoff = { sandboxId: sandbox.sandboxId, summary };
+      return handoff;
+    }
+    await beforeMutation();
     await event(pool, job, 'agent', summary);
     await sandbox.commands.run('git add -A && git -c core.pager=cat diff --no-ext-diff --cached --binary ' + job.base_sha + ' > /tmp/eniloo.patch && test "$(wc -c < /tmp/eniloo.patch)" -le 16000', { cwd: WORKSPACE, timeoutMs: 30000 });
     const diff = await sandbox.files.read('/tmp/eniloo.patch');
@@ -221,48 +305,90 @@ async function inspect(pool: Pool, job: Job, sandboxState: RunState): Promise<vo
     await event(pool, job, 'pull_request', pr);
     await finish(pool, job, 'completed');
   } catch (error) {
+    if (error instanceof AgentHandoff && sandbox) {
+      handoff = { sandboxId: sandbox.sandboxId, checkpoint: error.checkpoint };
+      return handoff;
+    }
     await event(pool, job, 'error', errorMessage(error) || 'Execution failed.').catch(() => {});
-    await pool.query(`WITH released AS (UPDATE jobs SET lease_until=NULL, lease_token=NULL, finished_at=CASE WHEN attempts >= max_attempts THEN now() ELSE NULL END, workflow_checkpoint=CASE WHEN attempts >= max_attempts THEN NULL ELSE workflow_checkpoint END WHERE id=$1 AND lease_token=$2 AND lease_until > now() RETURNING id, run_id, attempts, max_attempts), recorded AS (UPDATE job_attempts SET status='failed', finished_at=now() FROM released WHERE job_attempts.job_id=released.id AND job_attempts.attempt=released.attempts) UPDATE runs SET status=CASE WHEN released.attempts >= released.max_attempts THEN 'failed' ELSE 'queued' END, updated_at=now() FROM released WHERE runs.id=released.run_id`, [job.id, job.lease_token]);
-  } finally { if (sandboxState.sandbox) await sandboxState.sandbox.kill().catch(() => {}); }
+    const failed = await pool.query(`WITH released AS (UPDATE jobs SET lease_until=NULL, lease_token=NULL, finished_at=CASE WHEN attempts >= max_attempts THEN now() ELSE NULL END, workflow_checkpoint=CASE WHEN attempts >= max_attempts OR workflow_checkpoint ? 'agent' THEN NULL ELSE workflow_checkpoint END WHERE id=$1 AND lease_token=$2 AND lease_until > now() RETURNING id, run_id, attempts, max_attempts), recorded AS (UPDATE job_attempts SET status='failed', finished_at=now() FROM released WHERE job_attempts.job_id=released.id AND job_attempts.attempt=released.attempts) UPDATE runs SET status=CASE WHEN released.attempts >= released.max_attempts THEN 'failed' ELSE 'queued' END, updated_at=now() FROM released WHERE runs.id=released.run_id`, [job.id, job.lease_token]);
+    if (failed.rowCount && workspace && !sandbox) await E2BSandbox.kill(workspace.sandboxId, { requestTimeoutMs: 5000 }).catch(() => {});
+    if (failed.rowCount) sandboxState.sharedSandbox = false;
+  } finally { if (!handoff && !sandboxState.sharedSandbox && sandboxState.sandbox) await sandboxState.sandbox.kill().catch(() => {}); }
 }
 
 export async function claimJob(pool: Db, runId: string | null = null): Promise<Job | undefined> {
   const token = randomUUID();
   const result = await pool.query<Job>(`WITH candidate AS (
-      SELECT jobs.id FROM jobs JOIN runs ON runs.id=jobs.run_id
-      WHERE jobs.finished_at IS NULL AND jobs.attempts < jobs.max_attempts AND runs.status IN ('queued', 'inspecting')
+      SELECT jobs.id, COALESCE(jobs.workflow_checkpoint ? 'agent', false) AS resume
+      FROM jobs JOIN runs ON runs.id=jobs.run_id
+      WHERE jobs.finished_at IS NULL AND runs.status IN ('queued', 'inspecting')
+        AND (jobs.attempts < jobs.max_attempts OR jobs.workflow_checkpoint ? 'agent')
         AND ($2::bigint IS NULL OR jobs.run_id=$2)
         AND (jobs.lease_until IS NULL OR jobs.lease_until < now())
       ORDER BY jobs.id FOR UPDATE OF jobs SKIP LOCKED LIMIT 1
     ), claimed AS (
-      UPDATE jobs SET lease_token=$1, lease_until=now()+interval '2 minutes', attempts=attempts+1
-      WHERE id=(SELECT id FROM candidate) RETURNING *
+      UPDATE jobs SET lease_token=$1, lease_until=now()+interval '2 minutes',
+        attempts=attempts+CASE WHEN candidate.resume THEN 0 ELSE 1 END
+      FROM candidate WHERE jobs.id=candidate.id RETURNING jobs.*, candidate.resume
     ), expired_attempt AS (
-      UPDATE job_attempts SET status='expired', finished_at=now() FROM claimed WHERE job_attempts.job_id=claimed.id AND job_attempts.attempt=claimed.attempts-1 AND job_attempts.status='running'
+      UPDATE job_attempts SET status='expired', finished_at=now() FROM claimed
+      WHERE NOT claimed.resume AND job_attempts.job_id=claimed.id AND job_attempts.attempt=claimed.attempts-1 AND job_attempts.status='running'
     ), recorded AS (
-      INSERT INTO job_attempts (job_id, attempt, status) SELECT id, attempts, 'running' FROM claimed
+      INSERT INTO job_attempts (job_id, attempt, status) SELECT id, attempts, 'running' FROM claimed WHERE NOT resume
     ) SELECT claimed.*, runs.requester, runs.repository, runs.base_sha, runs.issue_number, runs.issue_snapshot FROM claimed JOIN runs ON runs.id=claimed.run_id`, [token, runId]);
   return result.rows[0];
 }
 
-export async function expireJobs(pool: Pool): Promise<void> {
-  await pool.query(`WITH expired AS (UPDATE jobs SET finished_at=now(), lease_token=NULL, workflow_checkpoint=NULL WHERE finished_at IS NULL AND attempts >= max_attempts AND lease_until < now() RETURNING id, run_id, attempts), recorded AS (UPDATE job_attempts SET status='expired', finished_at=now() FROM expired WHERE job_attempts.job_id=expired.id AND job_attempts.attempt=expired.attempts), logged AS (INSERT INTO run_events (run_id, attempt, kind, message) SELECT run_id, attempts, 'error', 'Worker lease expired after the final attempt.' FROM expired) UPDATE runs SET status='failed', updated_at=now() WHERE id IN (SELECT run_id FROM expired)`);
+export async function expireJobs(pool: Pool, runId: string | null = null): Promise<void> {
+  await pool.query(`WITH expired AS (UPDATE jobs SET finished_at=now(), lease_token=NULL, workflow_checkpoint=NULL
+    WHERE finished_at IS NULL AND attempts >= max_attempts AND lease_until < now()
+      AND NOT COALESCE(workflow_checkpoint ? 'agent', false) AND ($1::bigint IS NULL OR run_id=$1)
+    RETURNING id, run_id, attempts), recorded AS (UPDATE job_attempts SET status='expired', finished_at=now() FROM expired WHERE job_attempts.job_id=expired.id AND job_attempts.attempt=expired.attempts), logged AS (INSERT INTO run_events (run_id, attempt, kind, message) SELECT run_id, attempts, 'error', 'Worker lease expired after the final attempt.' FROM expired) UPDATE runs SET status='failed', updated_at=now() WHERE id IN (SELECT run_id FROM expired)`, [runId]);
 }
 
-export async function runJob(pool: Pool, job: Job): Promise<void> {
-  const sandboxState: RunState = { sandbox: null, lost: false };
-  const stopRenewal = renewLease(pool, job, 2000, async () => { sandboxState.lost = true; if (sandboxState.sandbox) await sandboxState.sandbox.kill().catch(() => {}); });
+export async function saveAgentHandoff(pool: Db, job: LeaseJob, continuation: AgentContinuation): Promise<boolean> {
+  const checkpoint = JSON.stringify({ agent: continuation }, (_, value) => typeof value === 'string' ? value.replaceAll('\0', '') : value);
+  const result = await pool.query(`WITH released AS (
+    UPDATE jobs SET workflow_checkpoint=$3::jsonb, lease_until=NULL, lease_token=NULL
+    WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL RETURNING run_id, attempts
+  ) INSERT INTO run_events (run_id, attempt, kind, message)
+    SELECT run_id, attempts, 'agent_progress', 'Saved progress. Waiting for the next worker.' FROM released`, [job.id, job.lease_token, checkpoint]);
+  return !!result.rowCount;
+}
+
+export async function runJob(pool: Pool, job: Job, deadline = workerDeadline(), queueBacked = false): Promise<void> {
+  const sandboxState: WorkerState = { sandbox: null, lost: false, sharedSandbox: !!continuationFor(job)?.sandboxId };
+  const stopRenewal = renewLease(pool, job, 2000, async () => {
+    sandboxState.lost = true;
+    if (sandboxState.sandbox && !sandboxState.sharedSandbox) await sandboxState.sandbox.kill().catch(() => {});
+  });
   try {
     await pool.query("UPDATE runs SET status='inspecting', updated_at=now() WHERE id=$1 AND status='queued' AND EXISTS (SELECT 1 FROM jobs WHERE id=$2 AND lease_token=$3 AND lease_until > now())", [job.run_id, job.id, job.lease_token]);
-    await event(pool, job, 'progress', 'Inspection started.');
-    await inspect(pool, job, sandboxState);
+    await event(pool, job, 'progress', continuationFor(job) ? 'Continuing the same run in a new worker.' : 'Inspection started.');
+    const handoff = await inspect(pool, job, sandboxState, deadline, queueBacked);
+    if (!handoff) return;
+    // Stop renewing before releasing ownership so this worker cannot kill the successor's sandbox.
+    await stopRenewal();
+    if (sandboxState.lost || !await saveAgentHandoff(pool, job, handoff)) {
+      if (handoff.sandboxId && !sandboxState.sharedSandbox) await E2BSandbox.kill(handoff.sandboxId).catch(() => {});
+    }
   } catch (error) {
     if (!sandboxState.lost) console.error(`Unable to start job ${job.id}: ${errorMessage(error)}`);
   } finally { await stopRenewal(); }
 }
 
+export async function continueQueuedRun(pool: Pool, runId: string): Promise<boolean> {
+  const deadline = workerDeadline();
+  await expireJobs(pool, runId);
+  const job = await claimJob(pool, runId);
+  if (job) await runJob(pool, job, deadline, true);
+  const open = await pool.query('SELECT 1 FROM jobs WHERE run_id=$1 AND finished_at IS NULL', [runId]);
+  return !!open.rowCount;
+}
+
 /** One pass of every worker loop, for serverless hosts that cannot keep a process running. */
 export async function tick(pool: Pool): Promise<void> {
+  const deadline = workerDeadline();
   await processOneGithubDelivery(pool).catch(error => { if (errorField(error, 'code') !== '42P01') console.error(`GitHub webhook inbox failed: ${errorMessage(error)}`); });
   try {
     const request = await claimReplay(pool);
@@ -270,7 +396,7 @@ export async function tick(pool: Pool): Promise<void> {
   } catch (error) { if (errorField(error, 'code') !== '42P01') console.error(`Proposal replay worker: ${errorMessage(error)}`); }
   await expireJobs(pool);
   const job = await claimJob(pool);
-  if (job) await runJob(pool, job);
+  if (job) await runJob(pool, job, deadline);
 }
 
 export type WorkerScheduler = (task: () => void | Promise<void>) => void;

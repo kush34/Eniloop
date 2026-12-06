@@ -3,7 +3,12 @@
   "services": {
     "app": {
       "root": ".",
-      "framework": "nextjs"
+      "framework": "nextjs",
+      "functions": {
+        "src/app/api/worker/resume/route.ts": {
+          "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "eniloop-worker" }]
+        }
+      }
     }
   },
   "rewrites": [

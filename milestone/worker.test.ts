@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { createCipheriv, randomBytes } from 'node:crypto';
+import { SIEClient } from '@superlinked/sie-sdk';
 import type { ChatMessage } from '@superlinked/sie-sdk';
 import type { ChatClient, ChatReply } from './agent.ts';
 import { dig, type HttpFetch, type IssueSnapshot } from './shared.ts';
 import { fakeDb, fakePool, reply } from './test-support.ts';
-import { credential, generatePlan, plan, rankFiles, renewLease, sandboxSmokeTest, scheduleWorkerTick, type Scorer, type TreeItem } from './worker.ts';
+import { credential, generatePlan, plan, rankFiles, renewLease, runJob, sandboxSmokeTest, scheduleWorkerTick, type Scorer, type TreeItem } from './worker.ts';
 
 const stop = (content: string): ChatReply => ({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content } }] });
 const content = (message?: ChatMessage): string => typeof message?.content === 'string' ? message.content : '';
@@ -88,18 +90,56 @@ test('SIE ranks eligible paths before inspection', async () => {
   await assert.rejects(rankFiles(snapshot, tree, { score: async () => ({ scores: [] }) }), /invalid ranking/);
 });
 
-test('worker checks identity and repository access before using credential', async () => {
-  const { createCipheriv, randomBytes } = await import('node:crypto');
-  process.env.CREDENTIAL_ENCRYPTION_KEY = '02'.repeat(32);
-  const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', Buffer.from(process.env.CREDENTIAL_ENCRYPTION_KEY, 'hex'), iv);
+const testCredentialKey = '02'.repeat(32);
+function testCredential() {
+  const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', Buffer.from(testCredentialKey, 'hex'), iv);
   const encrypted = Buffer.concat([iv, cipher.update('token'), cipher.final()]);
-  const value = Buffer.concat([encrypted.subarray(0, 12), cipher.getAuthTag(), encrypted.subarray(12)]).toString('base64');
-  const pool = fakeDb(() => ({ rows: [{ credential: value, installation_id: 4, repository_id: 9 }] }));
+  return { credential: Buffer.concat([encrypted.subarray(0, 12), cipher.getAuthTag(), encrypted.subarray(12)]).toString('base64'), installation_id: 4, repository_id: 9 };
+}
+
+test('worker checks identity and repository access before using credential', async () => {
+  process.env.CREDENTIAL_ENCRYPTION_KEY = testCredentialKey;
+  const pool = fakeDb(() => ({ rows: [testCredential()] }));
   const job = (requester: string) => ({ requester, repository: 'a/b', issue_snapshot: {} });
   const access = (repositories: unknown[]): HttpFetch => async url => reply(url.endsWith('/user') ? { id: 1 } : { repositories });
   assert.equal(await credential(pool, job('1'), access([{ id: 9, full_name: 'a/b' }])), 'token');
   await assert.rejects(credential(pool, job('2'), access([{ id: 9, full_name: 'a/b' }])), /authorization/);
   await assert.rejects(credential(pool, job('1'), access([])), /revoked/);
+});
+
+test('a slow plan checkpoints checkout before starting another sandbox', async t => {
+  const oldSie = process.env.SIE_BASE_URL;
+  const oldKey = process.env.CREDENTIAL_ENCRYPTION_KEY;
+  process.env.SIE_BASE_URL = 'https://sie.example.test';
+  process.env.CREDENTIAL_ENCRYPTION_KEY = testCredentialKey;
+  t.after(() => {
+    if (oldSie === undefined) delete process.env.SIE_BASE_URL;
+    else process.env.SIE_BASE_URL = oldSie;
+    if (oldKey === undefined) delete process.env.CREDENTIAL_ENCRYPTION_KEY;
+    else process.env.CREDENTIAL_ENCRYPTION_KEY = oldKey;
+  });
+  let now = 1000000;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('/user')) return new Response(JSON.stringify({ id: 1 }));
+    assert.match(url, /\/user\/installations\/4\/repositories/);
+    return new Response(JSON.stringify({ repositories: [{ id: 9, full_name: 'a/b' }] }));
+  });
+  t.mock.method(SIEClient.prototype, 'chatCompletions', async () => {
+    now += 80000;
+    return stop('Plan saved');
+  });
+  let checkpoint: unknown;
+  const pool = fakePool((sql, values) => {
+    if (sql.includes('FROM repository_connections')) return { rows: [testCredential()] };
+    if (sql.includes('SET workflow_checkpoint=$3')) checkpoint = JSON.parse(String(values[2]));
+    return { rowCount: 1 };
+  });
+  await runJob(pool, {
+    id: 2, run_id: 3, lease_token: 'token', requester: '1', repository: 'a/b', base_sha: 'a'.repeat(40),
+    issue_number: 1, issue_snapshot: {}, workflow_checkpoint: { agent: { phase: 'plan', files: [] } }
+  }, now + 240000, true);
+  assert.deepEqual(checkpoint, { agent: { phase: 'checkout' } });
 });
 
 test('planning uses the model selected for the run', async () => {
