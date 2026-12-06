@@ -27,6 +27,7 @@ export class AgentHandoff extends Error {
 }
 
 const MAX_COMPLETION_TOKENS = 64000;
+const MAX_AGENT_TURNS = 150;
 const COMMAND_TIMEOUT_MS = 120000;
 
 function logText(value: string): string {
@@ -100,7 +101,7 @@ export async function runAgent(
     }, required: ['command', 'description'], additionalProperties: false },
   } }];
   let acceptedTokenCeiling = MAX_COMPLETION_TOKENS;
-  for (let turn = checkpoint?.turn ?? 0; turn < 60; turn++) {
+  for (let turn = checkpoint?.turn ?? 0; turn < MAX_AGENT_TURNS; turn++) {
     const saved = checkpoint?.turn === turn ? checkpoint : undefined;
     const record = async (details: Record<string, unknown>) => onRecord(JSON.stringify({ model, turn: turn + 1, step: step?.name, ...details }, (_key, value) => typeof value === 'string' ? logText(value) : value));
     let maxCompletionTokens = Math.min(saved?.maxCompletionTokens ?? 32000, acceptedTokenCeiling);
@@ -234,7 +235,7 @@ export async function runAgent(
     await onProgress(typeof exitCode === 'number' ? `Sandbox command exited with code ${exitCode}.` : 'Sandbox command failed to finish.');
     messages.push({ role: 'tool', tool_call_id: callId, content: output.length > 6000 ? `${output.slice(0, 6000)}\n[Output truncated; use a narrower command to inspect more.]` : output });
   }
-  throw new Error('SIE agent exceeded the 60-turn limit.');
+  throw new Error(`SIE agent exceeded the ${MAX_AGENT_TURNS}-turn limit.`);
 }
 
 async function withinAgentBudget(client: ChatClient, request: ChatRequest, remaining: number, pause: () => AgentHandoff): Promise<ChatReply> {

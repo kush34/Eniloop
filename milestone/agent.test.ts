@@ -58,6 +58,14 @@ test('agent accepts a task without an issue', async () => {
   assert.equal(await runAgent(client, idle, { title: 'Add tests', body: 'Add five backend tests' }), 'Done');
 });
 
+test('agent allows 150 turns and stops before a 151st', async () => {
+  let calls = 0;
+  const client = { chatCompletions: async () => { calls++; return shell('{"command":"true"}'); } };
+  const sandbox: CommandSandbox = { commands: { run: async () => ({ exitCode: 0, stdout: '' }) } };
+  await assert.rejects(runAgent(client, sandbox, {}), /exceeded the 150-turn limit/);
+  assert.equal(calls, 150);
+});
+
 test('agent receives the actual dependency setup result and bounded network guidance', async () => {
   const client = { chatCompletions: async ({ messages }: ChatRequest) => {
     assert.match(text(messages[0]), /at most one bounded retry/);
