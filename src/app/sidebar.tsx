@@ -7,7 +7,8 @@ import { ExecutionLink, useExecutionCache } from './execution-cache';
 import { useHomeCache } from './thread-navigation';
 import { NotificationSettings } from './completion-notifications';
 import { SnoozeSettings, useDispositions } from './thread-preferences';
-import { isWorkspaceTab, navigateWorkspace, WorkspaceLink } from './workspace-navigation';
+import { isWorkspaceTab } from '../lib/workspace-tabs';
+import { navigateWorkspace, WorkspaceLink } from './workspace-navigation';
 import { createContext, useContext, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Connectors', 'Settings'];
@@ -28,7 +29,7 @@ function TabLink({ name, activeTab, children }: { name: string; activeTab: strin
         event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     setPendingTab(name);
   }
-  return <WorkspaceLink href={name === 'Home' ? lastHref : name === 'Executions' ? lastExecution : `/?tab=${name.toLowerCase()}`} aria-current={current ? 'page' : undefined} title={name} onClick={click}>{children}</WorkspaceLink>;
+  return <WorkspaceLink href={name === 'Home' ? lastHref : name === 'Executions' ? lastExecution : `/?tab=${name.toLowerCase()}`} aria-current={current ? 'page' : undefined} title={name} prefetch={name === 'Settings' ? true : undefined} onClick={click}>{children}</WorkspaceLink>;
 }
 
 export function SidebarProvider({ children, initialMode }: { children: ReactNode; initialMode: Mode }) {
@@ -88,7 +89,7 @@ const groups = [['Home', 'Loops', 'Executions', 'Tickets'], ['Rules', 'Connector
 
 export function Sidebar({ activeTab: serverTab, user, repository, attention = [], scope = '' }: { activeTab?: string; user?: string; repository?: string; attention?: string[]; scope?: string }) {
   const params = useSearchParams();
-  const activeTab = serverTab ?? (params.get('tab') === 'executions' ? 'Executions' : 'Home');
+  const activeTab = serverTab ?? tabs.find(name => name.toLowerCase() === params.get('tab')) ?? 'Home';
   const { setMode } = useContext(SidebarContext);
   const { cache } = useHomeCache();
   const router = useRouter();

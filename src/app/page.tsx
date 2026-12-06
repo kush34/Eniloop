@@ -1,11 +1,12 @@
 import { Suspense } from 'react';
-import { SidebarProvider, Sidebar, WorkspaceHeader, SidebarSettings } from './sidebar';
+import { SidebarProvider, Sidebar, WorkspaceHeader } from './sidebar';
 import { AppSidebar } from './sidebar-data';
 import { getConnection } from '../lib/connections';
 import { cookies } from 'next/headers';
 import { RulesSkeleton, RulesView } from './rules-view';
 import { Loops } from './loops';
 import { WorkspaceView } from './workspace-view';
+import { isWorkspaceTab } from '../lib/workspace-tabs';
 import { ConnectorsView } from './connectors-view';
 import { TicketsView } from './tickets-view';
 import { Page, PageHeader } from '../components/ui';
@@ -17,7 +18,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
   const savedMode = (await cookies()).get('eniloo-sidebar')?.value;
   const initialMode = savedMode === 'collapsed' || savedMode === 'hidden' || savedMode === 'hover' ? savedMode : 'full';
   const activeTab = tabs.find(name => name.toLowerCase() === tab) ?? 'Home';
-  if (activeTab === 'Home' || activeTab === 'Executions') return <SidebarProvider initialMode={initialMode}>
+  if (isWorkspaceTab(activeTab.toLowerCase())) return <SidebarProvider initialMode={initialMode}>
     <Suspense fallback={<Sidebar/>}><AppSidebar/></Suspense>
     <WorkspaceView/>
   </SidebarProvider>;
@@ -51,8 +52,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
   }
   const saved = session?.selected;
   const selected = saved && repos.find(r => r.id === saved.id && r.installation === saved.installation && r.name === saved.name);
-  const body = activeTab === 'Settings' ? <div className="panel"><SidebarSettings/></div>
-    : connectors ? <ConnectorsView error={error} session={session} repos={repos} selected={selected || undefined} installUrl={installUrl} manageUrl={(selected ?? repos[0])?.manageUrl}/>
+  const body = connectors ? <ConnectorsView error={error} session={session} repos={repos} selected={selected || undefined} installUrl={installUrl} manageUrl={(selected ?? repos[0])?.manageUrl}/>
       : <Page><PageHeader title={activeTab} description="Coming soon."/></Page>;
   return <SidebarProvider initialMode={initialMode}>
     <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>

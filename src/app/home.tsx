@@ -7,7 +7,6 @@ import { isPullRequestUrl, threadState } from '../lib/threads';
 import type { HomeResponse, HomeRun } from '../lib/home-data';
 import type { ThreadMessage } from '../lib/thread-chat';
 import { isFresh, pollInterval } from '../lib/view-cache';
-import { CompletionNotifications } from './completion-notifications';
 import { Composer } from './composer';
 import { StopRun } from './stop-run';
 import { RetryRun } from './retry-run';
@@ -240,5 +239,5 @@ export function HomeView() {
       {composer(params.get('issue') ?? undefined)}
     </Intro>;
   };
-  return <Layout panel={panel}><CompletionNotifications scope={workspace.scope} runs={list.runs}/>{renderContent()}</Layout>;
+  return <Layout panel={panel}>{renderContent()}</Layout>;
 }

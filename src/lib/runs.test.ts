@@ -2,9 +2,54 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import pg from 'pg';
 import { snapshotIssue } from './github.ts';
-import { enqueueRun, getThreadRun, retryRun, scheduleQueuedRun, stopRun } from './runs.ts';
+import { enqueueRun, getRunCompletions, getThreadRun, retryRun, scheduleQueuedRun, stopRun } from './runs.ts';
 import { claimJob, finish } from '../../milestone/worker.ts';
 import { randomUUID } from 'node:crypto';
+
+test('the first poll finds recent runs and shared workflows for authorized thread viewers', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  if (process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL) throw new Error('The test and application database must match.');
+  const pool = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  const owner = randomUUID(), submitter = randomUUID(), repo = { id: 7, name: 'test/repo', installation: 3 };
+  const ids: string[] = [];
+  try {
+    await pool.query(`INSERT INTO repository_connections (github_user_id,github_login,repository_id,repository_name,installation_id,credential,credential_expires_at)
+      SELECT user_id,'test',$2,$3,$4,'test',now()+interval '1 hour' FROM unnest($1::text[]) AS user_id`, [[owner, submitter], repo.id, repo.name, repo.installation]);
+    const old = await enqueueRun(owner, repo, { number: 1 }, 'a'.repeat(40), randomUUID());
+    ids.push(old);
+    const oldJob = await claimJob(pool, old);
+    assert.ok(oldJob);
+    await finish(pool, oldJob, 'completed');
+    await pool.query("UPDATE jobs SET finished_at=now()-interval '1 minute' WHERE run_id=$1", [old]);
+    const openedAt = Date.now() - 1000;
+
+    const regular = await enqueueRun(owner, repo, { number: 2 }, 'a'.repeat(40), randomUUID());
+    ids.push(regular);
+    const workflow = await enqueueRun(submitter, repo, { number: 3 }, 'a'.repeat(40), randomUUID());
+    ids.push(workflow);
+    await pool.query(`UPDATE runs SET issue_snapshot=issue_snapshot || jsonb_build_object(
+      'title','Release','_eniloo_workflow',jsonb_build_object('id','release'),'_eniloo_feedback',jsonb_build_object('run',$2::text)
+    ) WHERE id=$1`, [workflow, old]);
+    const failed = await enqueueRun(owner, repo, { number: 4 }, 'a'.repeat(40), randomUUID());
+    ids.push(failed);
+    for (const [id, status] of [[regular, 'completed'], [workflow, 'completed'], [failed, 'failed']]) {
+      const job = await claimJob(pool, id);
+      assert.ok(job);
+      await finish(pool, job, status);
+    }
+
+    const { runs } = await getRunCompletions(owner, repo, openedAt);
+    assert.deepEqual(runs.map(({ id, title }) => ({ id, title })), [{ id: regular, title: `Run #${regular}` }, { id: workflow, title: 'Release' }]);
+    assert.deepEqual((await getRunCompletions(submitter, repo, openedAt)).runs.map(run => run.id), [workflow]);
+    assert.deepEqual((await getRunCompletions('another-user', repo, openedAt)).runs, []);
+    assert.deepEqual((await getRunCompletions(owner, { ...repo, id: 8 }, openedAt)).runs, []);
+  } finally {
+    await pool.query('DELETE FROM job_attempts WHERE job_id IN (SELECT id FROM jobs WHERE run_id=ANY($1::bigint[]))', [ids]);
+    await pool.query('DELETE FROM jobs WHERE run_id=ANY($1::bigint[])', [ids]);
+    await pool.query('DELETE FROM runs WHERE id=ANY($1::bigint[])', [ids]);
+    await pool.query('DELETE FROM repository_connections WHERE github_user_id=ANY($1::text[])', [[owner, submitter]]);
+    await pool.end();
+  }
+});
 
 test('retry adds one clean attempt to the same failed run and rejects duplicate or stale requests', { skip: !process.env.TEST_DATABASE_URL }, async () => {
   if (process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL) throw new Error('The test and application database must match.');
