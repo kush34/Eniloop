@@ -126,7 +126,7 @@ function PullRequestAside({ pullRequest, url }: { pullRequest: PullRequestView; 
     </div></Card>
     <Card title="CI workflows"><div className="run-ci">
       <p className="run-ci-head"><span>on push · {pullRequest.headSha.slice(0, 7)}</span></p>
-      {checks.length ? <ul className="run-checks">{checks.map(check => <li key={check.name}>
+      {checks.length ? <ul className="run-checks">{checks.map(check => <li key={check.id}>
         <span className={`run-check-mark run-check-${check.status}`} aria-hidden="true">{check.status === 'passed' ? '✓' : check.status === 'failed' ? '✕' : '●'}</span>
         {check.url ? <a href={check.url} target="_blank" rel="noreferrer">{check.name}</a> : <span>{check.name}</span>}
         <span className={`run-check-state run-check-${check.status}`}>{check.status === 'running' || check.status === 'queued' || check.status === 'failed' ? checkLabel[check.status] : check.duration !== null ? duration(check.duration) : checkLabel[check.status]}</span>

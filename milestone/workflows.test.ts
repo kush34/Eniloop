@@ -55,6 +55,11 @@ test('accepts node positions beyond the original canvas bounds', () => {
   }
 });
 
+test('auto-merge accepts punctuation in a GitHub issue label', () => {
+  const nodes = workflow.nodes.map(node => node.type === 'pr' ? { ...node, config: 'auto-merge:type: bug' } : node);
+  assert.deepEqual(validateWorkflow({ ...workflow, nodes }), []);
+});
+
 test('a failed check pauses for review and resuming cannot publish it', async () => {
   let paused: Checkpoint | null = null;
   const run = actions({

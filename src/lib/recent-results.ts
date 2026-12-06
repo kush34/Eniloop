@@ -5,7 +5,7 @@ const capacity = 24;
 export function recentResults<T>() {
   const entries = new Map<string, { result: Promise<T>; expires: number }>();
 
-  return function read(key: string, load: () => Promise<T>): Promise<T> {
+  function read(key: string, load: () => Promise<T>): Promise<T> {
     const existing = entries.get(key);
     if (existing && existing.expires > Date.now()) return existing.result;
 
@@ -19,5 +19,7 @@ export function recentResults<T>() {
       () => { if (entries.get(key) === entry) entries.delete(key); },
     );
     return entry.result;
-  };
+  }
+
+  return Object.assign(read, { invalidate: (key: string) => entries.delete(key) });
 }

@@ -38,38 +38,58 @@ export function githubAppInstallUrl(app: string) {
   return `https://github.com/apps/${slug}/installations/new`;
 }
 export const cookieOptions = (origin: string) => ({ httpOnly: true, sameSite: 'lax' as const, secure: origin.startsWith('https:'), path: '/', maxAge: 28800 });
-export async function github(path: string, token: string) {
-  const response = await fetch('https://api.github.com' + path, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo' }, cache: 'no-store', signal: AbortSignal.timeout(15000) });
+export async function github(path: string, token: string, body?: Record<string, unknown>) {
+  const response = await fetch('https://api.github.com' + path, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo', ...(body && { 'Content-Type': 'application/json' }) },
+    cache: 'no-store', signal: AbortSignal.timeout(15000),
+    ...(body && { method: 'POST', body: JSON.stringify(body), redirect: 'error' }),
+  });
   if (!response.ok) throw new Error(`GitHub returned ${response.status}. Check access or sign in again.`);
   return response.json();
 }
-async function pages(path: string, token: string, key: string) {
-  const results: { id: number; full_name: string; html_url?: string }[] = [];
+async function pages<T>(path: string, token: string, key?: string) {
+  const results: T[] = [];
+  const separator = path.includes('?') ? '&' : '?';
   for (let page = 1; page <= 100; page++) {
-    const data = await github(`${path}?per_page=100&page=${page}`, token);
-    const batch = data[key];
+    const data = await github(`${path}${separator}per_page=100&page=${page}`, token);
+    const batch = key ? data[key] : data;
     if (!Array.isArray(batch)) throw new Error('Unexpected GitHub response.');
     results.push(...batch);
     if (batch.length < 100) return results;
   }
-  throw new Error('Too many results; narrow the GitHub App installation.');
+  throw new Error('Too many GitHub results.');
 }
 export async function repositories(token: string) {
-  const installations = await pages('/user/installations', token, 'installations');
+  const installations = await pages<{ id: number; html_url?: string }>('/user/installations', token, 'installations');
   const repos: Repository[] = [];
   for (const installation of installations) {
     const manageUrl = typeof installation.html_url === 'string' && installation.html_url.startsWith('https://github.com/') ? installation.html_url : undefined;
-    const list = await pages(`/user/installations/${installation.id}/repositories`, token, 'repositories');
+    const list = await pages<{ id: number; full_name: string }>(`/user/installations/${installation.id}/repositories`, token, 'repositories');
     repos.push(...list.map(repo => ({ id: repo.id, name: repo.full_name, installation: installation.id, manageUrl })));
   }
   return repos;
 }
 
+export async function verifyRepository(saved: Repository, token: string) {
+  return (await repositories(token)).find(repo => repo.id === saved.id && repo.installation === saved.installation && repo.name === saved.name);
+}
+
+export async function repositoryLabels(repo: Repository, token: string): Promise<string[]> {
+  const labels = await pages<{ name: string }>(`/repos/${repo.name}/labels`, token);
+  return labels.map(({ name }) => name).sort((a, b) => a.localeCompare(b));
+}
+
 export type Issue = { number: number; title: string; body: string | null; html_url: string; state: string; pull_request?: unknown; labels?: ({ name?: string } | string)[]; user?: { login?: string } | null; created_at?: string };
+const issueLabels = (issue: Issue) => (issue.labels ?? []).map(label => typeof label === 'string' ? label : label.name ?? '').filter(Boolean);
+export type Ticket = { number: number; title: string; url: string; labels: string[] };
+export function ticketSummary(repo: Repository, issue: Issue): Ticket {
+  return { number: issue.number, title: issue.title, url: `https://github.com/${repo.name}/issues/${issue.number}`, labels: issueLabels(issue) };
+}
+
 /** What the composer needs to show an issue chip's hover card. */
 export type IssueSummary = { number: number; title: string; state: string; body: string; labels: string[]; author: string; created: string; runs: number };
 export function issueSummary(issue: Issue, runs: number): IssueSummary {
-  return { number: issue.number, title: issue.title, state: issue.state, body: (issue.body ?? '').slice(0, 240), labels: (issue.labels ?? []).map(label => typeof label === 'string' ? label : label.name ?? '').filter(Boolean), author: issue.user?.login ?? '', created: issue.created_at ?? '', runs };
+  return { number: issue.number, title: issue.title, state: issue.state, body: (issue.body ?? '').slice(0, 240), labels: issueLabels(issue), author: issue.user?.login ?? '', created: issue.created_at ?? '', runs };
 }
 const recentIssues = recentResults<Issue[]>();
 const recentFiles = recentResults<string[]>();
@@ -78,13 +98,27 @@ function repositoryReadKey(repo: Repository, token: string) {
   return JSON.stringify([sessionKey(token), repo.installation, repo.id, repo.name]);
 }
 
-/** Issue suggestions and display lists for an already verified repository. */
+/** Issue suggestions for an already verified repository. */
 export function openIssues(repo: Repository, token: string): Promise<Issue[]> {
   return recentIssues(repositoryReadKey(repo, token), async () => {
     const data = await github(`/repos/${repo.name}/issues?state=open&per_page=100`, token);
     if (!Array.isArray(data)) throw new Error('Unexpected GitHub issue response.');
     return data.filter((issue: Issue) => !issue.pull_request);
   });
+}
+
+export async function openTickets(repo: Repository, token: string): Promise<Ticket[]> {
+  const issues = await pages<Issue>(`/repos/${repo.name}/issues?state=open`, token);
+  return issues.filter(issue => !issue.pull_request).map(issue => ticketSummary(repo, issue));
+}
+
+export async function createIssue(repo: Repository, token: string, draft: { title: string; body: string; labels: string[] }): Promise<Ticket> {
+  const issue: Issue = await github(`/repos/${repo.name}/issues`, token, draft);
+  if (!Number.isSafeInteger(issue?.number) || issue.number < 1 || typeof issue.title !== 'string' || issue.pull_request) {
+    throw new Error('Unexpected GitHub issue response.');
+  }
+  recentIssues.invalidate(repositoryReadKey(repo, token));
+  return ticketSummary(repo, issue);
 }
 /** File paths on the default branch, for `@file` suggestions in the composer. */
 export function repositoryFiles(repo: Repository, token: string): Promise<string[]> {
@@ -122,6 +156,7 @@ export async function canReviewRepository(repo: Repository, token: string) {
 }
 
 export type PullRequestCheck = {
+  id: string;
   name: string;
   status: 'queued' | 'running' | 'passed' | 'failed';
   duration: number | null;
@@ -145,8 +180,7 @@ const seconds = (start: unknown, end: unknown) => {
   const to = typeof end === 'string' ? Date.parse(end) : NaN;
   return Number.isFinite(from) ? Math.max(0, (Number.isFinite(to) ? to : Date.now()) - from) / 1000 : null;
 };
-// GitHub names action steps "Run owner/action@sha"; these and the job bookkeeping steps are not CI work.
-const jobBookkeeping = (name: string) => name === 'Set up job' || name === 'Complete job' || name.startsWith('Post ') || name.startsWith('Run actions/');
+const jobBookkeeping = (name: string) => name === 'Set up job' || name === 'Complete job' || name.startsWith('Post ') || name.startsWith('Run actions/checkout@');
 
 export async function pullRequestView(repo: Repository, pullUrl: string, token: string): Promise<PullRequestView | null> {
   const prefix = `https://github.com/${repo.name}/pull/`;
@@ -166,26 +200,38 @@ export async function pullRequestView(repo: Repository, pullUrl: string, token: 
     if (!workflowNames.has(runId)) workflowNames.set(runId, github(`/repos/${repo.name}/actions/runs/${runId}`, token).then(run => typeof run.name === 'string' ? run.name : null, () => null));
     return workflowNames.get(runId)!;
   };
-  const entries = await Promise.all((Array.isArray(runs.check_runs) ? runs.check_runs : []).map(async (check: { name?: unknown; status?: unknown; conclusion?: unknown; started_at?: unknown; completed_at?: unknown; details_url?: unknown; html_url?: unknown }): Promise<PullRequestCheck[]> => {
+  const entries = await Promise.all((Array.isArray(runs.check_runs) ? runs.check_runs : []).map(async (check: { id?: number; name?: unknown; status?: unknown; conclusion?: unknown; started_at?: unknown; completed_at?: unknown; details_url?: unknown; html_url?: unknown }, index: number): Promise<PullRequestCheck[]> => {
     if (typeof check.name !== 'string') return [];
+    const id = `check:${check.id ?? `index:${index}`}`;
     const url = typeof check.details_url === 'string' ? check.details_url : typeof check.html_url === 'string' ? check.html_url : undefined;
-    const whole: PullRequestCheck = { name: check.name, status: outcome(check.status, check.conclusion), duration: seconds(check.started_at, check.completed_at), url };
+    const whole: PullRequestCheck = { id, name: check.name, status: outcome(check.status, check.conclusion), duration: seconds(check.started_at, check.completed_at), url };
     // An Actions job is expanded into its named steps, so lint, type check and tests show separately.
     const job = typeof check.details_url === 'string' ? /^https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/(\d+)\/job\/(\d+)/.exec(check.details_url) : null;
     if (!job) return [whole];
     const [workflow, detail] = await Promise.all([workflowName(job[1]), github(`/repos/${repo.name}/actions/jobs/${job[2]}`, token).catch(() => null)]);
-    const steps = (Array.isArray(detail?.steps) ? detail.steps : []).filter((step: { name?: unknown }) => typeof step.name === 'string' && !jobBookkeeping(step.name));
-    if (!steps.length) return [whole];
-    const group = (workflow ?? check.name).toLowerCase();
-    return steps.map((step: { name: string; status?: unknown; conclusion?: unknown; started_at?: unknown; completed_at?: unknown; number?: unknown }) => ({ name: `${group} / ${step.name.toLowerCase()}`, status: outcome(step.status, step.conclusion), duration: seconds(step.started_at, step.completed_at), url: url && Number.isInteger(step.number) ? `${url}#step:${step.number}:1` : url }));
+    const jobName = check.name.toLowerCase();
+    const workflowLabel = workflow?.toLowerCase();
+    const group = workflowLabel && workflowLabel !== jobName ? `${workflowLabel} / ${jobName}` : jobName;
+    const steps: PullRequestCheck[] = [];
+    for (const [stepIndex, step] of (Array.isArray(detail?.steps) ? detail.steps : []).entries()) {
+      if (typeof step.name !== 'string') continue;
+      const status = outcome(step.status, step.conclusion);
+      if (status === 'passed' && jobBookkeeping(step.name)) continue;
+      const number = Number.isInteger(step.number) ? step.number : undefined;
+      steps.push({
+        id: `${id}:step:${number ?? `index:${stepIndex}`}`, name: `${group} / ${step.name.toLowerCase()}`,
+        status, duration: seconds(step.started_at, step.completed_at), url: url && number !== undefined ? `${url}#step:${number}:1` : url,
+      });
+    }
+    if (!steps.length || (whole.status !== 'passed' && !steps.some(step => step.status === whole.status))) steps.push(whole);
+    return steps;
   }));
-  const checks = new Map<string, PullRequestCheck>();
-  for (const check of entries.flat()) checks.set(check.name, check);
+  const checks = entries.flat();
   if (Array.isArray(combined.statuses)) for (const check of combined.statuses) {
     if (typeof check.context !== 'string') continue;
-    const name = check.context.startsWith('Vercel') ? 'preview / deploy' : check.context;
-    if (!checks.has(name)) checks.set(name, {
-      name,
+    checks.push({
+      id: `status:${check.context}`,
+      name: check.context.startsWith('Vercel') ? 'preview / deploy' : check.context,
       status: check.state === 'success' ? 'passed' : check.state === 'failure' || check.state === 'error' ? 'failed' : 'running',
       duration: null,
       url: typeof check.target_url === 'string' ? check.target_url : undefined,
@@ -199,7 +245,7 @@ export async function pullRequestView(repo: Repository, pullUrl: string, token: 
     state: pr.merged === true ? 'merged' : pr.state === 'closed' ? 'closed' : 'open',
     headSha,
     mergeable: pr.mergeable === true && pr.mergeable_state === 'clean',
-    checks: [...checks.values()],
+    checks,
   };
 }
 
