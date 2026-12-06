@@ -16,9 +16,11 @@ type Props = { models: string[]; defaultModel: string; csrf: string; repository:
 export function Composer({ models, defaultModel, csrf, repository, repositories, issues, files = [], defaultIssue = '' }: Props) {
   const { refresh, reset } = useHomeCache();
   const { refresh: refreshExecutions, reset: resetExecutions } = useExecutionCache();
-  const request = useRef<{ prompt: string; model: string; key: string } | null>(null);
+  const request = useRef<{ prompt: string; model: string; publish: boolean; key: string } | null>(null);
   const [model, setModel] = useState(models.includes(defaultModel) ? defaultModel : models[0] ?? '');
   const [pending, setPending] = useState(false);
+  const [mode, setMode] = useState('agent');
+  const [publishTask, setPublishTask] = useState(false);
   const [error, setError] = useState('');
   const [switching, setSwitching] = useState<string | null>(null);
   useEffect(() => { if (switching === String(repository.id)) setSwitching(null); }, [repository.id, switching]);
@@ -37,32 +39,35 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   async function submit(prompt: string) {
     if (pending) return;
     const { number, instructions } = parseRequest(prompt);
-    // No issue number: talk to the model in a chat thread instead of starting a run.
-    if (!number) { if (prompt.trim()) await startChat(prompt.trim()); return; }
-    if (!issues.some(issue => String(issue.number) === number)) {
-      setValue(prompt); setError(`#${number} is not an open issue in ${repository.name}. Choose one below, or remove the number to chat instead.`); return;
+    if (mode === 'chat') { if (prompt.trim()) await startChat(prompt.trim()); return; }
+    if (number && !issues.some(issue => String(issue.number) === number)) {
+      setValue(prompt); setError(`#${number} is not an open issue in ${repository.name}. Choose one below, or remove the issue reference to start a task.`); return;
     }
     if (instructions.length > 4000) { setValue(prompt); setError('Keep your instructions under 4000 characters.'); return; }
     const search = window.location.search;
     setPending(true); setError('');
     const data = new FormData();
-    if (request.current?.prompt !== prompt || request.current.model !== model) {
+    if (request.current?.prompt !== prompt || request.current.model !== model || request.current.publish !== publishTask) {
       const bytes = crypto.getRandomValues(new Uint8Array(32));
-      request.current = { prompt, model, key: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('') };
+      request.current = { prompt, model, publish: publishTask, key: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('') };
     }
     data.set('csrf', csrf); data.set('repository', String(repository.id)); data.set('request_key', request.current.key);
-    data.set('return_to', 'home'); data.set('issue', number); data.set('model', model);
+    data.set('return_to', 'home');
+    if (number) data.set('issue', number);
+    else { data.set('task', '1'); if (publishTask) data.set('publish_task', '1'); }
+    data.set('response', 'json');
+    data.set('model', model);
     if (instructions) data.set('prompt', instructions);
     try {
       const response = await fetch('/api/runs', { method: 'POST', body: data });
-      if (!response.ok || !response.redirected) throw new Error();
-      const destination = new URL(response.url);
-      if (destination.origin !== window.location.origin) throw new Error();
+      if (!response.ok) throw new Error(await response.text());
+      const { id } = await response.json();
+      if (typeof id !== 'string' || !/^\d+$/.test(id)) throw new Error('Invalid run response.');
       request.current = null;
-      if (window.location.search === search) navigateWorkspace(destination.pathname + destination.search);
+      if (window.location.search === search) navigateWorkspace(`/?tab=home&run=${encodeURIComponent(id)}&queued=${encodeURIComponent(id)}`);
       refresh();
       refreshExecutions();
-    } catch { setError('Unable to start the loop. Please try again.'); }
+    } catch (failure) { setError(failure instanceof Error && failure.message ? failure.message : 'Unable to start the loop. Please try again.'); }
     finally { setPending(false); }
   }
   async function startChat(prompt: string) {
@@ -78,15 +83,17 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     } catch (failure) { setValue(prompt); setError(failure instanceof Error && failure.message ? failure.message : 'Unable to start the chat. Please try again.'); }
     finally { setPending(false); }
   }
-  const chatting = !parseRequest(value).number;
-  const blocked = pending || !!switching || !model || !value.trim() || (!chatting && !issues.length);
+  const chatting = mode === 'chat';
+  const blocked = pending || !!switching || !model || !value.trim() || (!chatting && !!parseRequest(value).number && !issues.length);
   return <div className="home-prompt">
     <div className="composer-box">
-      <label htmlFor="home-issue" className="sr-only">Chat with the model, or start a run from an open GitHub issue</label>
-      <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={issues} files={files} repository={repository.name} disabled={pending || !!switching} describedBy="issue-help" placeholder="Ask anything, or #123 and what the agent should do"/>
-      <p id="issue-help" className="composer-hint">Type <b className="hint-issue">#</b> to start a run on an issue, or just chat · <b className="hint-file">@</b> to mention a file</p>
+      <label htmlFor="home-issue" className="sr-only">Describe a task or chat with the model</label>
+      <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={issues} files={files} repository={repository.name} disabled={pending || !!switching} describedBy="issue-help" placeholder="Describe a task, or include #123 to work on an issue"/>
+      <p id="issue-help" className="composer-hint">Describe a task or type <b className="hint-issue">#</b> to select an issue · <b className="hint-file">@</b> to mention a file</p>
+      {!chatting && !parseRequest(value).number && <label className="composer-hint"><input type="checkbox" checked={publishTask} onChange={event => setPublishTask(event.target.checked)} disabled={pending || !!switching}/> Create a pull request for changes</label>}
       <div className="composer-bar">
     <div className="composer-selects">
+      <Picker label="Mode" value={mode} disabled={pending || !!switching} onChange={setMode} options={[{ value: 'agent', label: 'Agent' }, { value: 'chat', label: 'Chat' }]}/>
       <Picker label="Repository" value={String(repository.id)} disabled={pending || !!switching} onChange={switchRepository} options={repositories.map(repo => ({ value: String(repo.id), label: repo.name }))}/>
       {models.length ? <ModelPicker className="home-model-picker" models={models.map(name => ({ id: name, name, provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={model} onChange={setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>}
     </div>
@@ -99,8 +106,8 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   </div>;
 }
 
-// The issue is "#123" anywhere in the text, or a bare number at the start; the rest is instructions for the agent.
-const issueReference = /^\s*#?(\d+)(?=\s|$)|(?:^|\s)#(\d+)(?=\s|$)/;
+// An issue is "#123" anywhere in the text, or a bare number on its own.
+const issueReference = /^\s*(\d+)\s*$|(?:^|\s)#(\d+)(?=\s|$)/;
 export function parseRequest(text: string) {
   const match = text.match(issueReference);
   if (!match) return { number: '', instructions: text.trim() };

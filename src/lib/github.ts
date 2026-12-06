@@ -136,6 +136,13 @@ export function repositoryFiles(repo: Repository, token: string): Promise<string
     return tree.tree.filter((item: { type: string }) => item.type === 'blob').map((item: { path: string }) => item.path);
   });
 }
+export async function snapshotDefaultBranch(repo: Repository, token: string): Promise<string> {
+  const details = await github(`/repos/${repo.name}`, token);
+  if (details.id !== repo.id || typeof details.default_branch !== 'string' || !details.default_branch) throw new Error('Repository has changed or has no default branch.');
+  const branch = await github(`/repos/${repo.name}/commits/${encodeURIComponent(details.default_branch)}`, token);
+  if (typeof branch.sha !== 'string' || !/^[0-9a-f]{40}$/.test(branch.sha)) throw new Error('Unable to pin the default branch commit.');
+  return branch.sha;
+}
 export async function snapshotIssue(repo: Repository, number: number, token: string, allowClosed = false) {
   const details = await github(`/repos/${repo.name}`, token);
   if (details.id !== repo.id || typeof details.default_branch !== 'string' || !details.default_branch) throw new Error('Repository has changed or has no default branch.');

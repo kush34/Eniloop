@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { createCipheriv, randomBytes } from 'node:crypto';
 import { SIEClient } from '@superlinked/sie-sdk';
+import { Sandbox as E2BSandbox } from 'e2b';
 import type { ChatMessage } from '@superlinked/sie-sdk';
 import type { ChatClient, ChatReply } from './agent.ts';
 import { dig, type HttpFetch, type IssueSnapshot } from './shared.ts';
@@ -140,6 +141,50 @@ test('a slow plan checkpoints checkout before starting another sandbox', async t
     issue_number: 1, issue_snapshot: {}, workflow_checkpoint: { agent: { phase: 'plan', files: [] } }
   }, now + 240000, true);
   assert.deepEqual(checkpoint, { agent: { phase: 'checkout' } });
+});
+
+test('direct tasks preserve changes without publishing and fail when no changes were made', async t => {
+  t.mock.method(globalThis, 'fetch', async (url: string) => url.endsWith('/user')
+    ? Response.json({ id: 1 })
+    : Response.json({ repositories: [{ id: 9, full_name: 'a/b' }] }));
+  t.mock.method(E2BSandbox, 'connect', async () => ({
+    commands: { run: async () => ({ exitCode: 0, stdout: '' }) },
+    files: { read: async () => patch },
+    kill: async () => {}
+  }) as unknown as E2BSandbox);
+  const previous = { sie: process.env.SIE_BASE_URL, key: process.env.CREDENTIAL_ENCRYPTION_KEY, e2b: process.env.E2B_API_KEY };
+  process.env.SIE_BASE_URL = 'https://sie.example.test';
+  process.env.CREDENTIAL_ENCRYPTION_KEY = testCredentialKey;
+  process.env.E2B_API_KEY = 'test';
+  t.after(() => {
+    for (const [key, value] of Object.entries({ SIE_BASE_URL: previous.sie, CREDENTIAL_ENCRYPTION_KEY: previous.key, E2B_API_KEY: previous.e2b })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+  let patch = 'diff --git a/a b/a\n+change';
+  const events: [string, string][] = [];
+  let status = '';
+  const pool = fakePool((sql, values) => {
+    if (sql.includes('FROM repository_connections')) return { rows: [testCredential()] };
+    if (sql.includes('INSERT INTO run_events')) events.push([String(values[2]), String(values[3])]);
+    if (sql.includes('WITH released AS') && sql.includes("status='failed'")) status = 'failed';
+    if (sql.includes('UPDATE runs SET status=$3')) status = String(values[2]);
+    return { rowCount: 1 };
+  });
+  const job = {
+    id: 2, run_id: 3, lease_token: 'token', requester: '1', repository: 'a/b', base_sha: 'a'.repeat(40),
+    issue_number: null, issue_snapshot: { _eniloo_direct_task: true },
+    workflow_checkpoint: { agent: { sandboxId: 'sandbox', summary: 'Done' } }
+  };
+  await runJob(pool, job, undefined, true);
+  assert.ok(events.some(([kind, message]) => kind === 'diff' && message === patch));
+  assert.ok(events.some(([kind, message]) => kind === 'progress' && message.includes('no pull request')));
+  assert.ok(!events.some(([kind]) => kind === 'pull_request'));
+  patch = '';
+  events.length = 0;
+  await runJob(pool, job, undefined, true);
+  assert.ok(events.some(([kind, message]) => kind === 'error' && message.includes('produced no changes')));
+  assert.equal(status, 'failed');
 });
 
 test('planning uses the model selected for the run', async () => {

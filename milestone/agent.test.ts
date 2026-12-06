@@ -49,6 +49,15 @@ test('agent executes sandbox commands and returns the model result', async () =>
   assert.deepEqual(notices, ['Waiting for SIE · turn 1', 'Sandbox · Run unit tests', 'Sandbox command exited with code 0.', 'Waiting for SIE · turn 2']);
 });
 
+test('agent accepts a task without an issue', async () => {
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => {
+    assert.match(text(messages[0]), /carry out the requested task/);
+    assert.match(text(messages[1]), /Add five backend tests/);
+    return stop('Done');
+  } };
+  assert.equal(await runAgent(client, idle, { title: 'Add tests', body: 'Add five backend tests' }), 'Done');
+});
+
 test('agent rejects malformed tool calls before execution', async () => {
   const client = { chatCompletions: async () => shell('{"command":42}') };
   await assert.rejects(runAgent(client, idle, {}), /invalid shell arguments/);

@@ -234,7 +234,7 @@ export function HomeView() {
       </div>;
     }
     const error = params.get('error');
-    return <Intro description="Chat with a model, or tag an open GitHub issue to start the agent.">
+    return <Intro description="Describe a task for the agent, or switch to Chat mode.">
       {error && Object.hasOwn(startErrors, error) && <p className="notice" role="alert">{startErrors[error]}</p>}
       {composer(params.get('issue') ?? undefined)}
     </Intro>;
