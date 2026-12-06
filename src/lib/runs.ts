@@ -56,6 +56,23 @@ const threadAccess = `(r.requester=$1 OR EXISTS (
     AND source.issue_snapshot->>'_eniloo_repository_id'=r.issue_snapshot->>'_eniloo_repository_id'
 ))`;
 
+type RunCompletion = { id: string; title: string; finishedAt: number };
+
+export async function getRunCompletions(userId: string, repository: Repository, since: number) {
+  const result = await pool.query<{ checkedAt: number; runs: RunCompletion[] }>(`
+    SELECT (EXTRACT(EPOCH FROM statement_timestamp()) * 1000)::double precision AS "checkedAt",
+      COALESCE(json_agg(json_build_object(
+        'id', r.id::text, 'title', COALESCE(NULLIF(r.issue_snapshot->>'title', ''), 'Run #' || r.id),
+        'finishedAt', (EXTRACT(EPOCH FROM j.finished_at) * 1000)::double precision
+      ) ORDER BY j.finished_at, r.id), '[]'::json) AS runs
+    FROM runs r
+    JOIN jobs j ON j.run_id=r.id
+    WHERE r.repository=$2 AND COALESCE(r.issue_snapshot->>'_eniloo_repository_id',$3)=$3
+      AND r.status='completed' AND j.finished_at >= to_timestamp($4::double precision / 1000)
+      AND ${threadAccess}`, [userId, repository.name, String(repository.id), since]);
+  return result.rows[0];
+}
+
 export async function getThreadRuns(userId: string, repository: Repository) {
   const result = await pool.query<{ id: string; issue_number: number | null; title: string | null; status: string; created_at: Date; has_pull_request: boolean; own: boolean; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null }>(`
     SELECT r.id::text, r.issue_number, r.issue_snapshot->>'title' AS title, r.status, r.created_at, r.requester=$1 AS own,

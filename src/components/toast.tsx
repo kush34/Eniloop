@@ -40,6 +40,7 @@
  */
 
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import { getSvgPath } from 'figma-squircle';
 import { motion, useReducedMotion } from 'motion/react';
@@ -84,7 +85,7 @@ function SuccessIcon() {
   </motion.span>;
 }
 
-function ToastCard({ id, title }: { id: string | number; title: string }) {
+function ToastCard({ id, title, href }: { id: string | number; title: string; href?: string }) {
   const card = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
 
@@ -106,7 +107,7 @@ function ToastCard({ id, title }: { id: string | number; title: string }) {
       </svg>}
       <div className="rare-toast-content">
         <SuccessIcon/>
-        <span>{title}</span>
+        {href ? <Link href={href} prefetch={false} onClick={() => sonner.dismiss(id)}>{title}</Link> : <span>{title}</span>}
       </div>
     </div>
     <button type="button" className="rare-toast-close" aria-label="Dismiss notification" onClick={() => sonner.dismiss(id)}>
@@ -117,8 +118,8 @@ function ToastCard({ id, title }: { id: string | number; title: string }) {
   </div>;
 }
 
-export function showSuccessToast(title: string, id: string) {
-  sonner.custom(toastId => <ToastCard id={toastId} title={title}/>, { id });
+export function showSuccessToast(title: string, id: string, href?: string) {
+  sonner.custom(toastId => <ToastCard id={toastId} title={title} href={href}/>, { id });
 }
 
 const subscribe = () => () => {};
