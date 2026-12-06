@@ -1,0 +1,51 @@
+.sie-model-badge {
+  --badge-size: 26px;
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: calc(var(--badge-size) * 1.65);
+  height: var(--badge-size);
+  vertical-align: middle;
+  transform-style: preserve-3d;
+}
+
+.sie-model-badge-disc {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: grid;
+  place-items: center;
+  width: var(--badge-size);
+  height: var(--badge-size);
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--foreground);
+  animation: sie-model-swap 3.2s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+}
+
+.sie-model-badge-disc .ui-provider {
+  width: 64%;
+  height: 64%;
+  font-size: 11px;
+}
+
+.sie-model-badge-superlinked {
+  background: #1f1f2c url('/brand/superlinked.svg') center / contain no-repeat;
+  animation-delay: -1.6s;
+}
+
+/* Counter-rotation keeps each logo upright as the discs pass around each other. */
+@keyframes sie-model-swap {
+  0%, 42% { transform: translateX(33%) rotateY(0deg) translate3d(-25%, 0, calc(var(--badge-size) * 0.38)) rotateY(0deg) scale(1); }
+  50%, 92% { transform: translateX(33%) rotateY(180deg) translate3d(-25%, 0, calc(var(--badge-size) * 0.38)) rotateY(-180deg) scale(0.78); }
+  100% { transform: translateX(33%) rotateY(360deg) translate3d(-25%, 0, calc(var(--badge-size) * 0.38)) rotateY(-360deg) scale(1); }
+}
+
+[data-slot='streaming-response-caret'] .sie-model-badge {
+  --badge-size: 19px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sie-model-badge-disc { animation: none; transform: translate3d(0, 0, 2px); }
+  .sie-model-badge-superlinked { transform: translateX(70%) scale(0.9); }
+}

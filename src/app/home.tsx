@@ -216,7 +216,7 @@ export function HomeView() {
       return <div className="thread-chat" key={key}>
         <div className="thread-header"><div><h1>{current.title}</h1><p>Chat · {current.model}</p></div><div className="thread-actions"><NewThreadLink>New thread</NewThreadLink></div></div>
         <ThreadChat endpoint={`/api/chats/${current.id}/messages`} title="Chat" suggestions={['Ask a follow-up…']} csrf={workspace.csrf} initial={messages}
-          opening={result.key === key && !result.error ? current.prompt : undefined} onChanged={refreshMessages}/>
+          opening={result.key === key && !result.error ? current.prompt : undefined} onChanged={refreshMessages} model={current.model}/>
       </div>;
     }
     if (detail?.kind === 'run') {

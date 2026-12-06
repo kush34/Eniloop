@@ -30,7 +30,8 @@ export async function Loops({ id, version }: { id?: string; version?: string }) 
   } catch {
     return <div className="loops-list"><h1>Loops</h1><p className="notice" role="alert">Unable to load workflows. Try again once workflow storage is available.</p></div>;
   }
-  if (!id) return <WorkflowList workflows={workflows}/>;
+  const model = process.env.SIE_CODE_MODEL?.trim();
+  if (!id) return <WorkflowList workflows={workflows} model={model}/>;
   if (id !== 'new' && !workflow) return <div className="loops-list"><Link href="/?tab=loops">Back to Loops</Link><h1>Workflow unavailable</h1><p>This workflow version could not be found.</p></div>;
 
   let repository: Repository | undefined, issues: Issue[] = [], issueError = false;
@@ -50,5 +51,5 @@ export async function Loops({ id, version }: { id?: string; version?: string }) 
   return <WorkflowEditor key={`${id}:${version ?? ''}`} initial={workflow}
     historical={!!workflow && workflows.find(item => item.id === id)?.version !== workflow.version}
     template={id === 'new' && version === 'starter'} csrf={session.csrf} repository={repository} issues={issues.map(({ number, title }) => ({ number, title }))}
-    sources={sources} issueError={issueError} requestKey={random()}/>;
+    sources={sources} issueError={issueError} requestKey={random()} model={model}/>;
 }

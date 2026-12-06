@@ -3,6 +3,7 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useState } from 'react';
+import { SieModelBadge } from '../components/sie-model-badge';
 import { ButtonLink, Card, ChipButtons, EmptyState, Page, PageHeader, Table, Tag } from '../components/ui';
 import type { SavedWorkflow } from '../../milestone/workflows.ts';
 
@@ -14,9 +15,12 @@ export const WorkflowEditor = dynamic(() => import('./workflow-editor').then(mod
   loading: () => <p className="loops-list" role="status">Loading workflow editor…</p>
 });
 
-export function WorkflowList({ workflows }: { workflows: SavedWorkflow[] }) {
+export function WorkflowList({ workflows, model }: { workflows: SavedWorkflow[]; model?: string }) {
   const [layout, setLayout] = useState<'table' | 'cards'>('table');
-  const workflowLink = ({ id, name }: SavedWorkflow) => <Link className="workflow-link" href={`${loops}&workflow=${id}`}>{name}</Link>;
+  const workflowLink = ({ id, name, nodes }: SavedWorkflow) => <Link className="workflow-link workflow-model-title" href={`${loops}&workflow=${id}`}>
+    {model && nodes.some(node => node.type === 'agent') && <SieModelBadge model={model}/>}
+    <span>{name}</span>
+  </Link>;
   return <Page>
     <PageHeader title="Loops" description="Design the workflow. Follow every execution." actions={<ButtonLink variant="primary" href={`${loops}&workflow=new`}>+ New workflow</ButtonLink>}/>
     {!!workflows.length && <ChipButtons label="Workflow view" value={layout} onChange={setLayout} items={[{ id: 'table', label: 'Table', icon: tableIcon }, { id: 'cards', label: 'Cards', icon: cardsIcon }]}/>}
