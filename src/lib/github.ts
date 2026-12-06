@@ -75,8 +75,10 @@ export async function verifyRepository(saved: Repository, token: string) {
 }
 
 export async function repositoryLabels(repo: Repository, token: string): Promise<string[]> {
-  const labels = await pages<{ name: string }>(`/repos/${repo.name}/labels`, token);
-  return labels.map(({ name }) => name).sort((a, b) => a.localeCompare(b));
+  return recentLabels(repositoryReadKey(repo, token), async () => {
+    const labels = await pages<{ name: string }>(`/repos/${repo.name}/labels`, token);
+    return labels.map(({ name }) => name).sort((a, b) => a.localeCompare(b));
+  });
 }
 
 export type Issue = { number: number; title: string; body: string | null; html_url: string; state: string; pull_request?: unknown; labels?: ({ name?: string } | string)[]; user?: { login?: string } | null; created_at?: string };
@@ -92,6 +94,8 @@ export function issueSummary(issue: Issue, runs: number): IssueSummary {
   return { number: issue.number, title: issue.title, state: issue.state, body: (issue.body ?? '').slice(0, 240), labels: issueLabels(issue), author: issue.user?.login ?? '', created: issue.created_at ?? '', runs };
 }
 const recentIssues = recentResults<Issue[]>();
+const recentTickets = recentResults<Ticket[]>();
+const recentLabels = recentResults<string[]>();
 const recentFiles = recentResults<string[]>();
 
 function repositoryReadKey(repo: Repository, token: string) {
@@ -108,8 +112,10 @@ export function openIssues(repo: Repository, token: string): Promise<Issue[]> {
 }
 
 export async function openTickets(repo: Repository, token: string): Promise<Ticket[]> {
-  const issues = await pages<Issue>(`/repos/${repo.name}/issues?state=open`, token);
-  return issues.filter(issue => !issue.pull_request).map(issue => ticketSummary(repo, issue));
+  return recentTickets(repositoryReadKey(repo, token), async () => {
+    const issues = await pages<Issue>(`/repos/${repo.name}/issues?state=open`, token);
+    return issues.filter(issue => !issue.pull_request).map(issue => ticketSummary(repo, issue));
+  });
 }
 
 export async function createIssue(repo: Repository, token: string, draft: { title: string; body: string; labels: string[] }): Promise<Ticket> {
@@ -118,6 +124,7 @@ export async function createIssue(repo: Repository, token: string, draft: { titl
     throw new Error('Unexpected GitHub issue response.');
   }
   recentIssues.invalidate(repositoryReadKey(repo, token));
+  recentTickets.invalidate(repositoryReadKey(repo, token));
   return ticketSummary(repo, issue);
 }
 /** File paths on the default branch, for `@file` suggestions in the composer. */

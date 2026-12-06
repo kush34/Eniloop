@@ -1,15 +1,18 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Button, ButtonLink, Card, ChipButtons, Notice, Page, PageHeader, Tag } from '../components/ui';
+import { PagedTable } from '../components/pagination';
 import type { Repository, Ticket } from '../lib/github';
 import './tickets.css';
 
-export function Tickets({ repository, csrf, issues, labels }: {
-  repository: Repository; csrf: string; issues?: Ticket[]; labels?: string[];
+export function Tickets({ repository, repositories, csrf, issues, labels }: {
+  repository: Repository; repositories: Repository[]; csrf: string; issues?: Ticket[]; labels?: string[];
 }) {
+  const router = useRouter();
   const [composing, setComposing] = useState(false);
   const [mode, setMode] = useState<'write' | 'preview'>('write');
   const [title, setTitle] = useState('');
@@ -19,6 +22,7 @@ export function Tickets({ repository, csrf, issues, labels }: {
   const [error, setError] = useState('');
   const [created, setCreated] = useState<Ticket[]>([]);
   const [missingLabels, setMissingLabels] = useState<string[]>([]);
+  const [labelFilter, setLabelFilter] = useState('');
   const latest = created[0];
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -52,12 +56,25 @@ export function Tickets({ repository, csrf, issues, labels }: {
   }
 
   const tickets = [...created, ...(issues ?? []).filter(issue => !created.some(ticket => ticket.number === issue.number))];
+  const shown = labelFilter ? tickets.filter(ticket => ticket.labels.includes(labelFilter)) : tickets;
   const issuesUrl = `https://github.com/${repository.name}/issues`;
   return <Page>
     <PageHeader title="Tickets" description={repository.name} actions={<>
       <ButtonLink href={issuesUrl} external>View on GitHub</ButtonLink>
       <Button variant="primary" aria-expanded={composing} onClick={() => setComposing(true)} disabled={composing}>New ticket</Button>
     </>}/>
+    <div className="row">
+      <label>Repository <select value={repository.id} disabled={busy} onChange={event => {
+        if ((title || body || selectedLabels.length) && !window.confirm('Discard this ticket draft and switch repositories?')) return;
+        router.push(`/?tab=tickets&repo=${event.target.value}`);
+      }}>
+        {repositories.map(repo => <option key={`${repo.installation}:${repo.id}`} value={repo.id}>{repo.name}</option>)}
+      </select></label>
+      <label>Label <select value={labelFilter} onChange={event => setLabelFilter(event.target.value)}>
+        <option value="">All labels</option>
+        {labels?.map(label => <option key={label} value={label}>{label}</option>)}
+      </select></label>
+    </div>
     {latest && !composing && <Notice tone={missingLabels.length ? 'warning' : 'success'} role="status">
       <a href={latest.url} target="_blank" rel="noreferrer">Ticket #{latest.number}</a> created on GitHub.
       {missingLabels.length > 0 && <> GitHub did not apply {missingLabels.join(', ')}.</>}
@@ -101,10 +118,10 @@ export function Tickets({ repository, csrf, issues, labels }: {
     </Card>}
     <Card title="Open tickets">
       {!issues && <Notice tone="warning" role="status">Unable to load open tickets. You can <a href={issuesUrl} target="_blank" rel="noreferrer">view them on GitHub</a>.</Notice>}
-      {!!tickets.length && <ul className="ticket-list">{tickets.map(ticket => <li key={ticket.number}>
-        <a href={ticket.url} target="_blank" rel="noreferrer">{ticket.title} <span className="muted">#{ticket.number}</span></a>
-        {!!ticket.labels.length && <div className="ticket-labels">{ticket.labels.map(label => <Tag key={label}>{label}</Tag>)}</div>}
-      </li>)}</ul>}
+      {!!shown.length && <PagedTable key={labelFilter} label="Open tickets" head={<thead><tr><th scope="col">Ticket</th><th scope="col">Title</th><th scope="col">Labels</th></tr></thead>}
+        rows={shown.map(ticket => <tr key={ticket.number}><td><a className="run-link" href={ticket.url} target="_blank" rel="noreferrer">#{ticket.number}</a></td>
+          <td>{ticket.title}</td><td><div className="ticket-labels">{ticket.labels.map(label => <Tag key={label}>{label}</Tag>)}</div></td></tr>)}/>}
+      {issues && tickets.length > 0 && !shown.length && <p className="muted">No tickets match this label.</p>}
       {issues && !tickets.length && <p className="muted">No open tickets in this repository.</p>}
     </Card>
   </Page>;
