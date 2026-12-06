@@ -261,8 +261,9 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
     let rules = '';
     if (!workspace) {
       const activeSandbox = sandbox;
-      await withinDeadline(deadline, 'Checkout exceeded its time budget.',
+      const dependencies = await withinDeadline(deadline, 'Checkout exceeded its time budget.',
         () => checkout(activeSandbox, job.repository, job.base_sha, token, deadline));
+      if (typeof dependencies === 'string') await event(pool, job, 'progress', dependencies);
       const repositoryId = Number(job.issue_snapshot._eniloo_repository_id);
       const loaded = Number.isSafeInteger(repositoryId) && repositoryId > 0 ? rulesPrompt(await loadRules(pool, repositoryId)) : rulesPrompt([]);
       rules = loaded.prompt;

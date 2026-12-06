@@ -41,7 +41,7 @@ test('proposal decisions require a current reproduced replay only for tests', { 
     let checkedOut = '';
     await processReplay(db, second, async () => 'token', {
       create: async () => ({ commands: { run: async command => command === 'node test.js' ? { exitCode: checkedOut === buggy ? 1 : 0, stdout: 'test.js expected' } : { exitCode: 0, stdout: '' } }, files: { write: async () => {}, read: async () => '' }, kill: async () => {} }),
-      checkout: async (_sandbox, _repo, commit) => { checkedOut = commit; }
+      checkout: async (_sandbox, _repo, commit) => { checkedOut = commit; return ''; }
     });
     assert.equal((await db.query('SELECT result FROM proposal_replays WHERE run_id=$1 ORDER BY id DESC LIMIT 1', [run])).rows[0].result, 'reproduced');
     await proposalAction('tester', repo, String(run), 1, 'approve', '');

@@ -2,12 +2,13 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { errorField, type CommandSandbox, type FileSandbox } from './shared.ts';
+import { installDependencies } from './dependencies.ts';
 import { execWorkerGit } from './worker-git.ts';
 
 export const WORKSPACE = '/tmp/eniloo-workspace/repo';
 
 // The GitHub credential stays on the worker. The sandbox receives a local bundle only.
-export async function checkout(sandbox: CommandSandbox & FileSandbox, repository: string, sha: string, token: string, deadline = Infinity): Promise<void> {
+export async function checkout(sandbox: CommandSandbox & FileSandbox, repository: string, sha: string, token: string, deadline = Infinity): Promise<string> {
   if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(repository) || !/^[0-9a-f]{40}$/.test(sha)) throw new Error('Invalid repository or pinned commit.');
   const dir = await mkdtemp(join(tmpdir(), 'eniloo-'));
   const repo = join(dir, 'repo.git'), bundle = join(dir, 'repo.bundle');
@@ -72,6 +73,7 @@ export async function checkout(sandbox: CommandSandbox & FileSandbox, repository
       const detail = typeof stderr === 'string' ? stderr.replaceAll(token, '[redacted]').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 1000) : '';
       throw new Error(`Sandbox checkout failed${detail ? `: ${detail}` : '.'}`);
     }
+    return await installDependencies(sandbox, WORKSPACE, dir, remaining);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
