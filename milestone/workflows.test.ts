@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isWorkflow, validateWorkflow, type Step, type StepType, type Workflow } from './workflows.ts';
 import { executeWorkflow, replayRegression, type Checkpoint, type RunAt, type WorkflowActions } from './workflow-runner.ts';
+import { workflowLogger } from './run-workflow.ts';
 
 const step = (id: string, type: StepType, config = ''): Step => ({ id, type, name: id, config, x: 0, y: 0 });
 // Every action fails the test unless the case overrides it, so unexpected calls are caught.
@@ -22,6 +23,18 @@ const workflow: Workflow = {
   edges: [{ from: 'issue', to: 'check', port: 'next' }, { from: 'check', to: 'draft', port: 'pass' },
     { from: 'check', to: 'review', port: 'fail' }]
 };
+
+test('workflow saves agent diagnostics after its deadline while honoring lost leases', async () => {
+  const events: string[] = [];
+  let lost = false;
+  const log = workflowLogger(async (kind, message) => { events.push(`${kind}:${message}`); }, async () => { throw new Error('Workflow time limit reached.'); }, () => lost);
+  await log('agent_trace', 'timeout details');
+  await log('agent_diagnostic', 'timeout');
+  await assert.rejects(log('agent_progress', 'later work'), /time limit/);
+  lost = true;
+  await assert.rejects(log('agent_trace', 'stale'), /lease lost/);
+  assert.deepEqual(events, ['agent_trace:timeout details', 'agent_diagnostic:timeout']);
+});
 
 test('validates reachability, branches, and cycles', () => {
   assert.deepEqual(validateWorkflow(workflow), []);

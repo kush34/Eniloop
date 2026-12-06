@@ -74,6 +74,63 @@ test('agent rejects malformed tool calls before execution', async () => {
   await assert.rejects(runAgent(client, idle, {}), /invalid shell arguments/);
 });
 
+test('invalid shell arguments record the validation reason without command contents', async () => {
+  const diagnostics: string[] = [];
+  const client = { chatCompletions: async () => shell(JSON.stringify({ command: 'x'.repeat(10001), extra: true })) };
+  await assert.rejects(runAgent(client, idle, {}, undefined, undefined, undefined, [], '', undefined, undefined, message => diagnostics.push(message)), /invalid shell arguments/);
+  assert.match(diagnostics[0], /command length 10001 exceeds 10000/);
+  assert.match(diagnostics[0], /unexpected keys: extra/);
+  assert.doesNotMatch(diagnostics[0], /x{20}/);
+});
+
+test('malformed shell JSON records a diagnostic without its contents', async () => {
+  const diagnostics: string[] = [];
+  const client = { chatCompletions: async () => shell('{"command":"secret') };
+  await assert.rejects(runAgent(client, idle, {}, undefined, undefined, undefined, [], '', undefined, undefined, message => diagnostics.push(message)), /invalid tool arguments/);
+  assert.match(diagnostics[0], /malformed JSON/);
+  assert.doesNotMatch(diagnostics[0], /secret/);
+});
+
+test('agent records commands before execution and complete failure output', async () => {
+  const records: Record<string, unknown>[] = [];
+  let calls = 0;
+  const client = { chatCompletions: async () => ++calls === 1 ? shell('{"command":"npm test","description":"Run tests"}') : stop('Done') };
+  const sandbox: CommandSandbox = { commands: { run: async () => {
+    assert.equal(records[0].type, 'command_start');
+    return { exitCode: 1, stdout: 'x'.repeat(20000), stderr: 'failed' };
+  } } };
+  await runAgent(client, sandbox, {}, undefined, undefined, undefined, [], '', undefined, undefined, undefined, message => records.push(JSON.parse(message)));
+  assert.equal(records[0].command, 'npm test');
+  assert.equal(records[1].type, 'command_result');
+  assert.equal(records[1].callId, records[0].callId);
+  assert.equal(records[1].exitCode, 1);
+  assert.equal(records[1].disposition, 'nonzero_exit');
+  assert.equal(records[1].command, 'npm test');
+  assert.equal(records[1].timeoutMs, 120000);
+  assert.equal(records[1].modelOutputTruncated, true);
+  assert.equal(records[1].stdoutLength, 20000);
+  assert.equal((records[1].stdout as string).length, 20000);
+  assert.equal(records[1].stderr, 'failed');
+});
+
+test('agent records rejected model responses with credentials redacted', async () => {
+  const records: Record<string, unknown>[] = [];
+  const client = { chatCompletions: async () => shell(JSON.stringify({ command: 'echo token=private-value', extra: true })) };
+  await assert.rejects(runAgent(client, idle, {}, undefined, undefined, undefined, [], '', undefined, undefined, undefined, message => records.push(JSON.parse(message))), /invalid shell arguments/);
+  assert.equal(records[0].type, 'model_error');
+  assert.match(JSON.stringify(records[0]), /unexpected keys: extra/);
+  assert.doesNotMatch(JSON.stringify(records[0]), /private-value/);
+});
+
+test('agent redacts database URLs, credential variables and private keys in command output', async () => {
+  const records: string[] = [];
+  let calls = 0;
+  const client = { chatCompletions: async () => ++calls === 1 ? shell('{"command":"cat config"}') : stop('Done') };
+  const sandbox: CommandSandbox = { commands: { run: async () => ({ exitCode: 0, stdout: 'DATABASE_URL=postgresql://user:dbpass@host/db\nAWS_ACCESS_KEY_ID=AKIAEXAMPLE\nhttps://user:webpass@host\n-----BEGIN PRIVATE KEY-----\nprivate-material\n-----END PRIVATE KEY-----' }) } };
+  await runAgent(client, sandbox, {}, undefined, undefined, undefined, [], '', undefined, undefined, undefined, message => records.push(message));
+  for (const secret of ['dbpass', 'AKIAEXAMPLE', 'webpass', 'private-material']) assert.doesNotMatch(records.join('\n'), new RegExp(secret));
+});
+
 test('failed commands record bounded diagnostics without recording successful commands', async () => {
   let call = 0;
   const client = { chatCompletions: async () => ++call === 1 ? shell('{"command":"npm test","description":"Run tests"}') : stop('Done') };
@@ -89,11 +146,21 @@ test('failed commands record bounded diagnostics without recording successful co
 
 test('unknown command failures are recorded before a handoff sandbox is discarded', async () => {
   const client = { chatCompletions: async () => shell('{"command":"npm install","description":"Install dependencies"}') };
-  const sandbox: CommandSandbox = { commands: { run: async () => { throw Object.assign(new Error('Command timed out'), { stderr: 'registry unavailable' }); } } };
+  const sandbox: CommandSandbox = { commands: { run: async () => { throw Object.assign(new Error('Command timed out'), { code: 'ETIMEDOUT', signal: 'SIGTERM', stdout: 'partial output', stderr: 'registry unavailable', cause: new Error('connection dropped') }); } } };
   const diagnostics: string[] = [];
-  await assert.rejects(runAgent(client, sandbox, {}, undefined, undefined, undefined, [], '', { deadline: Date.now() + 240000 }, undefined, message => diagnostics.push(message)), /Lost confirmation/);
+  const records: Record<string, unknown>[] = [];
+  await assert.rejects(runAgent(client, sandbox, {}, undefined, undefined, undefined, [], '', { deadline: Date.now() + 240000 }, undefined, message => diagnostics.push(message), message => records.push(JSON.parse(message))), /Lost confirmation/);
   assert.match(diagnostics[0], /did not finish.*Install dependencies.*120s/);
   assert.match(diagnostics[0], /registry unavailable/);
+  assert.equal(records[1].disposition, 'sandbox_discarded_unknown_exit');
+  assert.equal(records[1].timeoutReported, true);
+  assert.equal(records[1].exitCode, null);
+  assert.equal(records[1].stdout, 'partial output');
+  assert.equal(records[1].stderr, 'registry unavailable');
+  assert.equal((records[1].errorDetails as Record<string, unknown>).code, 'ETIMEDOUT');
+  assert.equal((records[1].errorDetails as Record<string, unknown>).signal, 'SIGTERM');
+  assert.equal((records[1].errorDetails as Record<string, unknown>).cause, 'connection dropped');
+  assert.match(String((records[1].errorDetails as Record<string, unknown>).stack), /Command timed out/);
 });
 
 test('a worker handoff keeps the transcript and a pending command without repeating completed commands', async t => {
@@ -182,7 +249,7 @@ test('agent retries a truncated turn before processing tool calls', async () => 
   let commands = 0;
   const sandbox: CommandSandbox = { commands: { run: async () => { commands++; return { exitCode: 0, stdout: 'passed' }; } } };
   assert.equal(await runAgent(client, sandbox, {}), 'Done.');
-  assert.deepEqual(limits, [4096, 15000, 4096]);
+  assert.deepEqual(limits, [32000, 64000, 32000]);
   assert.equal(commands, 1);
 });
 
@@ -192,8 +259,8 @@ test('agent reports the completion limit when the retry is also truncated', asyn
     limits.push(request.max_completion_tokens);
     return { choices: [{ finish_reason: 'length' }] };
   } };
-  await assert.rejects(runAgent(client, idle, {}), /15000-token completion limit/);
-  assert.deepEqual(limits, [4096, 15000]);
+  await assert.rejects(runAgent(client, idle, {}), /64000-token completion limit/);
+  assert.deepEqual(limits, [32000, 64000]);
 });
 
 test('agent shortens prior tool output and retries when the model context fills', async () => {
@@ -211,6 +278,40 @@ test('agent shortens prior tool output and retries when the model context fills'
   assert.equal(await runAgent(client, sandbox, { title: 'Fix' }, message => notices.push(message)), 'Done.');
   assert.ok(notices.some(message => message.includes('Reduced earlier agent context')));
   assert.equal(calls, 3);
+});
+
+test('agent lowers completion limits for smaller models and retains the working ceiling', async () => {
+  const limits: (number | undefined)[] = [];
+  const client = { chatCompletions: async (request: ChatRequest) => {
+    limits.push(request.max_completion_tokens);
+    if ((request.max_completion_tokens ?? 0) > 8000) throw new Error('max_completion_tokens exceeds maximum output tokens');
+    return limits.length === 3 ? shell('{"command":"true"}') : stop('Done');
+  } };
+  const sandbox: CommandSandbox = { commands: { run: async () => ({ exitCode: 0, stdout: '' }) } };
+  assert.equal(await runAgent(client, sandbox, {}), 'Done');
+  assert.deepEqual(limits, [32000, 16000, 8000, 8000]);
+});
+
+test('agent lowers completion limit when a small context cannot fit the initial request', async () => {
+  const limits: (number | undefined)[] = [];
+  const client = { chatCompletions: async (request: ChatRequest) => {
+    limits.push(request.max_completion_tokens);
+    if ((request.max_completion_tokens ?? 0) > 8000) throw new Error('request exceeds context length');
+    return stop('Done');
+  } };
+  assert.equal(await runAgent(client, idle, {}), 'Done');
+  assert.deepEqual(limits, [32000, 16000, 8000]);
+});
+
+test('agent does not repeatedly retry a completion limit the model rejected', async () => {
+  const limits: (number | undefined)[] = [];
+  const client = { chatCompletions: async (request: ChatRequest): Promise<ChatReply> => {
+    limits.push(request.max_completion_tokens);
+    if (request.max_completion_tokens === 64000) throw new Error('max_completion_tokens exceeds maximum output tokens');
+    return { choices: [{ finish_reason: 'length' }] };
+  } };
+  await assert.rejects(runAgent(client, idle, {}), /32000-token completion limit/);
+  assert.deepEqual(limits, [32000, 64000, 32000]);
 });
 
 test('agent uses the model selected for the run', async () => {
