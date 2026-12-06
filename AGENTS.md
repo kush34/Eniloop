@@ -80,3 +80,8 @@ Do not include long logs.
 ## Feedback loop design
 
 - Read `docs/feedback-loop.md` before working on feedback, proposals, replay, approval or rules. A proposal always has a rule change and has a regression test only for bug feedback. Only proposals with a test need a passing replay before approval.
+
+
+# git and github
+
+use the kush34 account for pushing the code when available and account mail of the same.
