@@ -1,6 +1,6 @@
 import { after, NextResponse, type NextRequest } from 'next/server';
 import { getConnection } from '../../../lib/connections';
-import { config, equal, feedbackPullHead, getSession, repositories, reviewFeedback, snapshotIssue } from '../../../lib/github';
+import { config, equal, feedbackPullHead, getSession, repositories, reviewFeedback, snapshotDefaultBranch, snapshotIssue } from '../../../lib/github';
 import { availableModels } from '../../../lib/models';
 import { enqueueRun, feedbackSource, scheduleQueuedRun, workflowRunSources } from '../../../lib/runs';
 import { getWorkflow, workflowId, workflowVersion } from '../../../lib/workflows';
@@ -11,24 +11,31 @@ export const maxDuration = 300;
 export async function POST(request: NextRequest) {
   // Set once a Home submission is authenticated and valid, so later failures go back to the composer.
   let home: { origin: string; issue: string } | undefined;
-  const fail = (reason: string, message: string, status: number) => home
+  let json = false;
+  const fail = (reason: string, message: string, status: number) => json
+    ? new NextResponse(message, { status })
+    : home
     ? NextResponse.redirect(`${home.origin}/?tab=home&error=${reason}&issue=${home.issue}`, 303)
     : new NextResponse(message, { status });
   try {
     const { origin } = config(), session = await getSession(request.cookies.get('eniloo')?.value);
     if (!session?.token || !session.userId || request.headers.get('origin') !== origin) return new NextResponse('Forbidden', { status: 403 });
     const form = await request.formData();
+    json = form.get('response') === 'json';
     if (!equal(form.get('csrf'), session.csrf)) return new NextResponse('Forbidden', { status: 403 });
     const issueValue = form.get('issue'), requestKey = form.get('request_key');
     const sourceRun = form.get('source_run'), notes = form.get('feedback_notes'), promptValue = form.get('prompt'), author = form.get('feedback_author');
     const sourceRequested = sourceRun !== null;
+    const directTask = form.get('task') === '1';
+    const publishTask = form.get('publish_task') === '1';
     const sharedFeedback = form.get('feedback_from_run') === '1';
-    if ((!sourceRequested && (typeof issueValue !== 'string' || !/^[1-9]\d{0,8}$/.test(issueValue))) || typeof requestKey !== 'string' || !/^[a-f0-9]{64}$/.test(requestKey)) return new NextResponse('Invalid run request.', { status: 400 });
+    if ((!sourceRequested && !directTask && (typeof issueValue !== 'string' || !/^[1-9]\d{0,8}$/.test(issueValue))) || typeof requestKey !== 'string' || !/^[a-f0-9]{64}$/.test(requestKey)) return new NextResponse('Invalid run request.', { status: 400 });
     // Only the literal "home" changes where we go next; the value is never used in a URL.
-    if (!sourceRequested && typeof issueValue === 'string' && form.get('return_to') === 'home') home = { origin, issue: issueValue };
+    if (!sourceRequested && form.get('return_to') === 'home') home = { origin, issue: !directTask && typeof issueValue === 'string' ? issueValue : '' };
     // Optional requester instructions sent with an issue from the Home composer.
     if (promptValue !== null && (typeof promptValue !== 'string' || promptValue.length > 4000)) return fail('connection', 'Instructions must be text under 4000 characters.', 400);
     const prompt = typeof promptValue === 'string' ? promptValue.trim() : '';
+    if (directTask && (sourceRequested || issueValue !== null || !prompt)) return fail('connection', 'A task description is required.', 400);
     const saved = await getConnection(session.userId);
     if (!saved || String(saved.id) !== form.get('repository')) return fail('connection', 'Repository connection changed. Return home and try again.', 409);
     const repo = (await repositories(session.token)).find(item => item.id === saved.id && item.installation === saved.installation && item.name === saved.name);
@@ -52,7 +59,9 @@ export async function POST(request: NextRequest) {
     if (sourceRequested && (!workflow || typeof sourceRun !== 'string' || !/^[1-9]\d{0,17}$/.test(sourceRun) ||
         typeof notes !== 'string' || notes.length > 2000 || (sharedFeedback && !notes.trim()) || validateWorkflow(workflow).length)) return fail('connection', 'Invalid source execution or feedback.', 400);
     if (sourceRequested && !source) return fail('connection', 'The source execution is unavailable.', 404);
-    const { issue, sha: issueSha } = await snapshotIssue(repo, source?.number ?? Number(issueValue), session.token, !!source);
+    const { issue, sha: issueSha } = directTask
+      ? { issue: { number: null, title: prompt.replace(/\s+/g, ' ').slice(0, 120), body: prompt, _eniloo_direct_task: true, _eniloo_publish_task: publishTask }, sha: await snapshotDefaultBranch(repo, session.token) }
+      : await snapshotIssue(repo, source?.number ?? Number(issueValue), session.token, !!source);
     const sha = source?.pull_request ? await feedbackPullHead(repo, source.pull_request, session.token) : issueSha;
     let feedback: { run: string; notes: string; source_url: string; commit: string; author: string; submitted_by: string; review?: Awaited<ReturnType<typeof reviewFeedback>> } | undefined;
     if (source) {
@@ -72,6 +81,7 @@ export async function POST(request: NextRequest) {
     const id = await enqueueRun(session.userId, repo, snapshot, sha, requestKey, model, workflow);
     scheduleQueuedRun(id, after);
     const done = encodeURIComponent(id);
+    if (json) return NextResponse.json({ id });
     return NextResponse.redirect(home ? `${origin}/?tab=home&run=${done}&queued=${done}` : `${origin}/?tab=executions&${workflow ? `run=${done}&` : ''}queued=${done}`, 303);
   } catch {
     return fail('failed', 'Unable to queue the run. Check repository access and try again.', 502);

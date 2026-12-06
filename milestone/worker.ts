@@ -295,6 +295,11 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
       return;
     }
     await event(pool, job, 'diff', diff);
+    if (job.issue_snapshot._eniloo_direct_task && !job.issue_snapshot._eniloo_publish_task) {
+      await event(pool, job, 'progress', 'Changes are available in the execution activity; no pull request was created.');
+      await finish(pool, job, 'completed');
+      return;
+    }
     await event(pool, job, 'progress', job.issue_snapshot._eniloo_pr_branch ? 'Updating the pull request branch.' : 'Publishing a branch and opening a pull request.');
     const publishToken = job.issue_snapshot._eniloo_github_requester ? await credential(pool, job) : token;
     const pr = await publish(job, publishToken, diff, async () => {
