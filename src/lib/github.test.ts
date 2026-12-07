@@ -207,6 +207,36 @@ test('encrypted sessions survive reads, expire, and can be revoked', async (t) =
   await putSession('test', { expires: Date.now() - 1 }); assert.equal(await getSession('test'), null);
 });
 
+test('refreshes expired access tokens and saves rotated credentials', async t => {
+  process.env.CREDENTIAL_ENCRYPTION_KEY = 'ab'.repeat(32);
+  process.env.GITHUB_CLIENT_ID = 'client'; process.env.GITHUB_CLIENT_SECRET = 'secret';
+  process.env.GITHUB_APP_SLUG = 'app'; process.env.BASE_URL = 'http://localhost';
+  let data = '', savedExpiry = 0, connectionUpdated = false;
+  t.mock.method(pg.Pool.prototype, 'query', (async (sql: string, params: unknown[]) => {
+    if (sql.startsWith('INSERT')) { data = params[1] as string; savedExpiry = params[2] as number; }
+    return { rows: sql.startsWith('SELECT') && data ? [{ data }] : [] };
+  }) as typeof pg.Pool.prototype.query);
+  t.mock.method(pg.Pool.prototype, 'connect', (async () => ({
+    query: async (sql: string, params?: unknown[]) => {
+      if (sql.startsWith('SELECT')) return { rows: [{ data }] };
+      if (sql.startsWith('UPDATE auth_sessions')) { data = params![1] as string; savedExpiry = params![2] as number; }
+      if (sql.startsWith('UPDATE repository_connections')) connectionUpdated = true;
+      return { rows: [] };
+    }, release() {}
+  })) as unknown as typeof pg.Pool.prototype.connect);
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (_input: string | URL | Request, init?: RequestInit) => {
+    assert.equal(JSON.parse(String(init?.body)).refresh_token, 'old-refresh');
+    return Response.json({ access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 28800, refresh_token_expires_in: 100000 });
+  });
+  await putSession('refresh', { token: 'old-access', refreshToken: 'old-refresh', expires: Date.now() - 1000, refreshExpires: Date.now() + 100000, userId: '42' });
+  assert.ok(savedExpiry > Date.now());
+  const session = await getSession('refresh');
+  assert.equal(session?.token, 'new-access'); assert.equal(session?.refreshToken, 'new-refresh');
+  assert.ok(connectionUpdated); assert.ok(!data.includes('new-refresh'));
+  assert.equal((await getSession('refresh'))?.token, 'new-access');
+  assert.equal(fetchMock.mock.callCount(), 1);
+});
+
 test('review feedback resolves GitHub links to bounded text from the connected pull request', async t => {
   const repo = { id: 7, name: 'example/project', installation: 3 };
   const url = 'https://github.com/example/project/pull/12';

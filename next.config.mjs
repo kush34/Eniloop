@@ -1,4 +1,6 @@
 export default {
+  // Keep recently visited dynamic pages in the browser for quick navigation.
+  experimental: { staleTimes: { dynamic: 30, static: 30 } },
   // CI runs the ESLint CLI, which applies the project's lint baseline.
   eslint: { ignoreDuringBuilds: true },
   outputFileTracingIncludes: Object.fromEntries([

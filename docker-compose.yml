@@ -1,9 +1,9 @@
-# Runs Postgres, the Next.js app and the worker. Configuration comes from .env;
+# Runs Postgres, the Next.js app and the worker. Configuration comes from .env.local;
 # DATABASE_URL is overridden below to point at the db service.
 x-app: &app
   build: .
   image: eniloo-app
-  env_file: .env
+  env_file: .env.local
   environment:
     DATABASE_URL: postgresql://eniloo:${POSTGRES_PASSWORD:-eniloo}@db:5432/eniloo
   depends_on:

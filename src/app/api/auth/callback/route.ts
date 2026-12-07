@@ -14,12 +14,13 @@ export async function GET(request: NextRequest) {
     const data = await response.json();
     if (!response.ok || !data.access_token) throw new Error('Authorization failed');
     const user = await github('/user', data.access_token), id = random();
-    const expires = Date.now() + Math.min(data.expires_in || 28800, 28800) * 1000;
+    const expires = Date.now() + (data.expires_in || 365 * 86400) * 1000;
+    const refreshExpires = data.refresh_token && data.refresh_token_expires_in ? Date.now() + data.refresh_token_expires_in * 1000 : undefined;
     stage = 'Repository connection setup';
     const saved = await getConnection(String(user.id));
     const accessible = saved && (await repositories(data.access_token)).find(repo => repo.id === saved.id && repo.installation === saved.installation);
     if (accessible) await saveConnection(String(user.id), user.login, accessible, data.access_token, expires);
-    await putSession(id, { token: data.access_token, user: user.login, userId: String(user.id), csrf: random(), expires });
+    await putSession(id, { token: data.access_token, refreshToken: refreshExpires ? data.refresh_token : undefined, refreshExpires, user: user.login, userId: String(user.id), csrf: random(), expires });
     const result = NextResponse.redirect(new URL(accessible ? '/' : '/?tab=connectors', origin));
     result.cookies.set('eniloo', id, cookieOptions(origin));
     return result;

@@ -1,10 +1,19 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import nextEnv from '@next/env';
 import { checkModels } from '../milestone/check-models.ts';
 
 const mode = process.argv[2];
 if (!['dev', 'start'].includes(mode)) throw new Error('Expected dev or start.');
 nextEnv.loadEnvConfig(process.cwd(), mode === 'dev');
+if (mode === 'dev') {
+  const database = spawnSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.local.yml', 'up', '-d', '--wait', 'db'], { stdio: 'inherit' });
+  if (database.error || database.status !== 0) {
+    console.error('Unable to start the development database. Ensure Docker is running.', database.error?.message || '');
+    process.exit(1);
+  }
+  const password = encodeURIComponent(process.env.POSTGRES_PASSWORD || 'eniloo');
+  process.env.DATABASE_URL = `postgresql://eniloo:${password}@127.0.0.1:55432/eniloo`;
+}
 try { await checkModels(); } catch (error) { console.error(`Startup failed: ${error.message}`); process.exit(1); }
 
 const processes = [

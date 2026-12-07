@@ -4,7 +4,7 @@ import { encryptCredential, decryptCredential } from './connections.ts';
 import { recentResults } from './recent-results.ts';
 
 export type Repository = { id: number; name: string; installation: number; manageUrl?: string };
-export type Session = { expires: number; state?: string; token?: string; user?: string; userId?: string; csrf?: string; selected?: Repository };
+export type Session = { expires: number; refreshToken?: string; refreshExpires?: number; state?: string; token?: string; user?: string; userId?: string; csrf?: string; selected?: Repository };
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const sessionKey = (id: string) => createHash('sha256').update(id).digest('hex');
 export const random = () => randomBytes(32).toString('hex');
@@ -16,11 +16,32 @@ export function equal(a: unknown, b: unknown) {
 export async function getSession(id: string | undefined): Promise<Session | null> {
   if (!id) return null;
   const result = await pool.query('SELECT data FROM auth_sessions WHERE id = $1 AND expires_at > now()', [sessionKey(id)]);
-  return result.rows[0] ? JSON.parse(decryptCredential(result.rows[0].data)) as Session : null;
+  if (!result.rows[0]) return null;
+  const session = JSON.parse(decryptCredential(result.rows[0].data)) as Session;
+  if (!session.refreshToken || session.expires > Date.now() + 60000) return session;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const current = await client.query('SELECT data FROM auth_sessions WHERE id = $1 AND expires_at > now() FOR UPDATE', [sessionKey(id)]);
+    if (!current.rows[0]) { await client.query('COMMIT'); return null; }
+    const latest = JSON.parse(decryptCredential(current.rows[0].data)) as Session;
+    if (latest.expires > Date.now() + 60000) { await client.query('COMMIT'); return latest; }
+    const { clientId, clientSecret } = config();
+    const response = await fetch('https://github.com/login/oauth/access_token', { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, grant_type: 'refresh_token', refresh_token: latest.refreshToken }), signal: AbortSignal.timeout(15000) });
+    const data = await response.json();
+    if (!response.ok || !data.access_token || !data.refresh_token || !data.expires_in || !data.refresh_token_expires_in) throw new Error('Unable to refresh GitHub authorization.');
+    latest.token = data.access_token; latest.refreshToken = data.refresh_token;
+    latest.expires = Date.now() + data.expires_in * 1000;
+    latest.refreshExpires = Date.now() + data.refresh_token_expires_in * 1000;
+    await client.query('UPDATE auth_sessions SET data=$2, expires_at=to_timestamp($3 / 1000.0) WHERE id=$1', [sessionKey(id), encryptCredential(JSON.stringify(latest)), latest.refreshExpires]);
+    if (latest.userId) await client.query('UPDATE repository_connections SET credential=$2, credential_expires_at=to_timestamp($3 / 1000.0), updated_at=now() WHERE github_user_id=$1', [latest.userId, encryptCredential(latest.token!), latest.expires]);
+    await client.query('COMMIT');
+    return latest;
+  } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
 }
 export async function putSession(id: string, session: Session) {
   await pool.query('DELETE FROM auth_sessions WHERE expires_at <= now()');
-  await pool.query('INSERT INTO auth_sessions (id, data, expires_at) VALUES ($1, $2, to_timestamp($3 / 1000.0)) ON CONFLICT (id) DO UPDATE SET data = $2, expires_at = to_timestamp($3 / 1000.0)', [sessionKey(id), encryptCredential(JSON.stringify(session)), session.expires]);
+  await pool.query('INSERT INTO auth_sessions (id, data, expires_at) VALUES ($1, $2, to_timestamp($3 / 1000.0)) ON CONFLICT (id) DO UPDATE SET data = $2, expires_at = to_timestamp($3 / 1000.0)', [sessionKey(id), encryptCredential(JSON.stringify(session)), session.refreshExpires ?? session.expires]);
 }
 export async function deleteSession(id: string | undefined) {
   if (id) await pool.query('DELETE FROM auth_sessions WHERE id = $1', [sessionKey(id)]);
@@ -37,7 +58,7 @@ export function githubAppInstallUrl(app: string) {
   if (!slug) throw new Error('GITHUB_APP_SLUG must be a GitHub App slug or URL. See docs/SETUP.md.');
   return `https://github.com/apps/${slug}/installations/new`;
 }
-export const cookieOptions = (origin: string) => ({ httpOnly: true, sameSite: 'lax' as const, secure: origin.startsWith('https:'), path: '/', maxAge: 28800 });
+export const cookieOptions = (origin: string) => ({ httpOnly: true, sameSite: 'lax' as const, secure: origin.startsWith('https:'), path: '/', maxAge: 365 * 86400 });
 export async function github(path: string, token: string, body?: Record<string, unknown>) {
   const response = await fetch('https://api.github.com' + path, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo', ...(body && { 'Content-Type': 'application/json' }) },

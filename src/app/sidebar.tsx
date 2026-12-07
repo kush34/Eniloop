@@ -21,15 +21,17 @@ const SidebarContext = createContext<{ mode: Mode; setMode: (mode: Mode) => void
 /** A workspace tab link that is highlighted as soon as it is clicked, while the server renders the new page. */
 function TabLink({ name, activeTab, children }: { name: string; activeTab: string; children: ReactNode }) {
   const { pendingTab, setPendingTab } = useContext(SidebarContext);
+  const router = useRouter();
   const { lastHref } = useHomeCache();
   const { lastHref: lastExecution } = useExecutionCache();
+  const href = name === 'Home' ? lastHref : name === 'Executions' ? lastExecution : `/?tab=${name.toLowerCase()}`;
   const current = (pendingTab ?? activeTab) === name;
   function click(event: MouseEvent) {
     if (name === activeTab || (isWorkspaceTab(activeTab.toLowerCase()) && isWorkspaceTab(name.toLowerCase())) ||
         event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     setPendingTab(name);
   }
-  return <WorkspaceLink href={name === 'Home' ? lastHref : name === 'Executions' ? lastExecution : `/?tab=${name.toLowerCase()}`} aria-current={current ? 'page' : undefined} title={name} prefetch={name === 'Settings' ? true : undefined} onClick={click}>{children}</WorkspaceLink>;
+  return <WorkspaceLink href={href} aria-current={current ? 'page' : undefined} title={name} prefetch={false} onMouseEnter={() => { if (name !== activeTab && !(isWorkspaceTab(activeTab.toLowerCase()) && isWorkspaceTab(name.toLowerCase()))) router.prefetch(href); }} onFocus={() => { if (name !== activeTab && !(isWorkspaceTab(activeTab.toLowerCase()) && isWorkspaceTab(name.toLowerCase()))) router.prefetch(href); }} onClick={click}>{children}</WorkspaceLink>;
 }
 
 export function SidebarProvider({ children, initialMode }: { children: ReactNode; initialMode: Mode }) {
