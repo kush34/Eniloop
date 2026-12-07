@@ -21,7 +21,7 @@ export async function POST(request: NextRequest) {
     }
 
     const repo = (await repositories(session.token)).find(item => item.id === payload.repository && item.installation === payload.installation);
-    if (!repo) return new NextResponse('Reconnect the repository before creating a ticket.', { status: 403 });
+    if (!repo) return new NextResponse('Repository is no longer accessible. Check GitHub App access before creating a ticket.', { status: 403 });
 
     const selectedLabels = [...new Set<string>(labels)];
     if (selectedLabels.length) {

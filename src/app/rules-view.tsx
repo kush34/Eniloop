@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { cookies } from 'next/headers';
-import { canReviewRepository, getSession } from '../lib/github';
-import { getApprovedRules, getRulesRepository } from '../lib/rules';
+import { canReviewRepository, getSession, repositories } from '../lib/github';
+import { ensureConnection } from '../lib/connections';
+import { getApprovedRules } from '../lib/rules';
 import { RulesTable } from './rules-table';
 import styles from './rules.module.css';
 import { EmptyState, Page, PageHeader } from '../components/ui';
@@ -14,8 +15,8 @@ export function RulesSkeleton() {
 
 async function RulesContent() {
   const session = await getSession((await cookies()).get('eniloo')?.value);
-  const repo = session?.token && session.userId && await getRulesRepository(session.userId, session.token);
-  if (!repo || !session?.token) return <><PageHeader title="Rules" description="Instructions the agent follows on your repository."/><EmptyState title="Connect a repository">Choose a GitHub repository in <Link href="/?tab=connectors">Connectors</Link> to view its rules.</EmptyState></>;
+  const repo = session?.token && session.userId && await ensureConnection(session, await repositories(session.token));
+  if (!repo || !session?.token) return <><PageHeader title="Rules" description="Instructions the agent follows on your repository."/><EmptyState title="No accessible repositories">Sign in and check GitHub App access in <Link href="/?tab=connectors">Connectors</Link> to view rules.</EmptyState></>;
 
   const [rules, canManage] = await Promise.all([
     getApprovedRules(repo.id),

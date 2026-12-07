@@ -92,6 +92,9 @@
 .ui-settings-group p { margin: 4px 0 0; color: var(--faint); font-size: var(--text-sm); }
 .ui-settings-card { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .ui-settings-row { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: center; justify-content: space-between; margin: 0; padding: var(--space-4) 18px; color: var(--text); font-size: var(--text-md); }
+.ui-settings-row:has(.ui-toggle) { flex-wrap: nowrap; }
+.ui-settings-row:has(.ui-toggle) > div:first-child { min-width: 0; }
+.ui-settings-row:has(.ui-toggle) .ui-settings-control { flex: none; }
 .ui-settings-row + .ui-settings-row { border-top: 1px solid var(--border); }
 .ui-settings-label { font-weight: 500; }
 .ui-settings-desc { margin-top: 2px; color: var(--muted); font-size: var(--text-base); font-weight: 400; }

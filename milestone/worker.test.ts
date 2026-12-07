@@ -197,6 +197,13 @@ test('direct tasks preserve changes without publishing and complete when no chan
   await runJob(pool, job, undefined, true);
   assert.ok(!events.some(([kind]) => kind === 'error'));
   assert.equal(status, 'completed');
+  patch = 'diff --git a/a b/a\n+change';
+  events.length = 0;
+  await runJob(pool, { ...job, issue_number: 42, issue_snapshot: { _eniloo_no_pr: true } }, undefined, true);
+  assert.ok(events.some(([kind, message]) => kind === 'diff' && message === patch));
+  assert.ok(events.some(([kind, message]) => kind === 'progress' && message.includes('no pull request')));
+  assert.ok(!events.some(([kind]) => kind === 'pull_request'));
+  assert.equal(status, 'completed');
 });
 
 test('planning uses the model selected for the run', async () => {

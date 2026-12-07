@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { SidebarProvider, Sidebar, WorkspaceHeader } from './sidebar';
 import { AppSidebar } from './sidebar-data';
-import { getConnection } from '../lib/connections';
+import { ensureConnection } from '../lib/connections';
 import { cookies } from 'next/headers';
 import { RulesSkeleton, RulesView } from './rules-view';
 import { Loops } from './loops';
@@ -44,9 +44,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
       const { appSlug } = config();
       session = await getSession((await cookies()).get('eniloo')?.value);
       if (session?.token && session.userId) {
-        repos = await repositories(session.token);
-        session.selected = await getConnection(session.userId);
         installUrl = githubAppInstallUrl(appSlug);
+        repos = await repositories(session.token);
+        session.selected = await ensureConnection(session, repos);
       }
     } catch (err) { error = err instanceof Error ? err.message : 'Unable to load GitHub.'; }
   }

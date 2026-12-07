@@ -64,13 +64,13 @@ function ExecutionsList({ workspace, workflowFilter, options, runs, queued, stat
           <td><StatusPill tone={tone(state.tone)}>{state.label}</StatusPill></td>
           <td className="ui-num">{when(run.created_at)}</td></tr>; })}/>}
     <p className="ui-footnote">Updates automatically</p>
-    {!workflowFilter && <details id="new-run" className="ui-card exec-new" open={!!options?.error || undefined}><summary>New run</summary>
+    {!workflowFilter && (!options || !!options.error || options.issues.length > 0) && <details id="new-run" className="ui-card exec-new" open={!!options?.error || undefined}><summary>New run</summary>
       {!options ? <p role="status">Loading issues…</p> : options.error ? <Notice tone="danger" role="alert">{options.error}</Notice> : options.issues.length ? <ExecutionForm action="/api/runs" newRun>
         <input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="repository" value={repository.id}/>
         <label htmlFor="issue">Open issue · {repository.name}</label>
         <div className="row"><select id="issue" name="issue" defaultValue="" required><option value="" disabled>Select an issue</option>{options.issues.map(issue => <option key={issue.number} value={issue.number}>#{issue.number} {issue.title}</option>)}</select><Button type="submit" variant="primary">Start run</Button></div>
         <p className="muted">Showing up to the first 100 open items. The worker runs an agent in an offline sandbox, then publishes a branch and opens a pull request.</p>
-      </ExecutionForm> : <p className="muted">No open issues found in the first 100 open items.</p>}
+      </ExecutionForm> : null}
     </details>}
   </Page>;
 }
@@ -227,7 +227,7 @@ export function ExecutionsView() {
       return <Page><PageHeader title="Run unavailable" description="This run could not be found in your connected repository."/></Page>;
     }
     if (cache.status === 'disconnected') return <Page><PageHeader title="Executions" description="Start a run and follow its progress."/>
-      <EmptyState title="No repository connected" action={<Link className="ui-btn ui-btn-primary ui-btn-md" href="/?tab=connectors">Open Connectors</Link>}>Connect a repository to start an execution.</EmptyState></Page>;
+      <EmptyState title="No accessible repositories" action={<Link className="ui-btn ui-btn-primary ui-btn-md" href="/?tab=connectors">Open Connectors</Link>}>Check GitHub App repository access to start an execution.</EmptyState></Page>;
     const state = summary && threadState({ status: summary.status, events: summary.has_pull_request ? [{ kind: 'pull_request' }] : [] });
     return <Page>
       {summary && state && <PageHeader title={summary.title || 'Task'} description={`Run #${summary.id}`} actions={<StatusPill tone={tone(state.tone)}>{state.label}</StatusPill>}/>}

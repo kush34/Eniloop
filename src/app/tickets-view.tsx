@@ -1,6 +1,6 @@
 import { cookies } from 'next/headers';
 import { ButtonLink, Notice, Page, PageHeader } from '../components/ui';
-import { getConnection } from '../lib/connections';
+import { ensureConnection } from '../lib/connections';
 import { getSession, allTickets, repositories, repositoryLabels } from '../lib/github';
 import { Tickets } from './tickets';
 import { getThreadRuns } from '../lib/runs';
@@ -14,13 +14,13 @@ export async function TicketsView({ selectedRepo }: { selectedRepo?: string }) {
       <div><ButtonLink href="/api/auth/login" variant="primary">Sign in with GitHub</ButtonLink></div>
     </Page>;
 
-    const saved = await getConnection(session.userId);
     const repos = await repositories(session.token);
+    const saved = await ensureConnection(session, repos);
     const repo = repos.find(item => selectedRepo ? String(item.id) === selectedRepo : item.id === saved?.id && item.installation === saved?.installation)
       ?? repos.find(item => item.id === saved?.id && item.installation === saved?.installation) ?? repos[0];
     if (!repo) return <Page>
-      <PageHeader title="Tickets" description="Connect a GitHub repository to view and create tickets."/>
-      <div><ButtonLink href="/?tab=connectors" variant="primary">Connect a repository</ButtonLink></div>
+      <PageHeader title="Tickets" description="No accessible GitHub repositories found. Check GitHub App access to view and create tickets."/>
+      <div><ButtonLink href="/?tab=connectors" variant="primary">Open Connectors</ButtonLink></div>
     </Page>;
 
     const allRepositories = !selectedRepo || selectedRepo === 'all';

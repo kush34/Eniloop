@@ -21,7 +21,7 @@ export function ConnectorsView({ error, session, repos, selected, installUrl, ma
       <div className="connector-github-head">
         <div className="connector-id"><IconTile size="lg"><BrandMark slug="github" mono size={22}/></IconTile>
           <div><h2>GitHub {selected && <StatusPill solid tone="success">Connected</StatusPill>}</h2>
-            <p>{signedIn ? `Signed in as ${session.user} · needs contents and pull request write access` : 'Connect a repository to your workspace.'}</p></div></div>
+            <p>{signedIn ? `Signed in as ${session.user} · needs contents and pull request write access` : 'Sign in to use repositories available to the GitHub App.'}</p></div></div>
         <div className="connector-actions">
           {signedIn ? <>
             {manageUrl && <a href={manageUrl} target="_blank" rel="noreferrer">Manage repository access ↗</a>}
@@ -30,12 +30,9 @@ export function ConnectorsView({ error, session, repos, selected, installUrl, ma
             : <ButtonLink variant="primary" href="/api/auth/login">Sign in with GitHub ↗</ButtonLink>}
         </div>
       </div>
-      {signedIn && (repos.length ? <form method="post" action="/api/repository" className="connector-repo">
-        <input type="hidden" name="csrf" value={session.csrf}/>
-        <label htmlFor="repository">Repository</label>
-        <div className="row"><select id="repository" name="repository" defaultValue={selected ? String(selected.id) : ''}><option value="" disabled>Select a repository</option>{repos.map(r => <option key={`${r.installation}-${r.id}`} value={r.id}>{r.name}</option>)}</select><Button type="submit" variant="primary">Connect</Button></div>
-        <span>{selected ? `Active repository: ${selected.name} · change to switch` : 'Choose the repository runs should use.'} · <a href="/?tab=connectors">Refresh repositories</a></span>
-      </form> : installUrl && <Notice>Install the GitHub App and grant access to the repositories you want to connect. Then <a href="/?tab=connectors">refresh repositories</a>.</Notice>)}
+      {signedIn && !error && (repos.length ? <div className="connector-repo">
+        <span>GitHub App access is available for {repos.length} {repos.length === 1 ? 'repository' : 'repositories'}. Choose a repository when starting work. · <a href="/?tab=connectors">Refresh repositories</a></span>
+      </div> : <Notice tone="danger" role="alert">No accessible repositories found. Install the GitHub App or update its repository access, then <a href="/?tab=connectors">refresh repositories</a>.</Notice>)}
     </Card>
     <section><h2 className="ui-section-title">Coming soon</h2>
       <div className="connector-grid">{soon.map(item => <div className="connector-soon" key={item.name}>

@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Button, Card, Page, StatusPill, type Tone } from '../components/ui';
 import { isPullRequestUrl, liveSeconds, runWorking, threadState } from '../lib/threads';
 import type { ExecutionRun as Run } from '../lib/execution-data';
-import { formatRunLogs } from '../lib/run-logs';
+import { formatRunLogs, visibleRunEvents } from '../lib/run-logs';
+import { useDeveloperMode } from './developer-mode';
 import { parseUnifiedDiff } from '../lib/unified-diff';
 import { CopyRunLogs } from './copy-run-logs';
 import type { PullRequestView } from '../lib/github';
@@ -181,13 +182,15 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   pullRequest?: PullRequestView | null;
   onRefresh: () => void; refreshing: boolean; refreshFailed: boolean;
 }) {
+  const developerMode = useDeveloperMode();
+  const visibleEvents = visibleRunEvents(run.events, developerMode);
   const state = threadState(run);
   const live = ['queued', 'inspecting', 'awaiting_approval'].includes(run.status);
   const last = run.events.at(-1);
   const created = new Date(run.created_at);
   const finished = live || !last ? undefined : new Date(last.created_at);
   const now = useNow(runWorking(run.status));
-  const steps = groupSteps(run.events, finished);
+  const steps = groupSteps(visibleEvents, finished);
   const latestStep = steps.at(-1);
   const attempts = [...new Set(steps.map(step => step.events[0].attempt))].map(number => {
     const own = steps.filter(step => step.events[0].attempt === number);
@@ -202,7 +205,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const added = diffs.reduce((sum, file) => sum + file.added, 0), removed = diffs.reduce((sum, file) => sum + file.removed, 0);
   const attempt = run.events.reduce((max, event) => Math.max(max, event.attempt), 1);
   const stoppedAttempts = new Set(run.events.filter(event => event.kind === 'stopped').map(event => event.attempt)).size;
-  const logs = formatRunLogs(run.events);
+  const logs = formatRunLogs(visibleEvents);
   const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : live ? duration(liveSeconds(run, now)) : '—';
   const progressNotes = run.events.filter(event => progressKinds.has(event.kind)).length;
   const meta = [run.issue_number === null ? 'Task' : `Issue #${run.issue_number}`, run.model, `Started ${created.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, finished ? `Took ${took}` : live && `${runWorking(run.status) ? 'Running for' : 'Paused after'} ${took}`].filter(Boolean);
@@ -213,7 +216,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
         <h1>{run.title || 'Task'}</h1>
         <div className="run-meta">{meta.map((item, index) => <span key={index}>{item}</span>)}</div>
       </div>
-      <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!run.events.length}/><Button className="run-icon-btn" onClick={onRefresh} disabled={refreshing} aria-label={refreshing ? 'Refreshing timeline' : 'Refresh timeline'} title={refreshing ? 'Refreshing…' : 'Refresh'}><svg className={refreshing ? 'run-spin' : undefined} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></Button>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md run-view-pr" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
+      <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!visibleEvents.length}/><Button className="run-icon-btn" onClick={onRefresh} disabled={refreshing} aria-label={refreshing ? 'Refreshing timeline' : 'Refresh timeline'} title={refreshing ? 'Refreshing…' : 'Refresh'}><svg className={refreshing ? 'run-spin' : undefined} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></Button>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md run-view-pr" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
     </div>
     <dl className="run-stats">
       <div><dt>Changes</dt><dd>{diffs.length} file{diffs.length === 1 ? '' : 's'} <span className="run-add">+{added}</span> <span className="run-del">−{removed}</span></dd></div>

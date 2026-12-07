@@ -10,6 +10,8 @@ import { ModelPicker } from '../components/model-picker';
 import { useExecutionCache } from './execution-cache';
 import { useHomeCache } from './thread-navigation';
 import { navigateWorkspace } from './workspace-navigation';
+import { usePullRequestPreference } from './pull-request-preference';
+import { parseAgentRequest } from '../lib/agent-request';
 
 type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string };
 
@@ -20,7 +22,7 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   const [model, setModel] = useState(models.includes(defaultModel) ? defaultModel : models[0] ?? '');
   const [pending, setPending] = useState(false);
   const [mode, setMode] = useState('agent');
-  const [publishTask, setPublishTask] = useState(false);
+  const createPullRequest = usePullRequestPreference();
   const [error, setError] = useState('');
   const [switching, setSwitching] = useState<string | null>(null);
   useEffect(() => { if (switching === String(repository.id)) setSwitching(null); }, [repository.id, switching]);
@@ -38,8 +40,10 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   const [value, setValue] = useState(defaultIssue ? `#${defaultIssue}` : '');
   async function submit(prompt: string) {
     if (pending) return;
-    const { number, instructions } = parseRequest(prompt);
     if (mode === 'chat') { if (prompt.trim()) await startChat(prompt.trim()); return; }
+    const { number, instructions, noPr } = parseAgentRequest(prompt);
+    const publishTask = createPullRequest && !noPr;
+    if (!number && !instructions) return;
     if (number && !issues.some(issue => String(issue.number) === number)) {
       setValue(prompt); setError(`#${number} is not an open issue in ${repository.name}. Choose one below, or remove the issue reference to start a task.`); return;
     }
@@ -53,8 +57,9 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     }
     data.set('csrf', csrf); data.set('repository', String(repository.id)); data.set('request_key', request.current.key);
     data.set('return_to', 'home');
+    data.set('publish_task', publishTask ? '1' : '0');
     if (number) data.set('issue', number);
-    else { data.set('task', '1'); if (publishTask) data.set('publish_task', '1'); }
+    else data.set('task', '1');
     data.set('response', 'json');
     data.set('model', model);
     if (instructions) data.set('prompt', instructions);
@@ -84,16 +89,19 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     finally { setPending(false); }
   }
   const chatting = mode === 'chat';
-  const blocked = pending || !!switching || !model || !value.trim() || (!chatting && !!parseRequest(value).number && !issues.length);
+  const parsed = parseAgentRequest(value);
+  const blocked = pending || !!switching || !model || !value.trim() || (!chatting && ((!parsed.number && !parsed.instructions) || (!!parsed.number && !issues.length)));
   return <div className="home-prompt">
+    <div className="composer-mode" role="group" aria-label="Mode">
+      <button type="button" aria-pressed={chatting} disabled={pending || !!switching} onClick={() => setMode('chat')}>Chat</button>
+      <button type="button" aria-pressed={!chatting} disabled={pending || !!switching} onClick={() => setMode('agent')}>Agent</button>
+    </div>
     <div className="composer-box">
       <label htmlFor="home-issue" className="sr-only">Describe a task or chat with the model</label>
       <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={issues} files={files} repository={repository.name} disabled={pending || !!switching} describedBy="issue-help" placeholder="Describe a task, or include #123 to work on an issue"/>
       <p id="issue-help" className="composer-hint">Describe a task or type <b className="hint-issue">#</b> to select an issue · <b className="hint-file">@</b> to mention a file</p>
-      {!chatting && !parseRequest(value).number && <label className="composer-hint"><input type="checkbox" checked={publishTask} onChange={event => setPublishTask(event.target.checked)} disabled={pending || !!switching}/> Create a pull request for changes</label>}
       <div className="composer-bar">
     <div className="composer-selects">
-      <Picker label="Mode" value={mode} disabled={pending || !!switching} onChange={setMode} options={[{ value: 'agent', label: 'Agent' }, { value: 'chat', label: 'Chat' }]}/>
       <Picker label="Repository" value={String(repository.id)} disabled={pending || !!switching} onChange={switchRepository} options={repositories.map(repo => ({ value: String(repo.id), label: repo.name }))}/>
       {models.length ? <ModelPicker className="home-model-picker" models={models.map(name => ({ id: name, name, provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={model} onChange={setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>}
     </div>
@@ -104,14 +112,6 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     {error && <p className="notice" role="alert">{error}</p>}
     {(pending || switching) && <p role="status">{switching ? 'Loading repository…' : 'Starting loop…'}</p>}
   </div>;
-}
-
-// An issue is "#123" anywhere in the text, or a bare number on its own.
-const issueReference = /^\s*(\d+)\s*$|(?:^|\s)#(\d+)(?=\s|$)/;
-export function parseRequest(text: string) {
-  const match = text.match(issueReference);
-  if (!match) return { number: '', instructions: text.trim() };
-  return { number: match[1] ?? match[2], instructions: (text.slice(0, match.index) + ' ' + text.slice(match.index! + match[0].length)).replace(/[ \t]+/g, ' ').trim() };
 }
 
 function Picker({ label, value, options, disabled, onChange }: { label: string; value: string; options: { value: string; label: string }[]; disabled: boolean; onChange: (value: string) => void }) {

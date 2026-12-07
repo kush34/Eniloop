@@ -267,7 +267,7 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
       environment = dependencies;
       if (typeof dependencies === 'string') await event(pool, job, 'progress', dependencies);
       const plans = await pool.query<{ message: string }>("SELECT message FROM run_events WHERE run_id=$1 AND attempt=(SELECT attempts FROM jobs WHERE id=$2) AND kind='plan' ORDER BY id DESC LIMIT 1", [job.run_id, job.id]);
-      const publication = job.issue_snapshot._eniloo_pr_branch ? 'Eniloop updates the existing pull request branch.' : job.issue_snapshot._eniloo_direct_task && !job.issue_snapshot._eniloo_publish_task ? 'Eniloop records the patch without publishing a pull request.' : 'Eniloop publishes changes according to the run settings.';
+      const publication = job.issue_snapshot._eniloo_pr_branch ? 'Eniloop updates the existing pull request branch.' : (job.issue_snapshot._eniloo_no_pr || (job.issue_snapshot._eniloo_direct_task && !job.issue_snapshot._eniloo_publish_task)) ? 'Eniloop records the patch without publishing a pull request.' : 'Eniloop publishes changes according to the run settings.';
       await writeSandboxContext(activeSandbox, dependencies, publication, plans.rows[0]?.message);
       const repositoryId = Number(job.issue_snapshot._eniloo_repository_id);
       const loaded = Number.isSafeInteger(repositoryId) && repositoryId > 0 ? rulesPrompt(await loadRules(pool, repositoryId)) : rulesPrompt([]);
@@ -303,7 +303,7 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
       return;
     }
     await event(pool, job, 'diff', diff);
-    if (job.issue_snapshot._eniloo_direct_task && !job.issue_snapshot._eniloo_publish_task) {
+    if ((job.issue_snapshot._eniloo_no_pr || (job.issue_snapshot._eniloo_direct_task && !job.issue_snapshot._eniloo_publish_task))) {
       await event(pool, job, 'progress', 'Changes are available in the execution activity; no pull request was created.');
       await finish(pool, job, 'completed');
       return;

@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { getConnection } from '../../../lib/connections';
+import { ensureConnection } from '../../../lib/connections';
 import { executionRepository } from '../../../lib/execution-repository';
 import { canReviewRepository, config, getSession, openIssues, pullRequestView, repositories, type Repository } from '../../../lib/github';
 import { getProposals, getRuns, getThreadRun, getThreadRuns } from '../../../lib/runs';
@@ -37,12 +37,12 @@ export async function GET(request: NextRequest) {
     config();
     const session = await getSession(request.cookies.get('eniloo')?.value);
     if (!session?.token || !session.userId) return NextResponse.json<ExecutionResponse>({ status: 'disconnected' }, { headers });
-    const saved = await getConnection(session.userId);
     const params = request.nextUrl.searchParams;
     const id = params.get('run');
     const requestedRepo = params.get('repo');
     if (requestedRepo !== null && (!id || !/^[1-9]\d{0,15}$/.test(requestedRepo))) return NextResponse.json({ error: 'Invalid repository.' }, { status: 400, headers });
     const available = await repositories(session.token);
+    const saved = await ensureConnection(session, available);
     const { repository, connected } = executionRepository(available, saved, requestedRepo);
     if (!repository) return NextResponse.json<ExecutionResponse>({ status: 'disconnected' }, { headers });
     const [runs, detail, options] = await Promise.all([

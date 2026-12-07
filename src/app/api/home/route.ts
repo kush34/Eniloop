@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { getConnection } from '../../../lib/connections';
+import { ensureConnection } from '../../../lib/connections';
 import { config, getSession, issueSummary, openIssues, repositories, repositoryFiles } from '../../../lib/github';
 import type { HomeComposer, HomeDetail, HomeList, HomeResponse } from '../../../lib/home-data';
 import { composerModels } from '../../../lib/models';
@@ -66,10 +66,8 @@ export async function GET(request: NextRequest) {
     config();
     const session = await getSession(request.cookies.get('eniloo')?.value);
     if (!session?.token || !session.userId || !session.csrf) return NextResponse.json<HomeResponse>({ status: 'signed-out' }, { headers });
-    const saved = await getConnection(session.userId);
-    if (!saved) return NextResponse.json<HomeResponse>({ status: 'disconnected' }, { headers });
     const available = await repositories(session.token);
-    const repository = available.find(repo => repo.id === saved.id && repo.installation === saved.installation && repo.name === saved.name);
+    const repository = await ensureConnection(session, available);
     if (!repository) return NextResponse.json<HomeResponse>({ status: 'disconnected' }, { headers });
 
     const params = request.nextUrl.searchParams;

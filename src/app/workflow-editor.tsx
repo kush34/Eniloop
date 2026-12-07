@@ -312,7 +312,7 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
                     {labels?.map(label => <option key={label} value={label}>{label}</option>)}
                   </select>
                 </label>
-                {!historical && <p className="muted">{!repository ? <><Link href="/?tab=connectors">Connect a repository</Link> to select a label.</>
+                {!historical && <p className="muted">{!repository ? <>Check GitHub App access in <Link href="/?tab=connectors">Connectors</Link> to select a label.</>
                   : !labels ? 'Unable to load GitHub labels. Refresh to try again.'
                     : !labels.length ? `No labels found in ${repository.name}.` : `Labels from ${repository.name}`}</p>}
               </>}
@@ -346,7 +346,7 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
               {historical && <Link href={`${loops}&workflow=${saved?.id}`}>Open latest version</Link>}
             </>}
             {panel === 'run' && (!saved || dirty ? <p>Save your changes before starting a run.</p> : issueError ? <p role="alert">Unable to load GitHub issues. Refresh and try again.</p>
-              : !repository ? <p><Link href="/?tab=connectors">Connect a repository</Link> to choose an issue.</p>
+              : !repository ? <p>Check GitHub App access in <Link href="/?tab=connectors">Connectors</Link> to choose an issue.</p>
               : !issues.length && !sources.length ? <p>No open issues or previous executions found in {repository.name}.</p>
               : <form method="post" action="/api/runs">
                 <input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="repository" value={repository.id}/>

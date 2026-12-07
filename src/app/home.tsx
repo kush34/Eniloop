@@ -187,8 +187,8 @@ export function HomeView() {
   const retry = <button className="secondary" type="button" onClick={refresh}>Retry</button>;
   if (!workspace || !list) {
     if (failed) return <Layout panel={<ThreadPanel threads={[]} message="Threads are unavailable."/>}><Intro><p className="notice" role="alert">Unable to load your workspace. Check the server setup and your GitHub access, then try again.</p>{retry}</Intro></Layout>;
-    if (status === 'signed-out') return <Layout panel={<ThreadPanel threads={[]} message="Sign in to see your threads."/>}><Intro><p>Sign in and connect a repository to start a thread.</p><p><a className="button" href="/api/auth/login">Sign in with GitHub ↗</a></p></Intro></Layout>;
-    if (status === 'disconnected') return <Layout panel={<ThreadPanel threads={[]} message="Connect a repository to see threads."/>}><Intro><p>Connect a repository in <Link href="/?tab=connectors">Connectors</Link> to start a thread.</p></Intro></Layout>;
+    if (status === 'signed-out') return <Layout panel={<ThreadPanel threads={[]} message="Sign in to see your threads."/>}><Intro><p>Sign in to start a thread using a repository available to the GitHub App.</p><p><a className="button" href="/api/auth/login">Sign in with GitHub ↗</a></p></Intro></Layout>;
+    if (status === 'disconnected') return <Layout panel={<ThreadPanel threads={[]} message="No accessible repositories found."/>}><Intro><p>No accessible repositories found. Check GitHub App access in <Link href="/?tab=connectors">Connectors</Link> to start a thread.</p></Intro></Layout>;
     return <HomeSkeleton/>;
   }
 
@@ -206,7 +206,7 @@ export function HomeView() {
     <Composer models={options.models} defaultModel={workspace.defaultModel} csrf={workspace.csrf} repository={workspace.repository}
       repositories={workspace.repositories} issues={options.issues.map(item => ({ ...item, runs: counts[item.number] ?? 0 }))}
       files={options.files} defaultIssue={issue}/>
-    {options.issueError ? <p className="notice" role="alert">Unable to load issues. Check repository access and try again.</p> : !options.issues.length && <p className="notice">No open issues found in the first 100 open items of {workspace.repository.name}.</p>}
+    {options.issueError ? <p className="notice" role="alert">Unable to load issues. Check repository access and try again.</p> : null}
   </> : composerError ? <><p className="notice" role="alert">Unable to load the composer.</p>{retry}</> : <p role="status">Loading composer…</p>;
 
   const renderContent = () => {

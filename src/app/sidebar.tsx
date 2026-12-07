@@ -2,10 +2,12 @@
 
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { BrandLogo, Kbd, Segmented, SettingsGroup, SettingsRow } from '../components/ui';
+import { BrandLogo, Kbd, Segmented, SettingsGroup, SettingsRow, Toggle } from '../components/ui';
 import { ExecutionLink, useExecutionCache } from './execution-cache';
 import { useHomeCache } from './thread-navigation';
 import { NotificationSettings } from './completion-notifications';
+import { setDeveloperMode, useDeveloperMode } from './developer-mode';
+import { setPullRequestPreference, usePullRequestPreference } from './pull-request-preference';
 import { SnoozeSettings, useDispositions } from './thread-preferences';
 import { isWorkspaceTab } from '../lib/workspace-tabs';
 import { navigateWorkspace, WorkspaceLink } from './workspace-navigation';
@@ -98,13 +100,6 @@ export function Sidebar({ activeTab: serverTab, user, repository, attention = []
   const { values, now } = useDispositions();
   const liveAttention = activeTab === 'Home' && cache.workspace?.scope === scope ? cache.list?.data.attention ?? attention : attention;
   const count = liveAttention.filter(id => { const state = values[`${scope}:${id}`]; return !(state?.settled === true || (state?.until && state.until > now)); }).length;
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); search(); }
-    }
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  });
   // Search lives in the Home thread list.
   function search() {
     const focus = () => document.querySelector<HTMLInputElement>('.thread-search input')?.focus();
@@ -120,7 +115,7 @@ export function Sidebar({ activeTab: serverTab, user, repository, attention = []
       <WorkspaceLink href="/?tab=home" className="side-logo" aria-label="EniLoop home"><BrandLogo height={16}/><span className="side-wordmark">EniLoop</span></WorkspaceLink>
       <button type="button" className="side-collapse" onClick={() => setMode('collapsed')} aria-label="Collapse sidebar" title="Collapse sidebar"><Icon name="Toggle"/></button>
     </div>
-    <button type="button" className="side-search" onClick={search} aria-label="Search threads"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span><Kbd>⌘K</Kbd></button>
+    <button type="button" className="side-search" onClick={search} aria-label="Search threads"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span></button>
     <nav aria-label="Workspace">{groups.map((group, index) => <div className="side-group-links" key={index}>
       {index === 1 && <div className="side-label">Configure</div>}
       {group.map(name => <TabLink key={name} name={name} activeTab={activeTab}><Icon name={name}/><span>{name}</span>{name === 'Home' && count > 0 && <span className="side-badge" aria-label={`${count} need attention`}>{count}</span>}</TabLink>)}
@@ -134,12 +129,12 @@ export function Sidebar({ activeTab: serverTab, user, repository, attention = []
 }
 export function WorkspaceHeader({ activeTab, detail }: { activeTab: string; detail?: string }) {
   const { mode, setMode } = useContext(SidebarContext);
-  const next = modes[(modes.indexOf(mode) + 1) % modes.length];
-  const label = `Sidebar: ${mode}. Switch to ${next} (Ctrl+B)`;
-  return <><header><button type="button" className="sidebar-toggle" onClick={() => setMode(next)} aria-label={label} title={label} aria-controls="main-sidebar"><Icon name="Toggle"/></button><WorkspaceLink href="/?tab=home" className="crumb-root">EniLoop</WorkspaceLink><span className="crumb">/</span>{detail ? <><ExecutionLink href="/?tab=executions" className="crumb-link">{activeTab}</ExecutionLink><span className="crumb">/</span><span className="crumb-current">{detail}</span></> : <span className="crumb-current">{activeTab}</span>}</header><Navigation activeTab={activeTab} mobile/></>;
+  return <><header>{mode !== 'full' && <button type="button" className="sidebar-toggle" onClick={() => setMode('full')} aria-label="Open sidebar" title="Open sidebar" aria-controls="main-sidebar"><Icon name="Toggle"/></button>}<WorkspaceLink href="/?tab=home" className="crumb-root">EniLoop</WorkspaceLink><span className="crumb">/</span>{detail ? <><ExecutionLink href="/?tab=executions" className="crumb-link">{activeTab}</ExecutionLink><span className="crumb">/</span><span className="crumb-current">{detail}</span></> : <span className="crumb-current">{activeTab}</span>}</header><Navigation activeTab={activeTab} mobile/></>;
 }
 export function SidebarSettings() {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);
+  const developerMode = useDeveloperMode();
+  const createPullRequest = usePullRequestPreference();
   const modeLabels: Record<Mode, string> = { full: 'Full', collapsed: 'Collapsed', hidden: 'Hidden', hover: 'On hover' };
   const themes: { id: Theme; label: string }[] = [{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'System' }];
   return <div className="settings-page">
@@ -152,8 +147,14 @@ export function SidebarSettings() {
         <Segmented label="Main sidebar" value={mode} onChange={setMode} items={modes.map(id => ({ id, label: modeLabels[id] }))}/>
       </SettingsRow>
     </SettingsGroup>
+    <SettingsGroup title="Agent runs">
+      <SettingsRow label="Create pull requests for changes" description="Add @nopr to skip for a run." htmlFor="create-pull-request"><Toggle id="create-pull-request" label="Create pull requests for changes" checked={createPullRequest} onChange={event => setPullRequestPreference(event.target.checked)}/></SettingsRow>
+    </SettingsGroup>
     <SnoozeSettings/>
     <NotificationSettings/>
+    <SettingsGroup title="Developer">
+      <SettingsRow label="Developer mode" description="Show agent debug records in execution timelines and copied logs." htmlFor="developer-mode"><Toggle id="developer-mode" label="Developer mode" checked={developerMode} onChange={event => setDeveloperMode(event.target.checked)}/></SettingsRow>
+    </SettingsGroup>
     <p className="settings-credit">Composer, model picker, streaming response and toast by <a href="https://www.rareui.com/" target="_blank" rel="noreferrer">Rare UI</a>.</p>
     <p className="sidebar-narrow-note">Sidebar views are available on screens wider than 700px. On this screen, navigation stays at the top.</p>
   </div>;

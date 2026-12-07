@@ -218,11 +218,18 @@ header .crumb-current { color: var(--text); }
 .attention-threads::before { content: "Needs attention"; display: block; padding: 4px 14px 8px; color: var(--faint); font-size: var(--text-xs); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 
 /* Home: composer */
-.home-compose { max-width: 720px; gap: 0; }
+.home-main { position: relative; }
+.home-compose { max-width: 720px; gap: 0; padding-top: 70px; }
 .home-compose h1 { margin: 0; font-size: var(--text-3xl); font-weight: 600; }
 .home-lede { margin: 8px 0 20px; color: var(--muted); }
 .home-prompt { width: 100%; }
 .composer-box { border: 1px solid var(--border-strong); border-radius: var(--radius-xl); background: var(--surface); }
+.composer-mode { position: absolute; top: 16px; left: 50%; z-index: 1; display: flex; width: min(240px, calc(100% - 48px)); margin: 0; padding: 3px; transform: translateX(-50%); border-radius: 999px; background: var(--surface); }
+.composer-mode button { flex: 1; min-width: 0; height: 38px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--text-body); font: inherit; cursor: pointer; }
+.composer-mode button:hover { background: var(--surface-2); color: var(--text); }
+.composer-mode button[aria-pressed="true"] { background: var(--surface-3); color: var(--text-strong); }
+.composer-mode button:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
+.composer-mode button:disabled { opacity: .5; cursor: default; }
 .composer-field { position: relative; }
 .composer-field textarea, .composer-mirror { display: block; width: 100%; margin: 0; padding: 16px 16px 8px; border: 0; font: inherit; font-size: var(--text-md); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; letter-spacing: normal; }
 .composer-field textarea { position: relative; min-height: 72px; resize: none; background: none; border-radius: var(--radius-xl) var(--radius-xl) 0 0; outline: none; color: var(--text); }
@@ -313,7 +320,6 @@ aside#main-sidebar { display: flex; flex-direction: column; gap: 2px; width: 232
 .side-search { justify-content: flex-start; gap: 10px; height: 34px; margin-bottom: 10px; padding: 0 10px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--muted); font-weight: 400; }
 .side-search:hover { background: var(--surface-3); color: var(--text); }
 .side-search span:nth-child(2) { flex: 1; text-align: left; }
-.side-search .ui-kbd { color: var(--muted); }
 #main-sidebar nav, .side-group-links { display: flex; flex-direction: column; gap: 2px; }
 #main-sidebar nav a { height: 34px; padding: 0 10px; gap: 10px; }
 #main-sidebar nav a span:not(.side-badge) { flex: 1; }
@@ -334,7 +340,7 @@ aside#main-sidebar { display: flex; flex-direction: column; gap: 2px; width: 232
 .side-user-text small { color: var(--faint); font-size: var(--text-xs); }
 .sidebar-collapsed aside#main-sidebar { width: var(--rail-width); padding: 14px 11px; align-items: center; }
 .sidebar-collapsed .side-brand { flex-direction: column; gap: 10px; padding: 4px 0 12px; }
-.sidebar-collapsed :is(.side-wordmark, .side-label, .side-collapse, .side-search span, .side-search .ui-kbd, .side-repo, .side-user-text, #main-sidebar nav a span, .side-badge) { display: none; }
+.sidebar-collapsed :is(.side-wordmark, .side-label, .side-collapse, .side-search span, .side-repo, .side-user-text, #main-sidebar nav a span, .side-badge) { display: none; }
 .sidebar-collapsed .side-search { width: 40px; padding: 0; justify-content: center; }
 .sidebar-collapsed #main-sidebar nav a { justify-content: center; width: 40px; padding: 0; }
 .sidebar-collapsed .side-user { padding: 4px; }

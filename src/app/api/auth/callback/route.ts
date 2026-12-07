@@ -18,7 +18,8 @@ export async function GET(request: NextRequest) {
     const refreshExpires = data.refresh_token && data.refresh_token_expires_in ? Date.now() + data.refresh_token_expires_in * 1000 : undefined;
     stage = 'Repository connection setup';
     const saved = await getConnection(String(user.id));
-    const accessible = saved && (await repositories(data.access_token)).find(repo => repo.id === saved.id && repo.installation === saved.installation);
+    const available = await repositories(data.access_token);
+    const accessible = available.find(repo => repo.id === saved?.id && repo.installation === saved?.installation) ?? available[0];
     if (accessible) await saveConnection(String(user.id), user.login, accessible, data.access_token, expires);
     await putSession(id, { token: data.access_token, refreshToken: refreshExpires ? data.refresh_token : undefined, refreshExpires, user: user.login, userId: String(user.id), csrf: random(), expires });
     const result = NextResponse.redirect(new URL(accessible ? '/' : '/?tab=connectors', origin));

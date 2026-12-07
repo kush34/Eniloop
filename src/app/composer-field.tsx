@@ -41,7 +41,7 @@ export function ComposerField({ value, onChange, onSubmit, issues, files = [], r
   // "#12" or "@src/ap" typed at the caret opens the issue or file list.
   const query = /(?:^|\s)([#@])([\w./-]*)$/.exec(value.slice(0, caret));
   const term = query?.[2].toLowerCase() ?? '';
-  const options: { insert: string; label: ReactNode }[] = !query ? []
+  const options: { insert: string; label: ReactNode }[] = !query || (query[1] === '@' && term === 'nopr') ? []
     : query[1] === '#' ? issues.filter(issue => `${issue.number} ${issue.title}`.toLowerCase().includes(term)).slice(0, 6).map(issue => ({ insert: `#${issue.number}`, label: <><b>#{issue.number}</b> {issue.title}</> }))
       : files.filter(path => path.toLowerCase().includes(term)).sort((a, b) => Number(!a.toLowerCase().split('/').pop()!.startsWith(term)) - Number(!b.toLowerCase().split('/').pop()!.startsWith(term)) || a.length - b.length).slice(0, 8).map(path => ({ insert: `@${path}`, label: <><b>@</b>{path}</> }));
   function choose(option: { insert: string }) {

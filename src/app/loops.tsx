@@ -1,8 +1,8 @@
 import Link from 'next/link';
 import { cookies } from 'next/headers';
-import { config, getSession, openIssues, random, repositoryLabels, verifyRepository } from '../lib/github';
+import { config, getSession, openIssues, random, repositoryLabels, repositories } from '../lib/github';
 import { workflowRunSources } from '../lib/runs';
-import { getConnection } from '../lib/connections';
+import { ensureConnection } from '../lib/connections';
 import { getWorkflow, listWorkflows, workflowId, workflowVersion } from '../lib/workflows';
 import { WorkflowEditor, WorkflowList } from './workflow-views';
 import type { Issue, Repository } from '../lib/github';
@@ -37,8 +37,7 @@ export async function Loops({ id, version }: { id?: string; version?: string }) 
   const historical = !!workflow && workflows.find(item => item.id === id)?.version !== workflow.version;
   let repository: Repository | undefined, issueError = false;
   try {
-    const saved = await getConnection(session.userId);
-    if (saved) repository = await verifyRepository(saved, session.token);
+    repository = await ensureConnection(session, await repositories(session.token));
   } catch { issueError = true; }
 
   let issues: Issue[] = [], labels: string[] | undefined;
