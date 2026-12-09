@@ -1,7 +1,24 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import pg from 'pg';
-import { createIssue, equal, feedbackPullHead, getSession, githubAppInstallUrl, openIssues, openTickets, allTickets, putSession, deleteSession, repositoryLabels, reviewFeedback, pullRequestView } from './github.ts';
+import { createIssue, displayedRepositories, equal, feedbackPullHead, getSession, githubAppInstallUrl, openIssues, openTickets, allTickets, putSession, deleteSession, repositoryLabels, reviewFeedback, pullRequestView } from './github.ts';
+
+test('displayed repositories are cached per token and refresh fetches again', async t => {
+  let lookups = 0;
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const path = new URL(input).pathname;
+    if (path === '/user/installations') { lookups++; return Response.json({ installations: [{ id: 4 }] }); }
+    assert.equal(path, '/user/installations/4/repositories');
+    return Response.json({ repositories: [{ id: lookups, full_name: `example/repo${lookups}` }] });
+  });
+  const first = await displayedRepositories('display-cache-token');
+  assert.deepEqual(await displayedRepositories('display-cache-token'), first);
+  assert.equal(lookups, 1);
+  assert.notDeepEqual(await displayedRepositories('other-display-cache-token'), first);
+  assert.equal(lookups, 2);
+  assert.notDeepEqual(await displayedRepositories('display-cache-token', true), first);
+  assert.equal(lookups, 3);
+});
 
 test('GitHub App slugs and links produce the same installation URL', () => {
   const install = 'https://github.com/apps/eniloo-dev/installations/new';

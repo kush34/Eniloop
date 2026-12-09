@@ -106,3 +106,21 @@ export function errorMessage(error: unknown): string {
   const message = errorField(error, 'message');
   return typeof message === 'string' ? message : '';
 }
+
+// Upper bound on a collected patch. Binary or generated files can blow a diff up without limit.
+export const MAX_PATCH_BYTES = 2_000_000;
+
+/** Stages the checkout and returns its patch against `baseSha`, failing with the actual size when it exceeds the limit. */
+export async function collectPatch(sandbox: CommandSandbox & FileSandbox, cwd: string, baseSha: string, timeoutMs: number): Promise<string> {
+  const { stdout } = await sandbox.commands.run(
+    `git add -A && git -c core.pager=cat diff --no-ext-diff --cached --binary ${baseSha} > /tmp/eniloo.patch && wc -c < /tmp/eniloo.patch`,
+    { cwd, timeoutMs }
+  );
+  const reported = Number.parseInt(String(stdout ?? '').trim(), 10);
+  const tooLarge = (bytes: number) => new Error(`The change is ${bytes} bytes as a patch; the limit is ${MAX_PATCH_BYTES}. Remove generated, binary or vendored files and keep the change smaller.`);
+  if (reported > MAX_PATCH_BYTES) throw tooLarge(reported);
+  const patch = await sandbox.files.read('/tmp/eniloo.patch');
+  const bytes = Buffer.byteLength(patch);
+  if (bytes > MAX_PATCH_BYTES) throw tooLarge(bytes);
+  return patch;
+}

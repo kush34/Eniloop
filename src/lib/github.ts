@@ -91,6 +91,15 @@ export async function repositories(token: string) {
   return repos;
 }
 
+const recentRepositories = recentResults<Repository[]>();
+
+/** Cache repository discovery for display; callers that verify access use repositories directly. */
+export function displayedRepositories(token: string, refresh = false) {
+  const key = sessionKey(token);
+  if (refresh) recentRepositories.invalidate(key);
+  return recentRepositories(key, () => repositories(token));
+}
+
 export async function verifyRepository(saved: Repository, token: string) {
   return (await repositories(token)).find(repo => repo.id === saved.id && repo.installation === saved.installation && repo.name === saved.name);
 }

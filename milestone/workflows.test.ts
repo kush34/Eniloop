@@ -36,6 +36,14 @@ test('workflow saves agent diagnostics after its deadline while honoring lost le
   assert.deepEqual(events, ['agent_trace:timeout details', 'agent_diagnostic:timeout']);
 });
 
+test('workflow logger passes a diff over 16000 characters through unchanged', async () => {
+  const events: string[] = [];
+  const log = workflowLogger(async (kind, message) => { events.push(`${kind}:${message}`); }, async () => {}, () => false);
+  const patch = 'diff --git a/a b/a\n' + '+line\n'.repeat(20000);
+  await log('diff', patch);
+  assert.deepEqual(events, [`diff:${patch}`]);
+});
+
 test('validates reachability, branches, and cycles', () => {
   assert.deepEqual(validateWorkflow(workflow), []);
   assert.ok(validateWorkflow({ ...workflow, edges: [workflow.edges[0]] }).some(e => e.includes('reachable')));

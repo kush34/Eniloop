@@ -192,6 +192,10 @@ test('direct tasks preserve changes without publishing and complete when no chan
   assert.ok(events.some(([kind, message]) => kind === 'diff' && message === patch));
   assert.ok(events.some(([kind, message]) => kind === 'progress' && message.includes('no pull request')));
   assert.ok(!events.some(([kind]) => kind === 'pull_request'));
+  patch = 'diff --git a/a b/a\n' + '+line\n'.repeat(20000);
+  events.length = 0;
+  await runJob(pool, job, undefined, true);
+  assert.ok(events.some(([kind, message]) => kind === 'diff' && message === patch), 'a patch over 16000 characters is stored whole');
   patch = '';
   events.length = 0;
   await runJob(pool, job, undefined, true);

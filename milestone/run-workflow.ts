@@ -8,7 +8,7 @@ import { captureProposal } from './proposals.ts';
 import { loadRules, rulesPrompt } from './rules.ts';
 import { autoMergeIssueMatches, enableAutoMerge, publish } from './publish.ts';
 import { executeWorkflow, outputExcerpt, replayRegression } from './workflow-runner.ts';
-import { dig, errorField, errorMessage, type CommandSandbox, type Job, type Pool, type Sandbox } from './shared.ts';
+import { collectPatch, dig, errorField, errorMessage, type CommandSandbox, type Job, type Pool, type Sandbox } from './shared.ts';
 import { validateWorkflow } from './workflows.ts';
 
 export type RunState = { sandbox: Sandbox | null; lost: boolean };
@@ -82,12 +82,8 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
 
   async function snapshot(): Promise<string> {
     if (!workspace) return checkpoint?.patch ?? '';
-    await workspace.commands.run(
-      `git add -A && git -c core.pager=cat diff --no-ext-diff --cached --binary ${job.base_sha} > /tmp/eniloo.patch && test "$(wc -c < /tmp/eniloo.patch)" -le 16000`,
-      { cwd: WORKSPACE, timeoutMs: Math.min(30000, remaining()) }
-    );
-    const patch = await workspace.files.read('/tmp/eniloo.patch');
-    if (Buffer.byteLength(patch) > 16000 || patch.includes('\0')) throw new Error('Invalid or oversized workflow patch.');
+    const patch = await collectPatch(workspace, WORKSPACE, job.base_sha, Math.min(30000, remaining()));
+    if (patch.includes('\0')) throw new Error('Invalid workflow patch.');
     return patch;
   }
 

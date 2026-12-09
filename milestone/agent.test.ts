@@ -257,7 +257,7 @@ test('agent retries a truncated turn before processing tool calls', async () => 
   let commands = 0;
   const sandbox: CommandSandbox = { commands: { run: async () => { commands++; return { exitCode: 0, stdout: 'passed' }; } } };
   assert.equal(await runAgent(client, sandbox, {}), 'Done.');
-  assert.deepEqual(limits, [32000, 64000, 32000]);
+  assert.deepEqual(limits, [32000, 250000, 32000]);
   assert.equal(commands, 1);
 });
 
@@ -267,8 +267,8 @@ test('agent reports the completion limit when the retry is also truncated', asyn
     limits.push(request.max_completion_tokens);
     return { choices: [{ finish_reason: 'length' }] };
   } };
-  await assert.rejects(runAgent(client, idle, {}), /64000-token completion limit/);
-  assert.deepEqual(limits, [32000, 64000]);
+  await assert.rejects(runAgent(client, idle, {}), /250000-token completion limit/);
+  assert.deepEqual(limits, [32000, 250000]);
 });
 
 test('agent shortens prior tool output and retries when the model context fills', async () => {
@@ -315,11 +315,11 @@ test('agent does not repeatedly retry a completion limit the model rejected', as
   const limits: (number | undefined)[] = [];
   const client = { chatCompletions: async (request: ChatRequest): Promise<ChatReply> => {
     limits.push(request.max_completion_tokens);
-    if (request.max_completion_tokens === 64000) throw new Error('max_completion_tokens exceeds maximum output tokens');
+    if (request.max_completion_tokens === 250000) throw new Error('max_completion_tokens exceeds maximum output tokens');
     return { choices: [{ finish_reason: 'length' }] };
   } };
-  await assert.rejects(runAgent(client, idle, {}), /32000-token completion limit/);
-  assert.deepEqual(limits, [32000, 64000, 32000]);
+  await assert.rejects(runAgent(client, idle, {}), /125000-token completion limit/);
+  assert.deepEqual(limits, [32000, 250000, 125000]);
 });
 
 test('agent uses the model selected for the run', async () => {
@@ -359,4 +359,36 @@ test('requester instructions sent with an issue reach the agent', async () => {
   assert.doesNotMatch(text(sent[0][0]), /_eniloo_prompt/);
   assert.match(text(sent[1][0]), /issue\._eniloo_prompt/);
   assert.match(text(sent[1][1]), /Add unit tests for the parser\./);
+});
+
+test('an old-format checkpoint resumes with the identical transcript and still shortens long tool output', async () => {
+  const call = (id: string, command: string) => ({ id, type: 'function' as const, function: { name: 'shell', arguments: JSON.stringify({ command, description: 'Inspect' }) } });
+  const messages: ChatMessage[] = [
+    { role: 'system', content: 'Saved instructions' },
+    { role: 'user', content: '{"issue":{}}' },
+    { role: 'assistant', content: 'Looking around first.', tool_calls: [call('a', 'ls')] },
+    { role: 'tool', tool_call_id: 'a', content: 'x'.repeat(500) },
+    { role: 'assistant', content: null, tool_calls: [call('b', 'pwd')] },
+    { role: 'tool', tool_call_id: 'b', content: 'Exit code: 0\n/work' }
+  ];
+  const seen: ChatMessage[][] = [];
+  const client = { chatCompletions: async ({ messages: sent }: ChatRequest) => {
+    seen.push(JSON.parse(JSON.stringify(sent)));
+    if (seen.length === 1) throw new Error('maximum context length exceeded');
+    return stop('Done');
+  } };
+  const checkpoint = { model: 'test/code-model', turn: 2, messages, maxCompletionTokens: 32000 };
+  assert.equal(await runAgent(client, idle, {}, undefined, undefined, undefined, [], '', { deadline: Date.now() + 240000, checkpoint }), 'Done');
+  assert.deepEqual(seen[0], messages);
+  assert.equal(seen[1][3].content, `${'x'.repeat(200)}\n[Earlier output shortened to fit the model context.]`);
+  assert.equal(seen[1].length, messages.length);
+});
+
+test('a shell call without a description still runs', async () => {
+  let calls = 0;
+  const client = { chatCompletions: async () => ++calls === 1 ? shell('{"command":"ls"}') : stop('Done') };
+  const sandbox: CommandSandbox = { commands: { run: async () => ({ exitCode: 0, stdout: 'ok' }) } };
+  const events: string[] = [];
+  assert.equal(await runAgent(client, sandbox, {}, message => events.push(message)), 'Done');
+  assert.ok(events.includes('Running a sandbox command.'));
 });

@@ -15,7 +15,7 @@ import { connectedInstallationToken } from './github-app.ts';
 import { processOneGithubDelivery } from './github-events.ts';
 import { loadRules, rulesPrompt } from './rules.ts';
 import { claimReplay, processReplay } from './proposal-replay-worker.ts';
-import { CLAIM_GATE, dig, errorField, errorMessage, type AgentContinuation, type CommandSandbox, type Db, type HttpFetch, type IssueSnapshot, type Job, type Pool } from './shared.ts';
+import { CLAIM_GATE, collectPatch, dig, errorField, errorMessage, type AgentContinuation, type CommandSandbox, type Db, type HttpFetch, type IssueSnapshot, type Job, type Pool } from './shared.ts';
 
 export type TreeItem = { type?: string; path: string; sha?: string; size?: number };
 type TreeFile = { type: 'blob'; path: string; sha: string; size: number };
@@ -98,7 +98,7 @@ async function event(client: Db, job: LeaseJob, kind: string, message: string): 
   // Fence stale workers after a lease expires; their output must not overwrite a later attempt.
   const result = await client.query(`INSERT INTO run_events (run_id, attempt, kind, message)
     SELECT run_id, attempts, $3, $4 FROM jobs WHERE id=$1 AND lease_token=$2 AND lease_until > now()`,
-  [job.id, job.lease_token, kind, kind === 'agent_trace' ? message : message.slice(0, 16000)]);
+  [job.id, job.lease_token, kind, kind === 'agent_trace' || kind === 'diff' ? message : message.slice(0, 16000)]);
   if (!result.rowCount) throw new Error('Job lease lost.');
 }
 
@@ -295,8 +295,7 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
     }
     await beforeMutation();
     await event(pool, job, 'agent', summary);
-    await sandbox.commands.run('git add -A && git -c core.pager=cat diff --no-ext-diff --cached --binary ' + job.base_sha + ' > /tmp/eniloo.patch && test "$(wc -c < /tmp/eniloo.patch)" -le 16000', { cwd: WORKSPACE, timeoutMs: 30000 });
-    const diff = await sandbox.files.read('/tmp/eniloo.patch');
+    const diff = await collectPatch(sandbox, WORKSPACE, job.base_sha, 30000);
     if (!diff.trim()) {
       if (!job.issue_snapshot._eniloo_comment_url && !job.issue_snapshot._eniloo_direct_task) throw new Error('The agent produced no changes.');
       await finish(pool, job, 'completed');

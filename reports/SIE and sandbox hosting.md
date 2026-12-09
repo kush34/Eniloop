@@ -1,6 +1,6 @@
 # Run SIE and sandboxes on your infrastructure
 
-**Both SIE and E2B offer self-hosted Docker-based deployments** that can avoid their hosted per-use charges. SIE serves inference models; E2B provides isolated environments in which the worker runs agent commands. In this project the worker implements the agent loop between them. Self-hosting shifts costs to hardware, electricity, storage, and operations, and neither component has yet been deployed locally or tested together here.
+**Both SIE and E2B offer self-hosted Docker-based deployments** that can avoid their hosted per-use charges. SIE serves inference models; E2B provides isolated environments in which the worker runs agent commands. In this project the worker runs the OpenAI Agents SDK loop between them, with SIE as the model backend. Self-hosting shifts costs to hardware, electricity, storage, and operations, and neither component has yet been deployed locally or tested together here.
 
 ## SIE serves models; the worker drives the agent
 

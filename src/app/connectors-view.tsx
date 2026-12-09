@@ -1,5 +1,7 @@
 import { BrandMark, Button, ButtonLink, Card, IconTile, Notice, Page, PageHeader, StatusPill, Tag } from '../components/ui';
-import type { Repository, Session } from '../lib/github';
+import { cookies } from 'next/headers';
+import { ensureConnection } from '../lib/connections';
+import { config, displayedRepositories, getSession, githubAppInstallUrl, type Repository, type Session } from '../lib/github';
 
 // Logos live in public/connectors/<slug>.svg; mono ones are drawn in the text color so they work on any theme.
 const soon: { name: string; text: string; mono?: boolean }[] = [
@@ -12,7 +14,27 @@ const soon: { name: string; text: string; mono?: boolean }[] = [
   { name: 'Sentry', text: 'Start runs from new errors', mono: true },
 ];
 
-export function ConnectorsView({ error, session, repos, selected, installUrl, manageUrl }: { error?: string; session: Session | null; repos: Repository[]; selected?: Repository; installUrl?: string; manageUrl?: string }) {
+export async function ConnectorsView({ refresh = false }: { refresh?: boolean }) {
+  let error: string | undefined, installUrl: string | undefined, repos: Repository[] = [], session: Session | null = null;
+  try {
+    const { appSlug } = config();
+    session = await getSession((await cookies()).get('eniloo')?.value);
+    if (session?.token && session.userId) {
+      installUrl = githubAppInstallUrl(appSlug);
+      repos = await displayedRepositories(session.token, refresh);
+      session.selected = await ensureConnection(session, repos);
+    }
+  } catch (err) { error = err instanceof Error ? err.message : 'Unable to load GitHub.'; }
+  const saved = session?.selected;
+  const selected = saved && repos.find(r => r.id === saved.id && r.installation === saved.installation && r.name === saved.name);
+  return <ConnectorsContent error={error} session={session} repos={repos} selected={selected || undefined} installUrl={installUrl} manageUrl={(selected ?? repos[0])?.manageUrl}/>;
+}
+
+export function ConnectorsLoading() {
+  return <ConnectorsContent session={null} repos={[]} loading/>;
+}
+
+function ConnectorsContent({ error, session, repos, selected, installUrl, manageUrl, loading = false }: { error?: string; session: Session | null; repos: Repository[]; selected?: Repository; installUrl?: string; manageUrl?: string; loading?: boolean }) {
   const signedIn = !!session?.token;
   return <Page>
     <PageHeader title="Connectors" description="Bring tickets, code and review feedback into the same loop."/>
@@ -21,9 +43,9 @@ export function ConnectorsView({ error, session, repos, selected, installUrl, ma
       <div className="connector-github-head">
         <div className="connector-id"><IconTile size="lg"><BrandMark slug="github" mono size={22}/></IconTile>
           <div><h2>GitHub {selected && <StatusPill solid tone="success">Connected</StatusPill>}</h2>
-            <p>{signedIn ? `Signed in as ${session.user} · needs contents and pull request write access` : 'Sign in to use repositories available to the GitHub App.'}</p></div></div>
+            <p>{loading ? 'Loading GitHub connection…' : signedIn ? `Signed in as ${session.user} · needs contents and pull request write access` : 'Sign in to use repositories available to the GitHub App.'}</p></div></div>
         <div className="connector-actions">
-          {signedIn ? <>
+          {loading ? null : signedIn ? <>
             {manageUrl && <a href={manageUrl} target="_blank" rel="noreferrer">Manage repository access ↗</a>}
             {installUrl && <ButtonLink variant={repos.length ? 'secondary' : 'primary'} href={installUrl} external>Install GitHub App ↗</ButtonLink>}
             <form method="post" action="/api/auth/logout"><input type="hidden" name="csrf" value={session.csrf}/><Button type="submit">Sign out</Button></form></>
@@ -31,8 +53,8 @@ export function ConnectorsView({ error, session, repos, selected, installUrl, ma
         </div>
       </div>
       {signedIn && !error && (repos.length ? <div className="connector-repo">
-        <span>GitHub App access is available for {repos.length} {repos.length === 1 ? 'repository' : 'repositories'}. Choose a repository when starting work. · <a href="/?tab=connectors">Refresh repositories</a></span>
-      </div> : <Notice tone="danger" role="alert">No accessible repositories found. Install the GitHub App or update its repository access, then <a href="/?tab=connectors">refresh repositories</a>.</Notice>)}
+        <span>GitHub App access is available for {repos.length} {repos.length === 1 ? 'repository' : 'repositories'}. Choose a repository when starting work. · <a href="/?tab=connectors&refresh=1">Refresh repositories</a></span>
+      </div> : <Notice tone="danger" role="alert">No accessible repositories found. Install the GitHub App or update its repository access, then <a href="/?tab=connectors&refresh=1">refresh repositories</a>.</Notice>)}
     </Card>
     <section><h2 className="ui-section-title">Coming soon</h2>
       <div className="connector-grid">{soon.map(item => <div className="connector-soon" key={item.name}>
