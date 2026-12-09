@@ -1,0 +1,15 @@
+# Optional standalone WhatsApp service. Run with:
+# docker compose -f docker-compose.whatsapp.yml up --build whatsapp
+# DATABASE_URL must point to the same PostgreSQL database used by EniLoop.
+services:
+  whatsapp:
+    build:
+      context: .
+      dockerfile: Dockerfile.whatsapp
+    env_file:
+      - .env.local
+    environment:
+      DATABASE_URL: ${WHATSAPP_DATABASE_URL:-postgresql://eniloop:eniloop@host.docker.internal:55432/eniloop}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped

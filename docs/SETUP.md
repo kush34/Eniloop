@@ -18,6 +18,7 @@ The Next.js app in `src/` provides a GitHub App sign-in and a persisted reposito
    SIE_API_KEY=
    SIE_MODEL=Qwen/Qwen3-Reranker-0.6B
    SIE_CODE_MODEL=Qwen/Qwen3.5-4B
+   WHATSAPP_ENABLED=true
    ```
 
 3. For `npm run dev`, install and start Docker. The command starts a local PostgreSQL container on `127.0.0.1:55432`, initializes a new database from `milestone/schema.sql`, and uses it instead of `DATABASE_URL`. Its data persists in the Compose volume, and the database remains running after the app stops. Set `POSTGRES_PASSWORD` before the first start to change the default password (`eniloo`). For other environments, create a dedicated PostgreSQL database and apply `milestone/schema.sql` with `psql "$DATABASE_URL" -f milestone/schema.sql`. For an existing milestone database, apply the `CREATE TABLE repository_connections` and `CREATE TABLE auth_sessions` statements if those tables do not already exist. Generate the encryption key with `openssl rand -hex 32`, and keep the same secret key for the app and worker. Losing it makes stored credentials unreadable.
@@ -93,6 +94,34 @@ A connected repository maintainer can write `@eniloo-dev update the README heade
 Use `@eniloo-dev #workflow-name` to run a saved workflow on the issue or PR. The tag is the workflow name in lowercase with spaces and punctuation replaced by hyphens and must match exactly one connected workflow. The workflow keeps its configured checks, approval steps, and publishing behavior. Automatic merge applies only to PRs the workflow creates.
 
 For other integrations, select **When an integration sends a task**. A trusted adapter can POST to `/api/webhooks/tasks` with `X-Eniloo-Signature-256: sha256=...`, the HMAC-SHA256 of the exact request body using `TASK_WEBHOOK_SECRET`. The JSON body is `{"owner":"GITHUB_NUMERIC_USER_ID","workflow":"WORKFLOW_UUID","version":1,"source":"whatsapp","event_id":"PROVIDER_EVENT_ID","title":"Fix login","body":"Task details"}`. Use the latest saved version and a stable event ID for retries. The adapter must authenticate and authorize senders before forwarding a task; this endpoint trusts the shared secret and does not implement a WhatsApp connection. It returns a run ID. Never expose the secret to end users.
+
+### Personal WhatsApp connector
+
+Set `WHATSAPP_ENABLED=true` in the app and WhatsApp service environment, and apply `milestone/migrate-whatsapp.sql` to an existing database. Fresh databases receive the WhatsApp tables from `milestone/schema.sql`. Open **Connectors** and use **Link WhatsApp** to show a Baileys QR code, then scan it from WhatsApp on the phone that should control EniLoop.
+
+The WhatsApp service requires `DATABASE_URL`, `CREDENTIAL_ENCRYPTION_KEY`, `SIE_BASE_URL`, `SIE_CODE_MODEL`, and `WHATSAPP_ENABLED=true` in its environment. It is independent of the coding worker and can run from the repository root with:
+
+```powershell
+npm run whatsapp --prefix milestone
+```
+
+Use the optional Compose file with `docker compose -f docker-compose.whatsapp.yml up --build whatsapp` only if Docker is desired. Existing `npm run dev`, `npm start`, `docker-compose.yml`, and worker startup do not require WhatsApp to run.
+
+The connector stores the linked account and Baileys session state encrypted with `CREDENTIAL_ENCRYPTION_KEY`. Inbound messages are accepted only from the linked sender JID.
+
+The MVP supports:
+
+- QR connection and disconnection.
+- Ordinary conversational replies through the existing SIE chat service.
+- Natural-language direct-task creation for clear development requests.
+- Immediate enqueueing; the separate coding worker executes the job.
+- Accepted, completed, and failed run notifications.
+
+Ambiguous requests receive a clarification question and do not enqueue a run. Greetings and general questions remain conversational.
+
+Inbox and outbox work uses PostgreSQL claims and recoverable leases so multiple service instances do not process or send a queued item concurrently. Retries are bounded, replies have stable deduplication keys, and unauthorized senders are recorded as failed inbox items. The service reconnects with a bounded backoff and closes account sockets during disconnect and graceful shutdown.
+
+Baileys is a personal/protocol-level connector, not an official WhatsApp Business API integration. It requires a supported WhatsApp account and continuous service availability. Use Secret Manager or the host's secret store for `CREDENTIAL_ENCRYPTION_KEY` and restrict service/database access.
 
 To enable auto-merge for specific GitHub issues, select a GitHub issue label in the PR step and save as a repository maintainer. Choose **Disabled** to turn it off. The worker requires a passing verification that does not modify the workspace after the last agent step, checks the issue's current label and the workflow owner's current maintainer permission, then asks GitHub to enable auto-merge for the generated PR. GitHub auto-merge must be enabled for the repository; branch rules, required checks and approvals still apply. If GitHub says the PR is immediately mergeable and the default branch is unprotected, the worker merges the verified head directly after checking the base commit. GitHub does not require optional CI checks to finish before merging: configure required status checks and require the branch to be up to date to protect merges against later changes to the base branch. If the label is missing, verification has not passed, or GitHub rejects the request, the PR remains available for review and the run records the reason. Label conditions apply when auto-merge is requested: removing a label afterward does not cancel GitHub auto-merge. Disable it in GitHub if needed. Integration tasks without a GitHub issue do not match an issue-label policy.
 

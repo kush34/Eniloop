@@ -217,3 +217,53 @@ CREATE TABLE workflow_versions (
   definition jsonb NOT NULL,
   PRIMARY KEY (owner, id, version)
 );
+
+CREATE TABLE whatsapp_connections (
+  github_user_id text PRIMARY KEY,
+  generation integer NOT NULL DEFAULT 0,
+  sender_jid text,
+  credentials text,
+  state text NOT NULL DEFAULT 'disconnected'
+    CHECK (state IN ('disconnected', 'linking', 'connected')),
+  qr_code text,
+  qr_updated_at timestamptz,
+  connected_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE whatsapp_inbox (
+  message_id text NOT NULL,
+  github_user_id text NOT NULL,
+  remote_jid text NOT NULL,
+  message text NOT NULL,
+  attempts integer NOT NULL DEFAULT 0,
+  available_at timestamptz NOT NULL DEFAULT now(),
+  lease_token uuid,
+  lease_until timestamptz,
+  received_at timestamptz NOT NULL DEFAULT now(),
+  processed_at timestamptz,
+  failed_at timestamptz,
+  last_error text,
+  PRIMARY KEY (github_user_id,message_id)
+);
+CREATE INDEX whatsapp_inbox_pending ON whatsapp_inbox (received_at) WHERE processed_at IS NULL;
+
+CREATE TABLE whatsapp_outbox (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  github_user_id text NOT NULL,
+  run_id bigint REFERENCES runs(id),
+  kind text NOT NULL,
+  recipient_jid text NOT NULL,
+  message text NOT NULL,
+  dedupe_key text NOT NULL UNIQUE,
+  attempts integer NOT NULL DEFAULT 0,
+  available_at timestamptz NOT NULL DEFAULT now(),
+  lease_token uuid,
+  lease_until timestamptz,
+  delivered_at timestamptz,
+  failed_at timestamptz,
+  last_error text
+);
+CREATE INDEX whatsapp_outbox_pending ON whatsapp_outbox (available_at) WHERE delivered_at IS NULL;
+CREATE UNIQUE INDEX whatsapp_outbox_run_dedup
+  ON whatsapp_outbox (github_user_id, run_id, kind) WHERE run_id IS NOT NULL;

@@ -1,5 +1,5 @@
 import pg from 'pg';
-import type { Repository } from './github';
+import type { Repository } from './github.ts';
 import type { SavedWorkflow } from '../../milestone/workflows.ts';
 import { chooseReplayCommits, isReplayOutOfDate, loadCommitInputs, type ReplayResult } from '../../milestone/replay.ts';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });

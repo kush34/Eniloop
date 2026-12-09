@@ -1,6 +1,6 @@
 import pg from 'pg';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import type { Repository, Session } from './github';
+import type { Repository, Session } from './github.ts';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 function key() {

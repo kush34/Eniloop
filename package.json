@@ -8,7 +8,8 @@
     "start": "node scripts/start.mjs start",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "next typegen && tsc --noEmit --incremental false && tsc --project milestone/tsconfig.json",
-    "test": "node --experimental-strip-types --test src/lib/*.test.ts"
+    "test": "node --experimental-strip-types --test src/lib/*.test.ts",
+    "whatsapp": "node --experimental-strip-types milestone/whatsapp-service.ts"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.4",

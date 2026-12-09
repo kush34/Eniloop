@@ -11,3 +11,11 @@ The enqueue operation verifies the user's current GitHub access, atomically inse
 Use the Next.js app and follow `docs/SETUP.md`. The separate `server.ts` is an older development prototype and does not persist connections. The Next.js app provides issue selection, enqueues runs, and displays their status and timeline. Runs inserted by trusted tooling must use the numeric GitHub user ID as `requester`, and the connected full repository name as `repository`. The worker refuses runs without a matching unexpired connection and rechecks GitHub access before reading the tree.
 
 Set `E2B_TEMPLATE=eniloop-agent` after running `npm run build-template` to run agents on the custom image (Node 22, pnpm, uv/pytest, Rust, Go, ripgrep; 4 GB RAM) instead of E2B's default. See `docs/SETUP.md`.
+
+## Personal WhatsApp connector
+
+The independently managed Baileys service requires `DATABASE_URL`, `CREDENTIAL_ENCRYPTION_KEY`, `SIE_BASE_URL`, `SIE_CODE_MODEL`, and `WHATSAPP_ENABLED=true`. From the repository root, start it with `npm run whatsapp --prefix milestone`. Apply `migrate-whatsapp.sql` for an existing database. Link an account from the app's Connectors page and keep the WhatsApp service running. Encrypted connection state and inbox/outbox records are stored in PostgreSQL.
+
+The WhatsApp service does not claim coding jobs or run E2B sandboxes. It creates tasks only through `src/lib/runs.enqueueRun`; the coding worker executes them. The optional Dockerfile and Compose file do not change the existing app or worker startup.
+
+Inbox and outbox work is claimed with PostgreSQL row locks and recoverable leases, with bounded retries and stable reply deduplication keys. Unauthorized sender messages are retained as failed inbox records. The service uses a per-account PostgreSQL advisory lock, refreshes expired QR sessions by reconnecting, and closes sockets during disconnect and graceful shutdown.
