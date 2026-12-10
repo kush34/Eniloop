@@ -25,6 +25,7 @@ const legacyProgressKinds: Record<string, string> = {
   'Publishing a branch and opening a pull request.': 'publish',
 };
 const hidden = new Set(['step_id', 'steer_ready', 'handoff']);
+export const modelName = (model: string) => model.split('/').pop()?.replace(/[-_]/g, ' ') ?? model;
 const time = (date: Date) => new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const duration = (seconds: number) => seconds >= 60 ? `${Math.floor(seconds / 60)}m ${String(Math.round(seconds % 60)).padStart(2, '0')}s` : `${Math.round(seconds)}s`;
 // Re-renders every second while `active`, so a running run shows a ticking clock.
@@ -182,6 +183,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   pullRequest?: PullRequestView | null;
   onRefresh: () => void; refreshing: boolean; refreshFailed: boolean;
 }) {
+  const [showRaw, setShowRaw] = useState(false);
   const developerMode = useDeveloperMode();
   const visibleEvents = visibleRunEvents(run.events, developerMode);
   const state = threadState(run);
@@ -210,7 +212,8 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const logs = formatRunLogs(visibleEvents);
   const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : live ? duration(liveSeconds(run, now)) : '—';
   const progressNotes = run.events.filter(event => progressKinds.has(event.kind)).length;
-  const meta = [run.issue_number === null ? 'Task' : `Issue #${run.issue_number}`, run.model, `Started ${created.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, finished ? `Took ${took}` : live && `${runWorking(run.status) ? 'Running for' : 'Paused after'} ${took}`].filter(Boolean);
+  const meta = [run.issue_number === null ? 'Task' : `Issue #${run.issue_number}`, run.model && modelName(run.model), `Started ${created.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, finished ? `Took ${took}` : live && `${runWorking(run.status) ? 'Running for' : 'Paused after'} ${took}`].filter(Boolean);
+  if (showRaw) return <Page><section className="run-raw-page"><button type="button" className="run-latest-logs" onClick={() => setShowRaw(false)}>← Back to run</button><h1>Raw logs</h1><p>Run #{run.id} · {run.events.length} events</p><pre>{formatRunLogs(run.events)}</pre></section></Page>;
   return <Page>
     <div className="run-head">
       <div className="run-head-main">
@@ -272,9 +275,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
             })}</ol>
           </div>;
         })}</div> : <p className="run-step-note">Waiting for worker activity.</p>}
-        <details className="run-raw"><summary><span className="when-closed">Show raw log</span><span className="when-open">Hide raw log</span> ({run.events.length} events)</summary>
-          <ol>{run.events.map(event => <li key={event.id}><strong>{event.kind}</strong> <span>Attempt {event.attempt} · {new Date(event.created_at).toLocaleString()}</span><pre>{event.message}</pre></li>)}</ol>
-        </details>
+        <button type="button" className="run-latest-logs run-raw-link" onClick={() => setShowRaw(true)}>View raw logs ({run.events.length} events) →</button>
       </section>
       </div>
       <div className="run-aside">
