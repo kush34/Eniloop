@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Columns2, Ellipsis, Rows2 } from 'lucide-react';
 import { Button, Card, Page, StatusPill, type Tone } from '../components/ui';
 import { isPullRequestUrl, liveSeconds, runWorking, threadState } from '../lib/threads';
 import type { ExecutionRun as Run } from '../lib/execution-data';
 import { formatRunLogs, visibleRunEvents } from '../lib/run-logs';
 import { useDeveloperMode } from './developer-mode';
-import { parseUnifiedDiff } from '../lib/unified-diff';
+import { parseUnifiedDiff, sideBySideLines, type DiffLine } from '../lib/unified-diff';
 import { CopyRunLogs } from './copy-run-logs';
 import type { PullRequestView } from '../lib/github';
 type RunEvent = Run['events'][number];
@@ -69,7 +70,7 @@ const Branch = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none"
 function StepBody({ step }: { step: Step }) {
   const first = step.events[0];
   if (first.kind === 'plan') return <div className="run-plan"><strong>Implementation plan</strong><p>{first.message}</p></div>;
-  if (first.kind === 'diff') return <p className="run-step-note">Changes are shown in the Changes section above.</p>;
+  if (first.kind === 'diff') return <p className="run-step-note">Open Diff to view the changes.</p>;
   if (first.kind === 'pull_request') return isPullRequestUrl(first.message)
     ? <p className="run-step-note"><a href={first.message} target="_blank" rel="noreferrer">{first.message.replace('https://github.com/', '').replace('/pull/', '#')}</a></p>
     : <p className="run-step-note">{first.message}</p>;
@@ -107,7 +108,6 @@ function StepLogs({ step, latest, onFollowingChange }: { step: Step; latest: boo
   </div><CopyRunLogs logs={content} disabled={false} label={`${step.title} step`}/></div>;
 }
 
-const collapsedLines = 24;
 const diffClass = (type: string) => type === '+' ? 'add' : type === '-' ? 'del' : 'ctx';
 
 function DiffRatio({ added, removed }: { added: number; removed: number }) {
@@ -116,41 +116,37 @@ function DiffRatio({ added, removed }: { added: number; removed: number }) {
   return <span className="run-diff-ratio" aria-hidden="true">{[0, 1, 2, 3, 4].map(i => <i key={i} className={total === 0 ? '' : i < green ? 'add' : 'del'}/>)}</span>;
 }
 
-function DiffFileView({ file }: { file: ReturnType<typeof parseUnifiedDiff>[number] }) {
-  const [expanded, setExpanded] = useState(false);
-  const total = file.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0);
-  const limit = expanded ? Infinity : collapsedLines;
-  let shown = 0;
+function SplitLine({ line, side }: { line: DiffLine | null; side: 'old' | 'new' }) {
+  return <div className={`run-diff-split-line${line ? ` run-diff-${diffClass(line.type)}` : ''}`}>
+    <span className="run-diff-number">{line ? (side === 'old' ? line.oldLine : line.newLine) : ''}</span>
+    <span className="run-diff-marker">{line?.type === '-' ? '−' : line?.type === '+' ? '+' : ''}</span><span className="run-diff-text">{line?.text}</span>
+  </div>;
+}
+
+function DiffFileView({ file, split }: { file: ReturnType<typeof parseUnifiedDiff>[number]; split: boolean }) {
   return <details className="run-diff-file" open>
     <summary><span className="run-diff-name">{file.name}</span><span className="run-diff-counts"><b className="run-add">+{file.added}</b><b className="run-del">−{file.removed}</b><DiffRatio added={file.added} removed={file.removed}/></span></summary>
-    {file.binary ? <p className="run-diff-binary">Binary file changed.</p> : file.hunks.map((hunk, hunkIndex) => {
-      const rows = hunk.lines.slice(0, Math.max(0, limit - shown));
-      shown += rows.length;
-      if (!rows.length && hunkIndex > 0) return null;
-      return <div key={hunkIndex}>
-        <div className="run-diff-hunk">{hunk.header}</div>
-        {rows.map((line, row) => <div key={row} className={`run-diff-line run-diff-${diffClass(line.type)}`}>
+    {file.binary ? <p className="run-diff-binary">Binary file changed.</p> : file.hunks.map((hunk, hunkIndex) =>
+      <details key={hunkIndex} className="run-diff-hunk-group" open>
+        <summary className="run-diff-hunk">{hunk.header}</summary>
+        {split ? <div className="run-diff-split">{sideBySideLines(hunk.lines).map(([oldLine, newLine], row) => <div className="run-diff-split-row" key={row}><SplitLine line={oldLine} side="old"/><SplitLine line={newLine} side="new"/></div>)}</div> : hunk.lines.map((line, row) => <div key={row} className={`run-diff-line run-diff-${diffClass(line.type)}`}>
           <span className="run-diff-number">{line.oldLine ?? ''}</span><span className="run-diff-number">{line.newLine ?? ''}</span>
           <span className="run-diff-marker">{line.type === '-' ? '−' : line.type === '+' ? '+' : ''}</span><span className="run-diff-text">{line.text}</span>
         </div>)}
-      </div>;
-    })}
-    {total > collapsedLines && <button type="button" className="run-diff-more" onClick={() => setExpanded(open => !open)}>
-      {expanded ? '↕ Show fewer lines' : `↕ Show ${total - collapsedLines} more lines`}
-    </button>}
+      </details>)}
   </details>;
 }
 
 function Changes({ files }: { files: ReturnType<typeof parseUnifiedDiff> }) {
-  if (!files.length) return null;
+  const [split, setSplit] = useState(false);
   const added = files.reduce((total, file) => total + file.added, 0);
   const removed = files.reduce((total, file) => total + file.removed, 0);
   return <section className="run-changes" aria-labelledby="run-changes-title">
     <div className="run-changes-head">
       <div><h2 id="run-changes-title">Changes</h2><p>Compared with the pinned default branch</p></div>
-      <span>{files.length} file{files.length === 1 ? '' : 's'} <b className="run-add">+{added}</b> <b className="run-del">−{removed}</b></span>
+      <div className="run-diff-controls"><span>{files.length} file{files.length === 1 ? '' : 's'} <b className="run-add">+{added}</b> <b className="run-del">−{removed}</b></span><div className="run-diff-mode" role="group" aria-label="Diff view"><button type="button" aria-label="Unified" title="Unified" aria-pressed={!split} onClick={() => setSplit(false)}><Rows2 size={16} aria-hidden="true"/></button><button type="button" aria-label="Side by side" title="Side by side" aria-pressed={split} onClick={() => setSplit(true)}><Columns2 size={16} aria-hidden="true"/></button></div></div>
     </div>
-    <div className="run-diff">{files.map((file, index) => <DiffFileView key={`${file.name}:${index}`} file={file}/>)}</div>
+    {files.length ? <div className="run-diff">{files.map((file, index) => <DiffFileView key={`${file.name}:${index}`} file={file} split={split}/>)}</div> : <p className="run-step-note">No changes available.</p>}
   </section>;
 }
 
@@ -183,7 +179,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   pullRequest?: PullRequestView | null;
   onRefresh: () => void; refreshing: boolean; refreshFailed: boolean;
 }) {
-  const [showRaw, setShowRaw] = useState(false);
+  const [showDiff, setShowDiff] = useState(false);
   const developerMode = useDeveloperMode();
   const visibleEvents = visibleRunEvents(run.events, developerMode);
   const state = threadState(run);
@@ -213,7 +209,15 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : live ? duration(liveSeconds(run, now)) : '—';
   const progressNotes = run.events.filter(event => progressKinds.has(event.kind)).length;
   const meta = [run.issue_number === null ? 'Task' : `Issue #${run.issue_number}`, run.model && modelName(run.model), `Started ${created.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, finished ? `Took ${took}` : live && `${runWorking(run.status) ? 'Running for' : 'Paused after'} ${took}`].filter(Boolean);
-  if (showRaw) return <Page><section className="run-raw-page"><button type="button" className="run-latest-logs" onClick={() => setShowRaw(false)}>← Back to run</button><h1>Raw logs</h1><p>Run #{run.id} · {run.events.length} events</p><pre>{formatRunLogs(run.events)}</pre></section></Page>;
+  function openRawLogs(download: boolean) {
+    const url = URL.createObjectURL(new Blob([formatRunLogs(run.events)], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    if (download) link.download = `run-${run.id}-logs.txt`;
+    else { link.target = '_blank'; link.rel = 'noopener'; }
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
   return <Page>
     <div className="run-head">
       <div className="run-head-main">
@@ -221,7 +225,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
         <h1>{run.title || 'Task'}</h1>
         <div className="run-meta">{meta.map((item, index) => <span key={index}>{item}</span>)}</div>
       </div>
-      <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!visibleEvents.length}/><Button className="run-icon-btn" onClick={onRefresh} disabled={refreshing} aria-label={refreshing ? 'Refreshing timeline' : 'Refresh timeline'} title={refreshing ? 'Refreshing…' : 'Refresh'}><svg className={refreshing ? 'run-spin' : undefined} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></Button>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md run-view-pr" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
+      <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!visibleEvents.length}/><Button className="run-icon-btn" onClick={onRefresh} disabled={refreshing} aria-label={refreshing ? 'Refreshing timeline' : 'Refresh timeline'} title={refreshing ? 'Refreshing…' : 'Refresh'}><svg className={refreshing ? 'run-spin' : undefined} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></Button><details className="run-log-menu" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }} onKeyDown={event => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}><summary className="ui-btn ui-btn-secondary ui-btn-md run-icon-btn" aria-label="Log options" title="Log options"><Ellipsis size={16} aria-hidden="true"/></summary><div className="run-log-menu-items"><button type="button" onClick={event => { openRawLogs(false); event.currentTarget.closest('details')!.open = false; }}>View raw logs ({run.events.length} events) ↗</button><button type="button" onClick={event => { openRawLogs(true); event.currentTarget.closest('details')!.open = false; }}>Download logs ↓</button></div></details>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md run-view-pr" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
     </div>
     <dl className="run-stats">
       <div><dt>Changes</dt><dd>{diffs.length} file{diffs.length === 1 ? '' : 's'} <span className="run-add">+{added}</span> <span className="run-del">−{removed}</span></dd></div>
@@ -230,7 +234,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
       <div><dt>Duration</dt><dd>{took}</dd></div>
     </dl>
     <div className="run-layout"><div className="run-main">
-    <Changes files={diffs}/>
+    {showDiff ? <Changes files={diffs}/> : <>
     {extras}
       <section className="run-timeline" aria-label="Timeline">
         <div className="run-timeline-head">
@@ -275,10 +279,10 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
             })}</ol>
           </div>;
         })}</div> : <p className="run-step-note">Waiting for worker activity.</p>}
-        <button type="button" className="run-latest-logs run-raw-link" onClick={() => setShowRaw(true)}>View raw logs ({run.events.length} events) →</button>
-      </section>
+      </section></>}
       </div>
       <div className="run-aside">
+        <button type="button" className="run-diff-tab" aria-pressed={showDiff} onClick={() => setShowDiff(open => !open)}><span>{showDiff ? '← Timeline' : 'Diff'}</span><span>{diffs.length} file{diffs.length === 1 ? '' : 's'} · <b className="run-add">+{added}</b> <b className="run-del">−{removed}</b> {showDiff ? '' : '→'}</span></button>
         {pullRequest && <PullRequestAside pullRequest={pullRequest} url={pr?.message}/>}
         <Card title="Details"><dl className="run-details">{(details ?? []).map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl></Card>
       </div>
