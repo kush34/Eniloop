@@ -112,7 +112,7 @@ export async function answerStream({ model, messages, signal, save }: { model: s
         // A dropped connection keeps whatever arrived.
       } finally {
         if (answer) await save(answer).catch(() => {});
-        try { controller.close(); } catch {}
+        try { controller.close(); } catch { /* The client may have already disconnected. */ }
       }
     },
   }), { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' } });

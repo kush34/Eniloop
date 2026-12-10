@@ -6,7 +6,7 @@ import { ensureConnection } from '../lib/connections';
 import { getWorkflow, listWorkflows, workflowId, workflowVersion } from '../lib/workflows';
 import { WorkflowEditor, WorkflowList } from './workflow-views';
 import type { Issue, Repository } from '../lib/github';
-import type { SavedWorkflow } from '../../milestone/workflows.ts';
+import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
 
 export async function Loops({ id, version }: { id?: string; version?: string }) {
   const sessionId = (await cookies()).get('eniloo')?.value;

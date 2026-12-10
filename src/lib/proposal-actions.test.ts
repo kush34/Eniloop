@@ -6,8 +6,8 @@ const connectionString = process.env.TEST_DATABASE_URL;
 test('proposal decisions require a current reproduced replay only for tests', { skip: !connectionString }, async () => {
   process.env.DATABASE_URL = connectionString;
   const { proposalAction } = await import('./proposal-actions.ts');
-  const { claimReplay, processReplay } = await import('../../milestone/proposal-replay-worker.ts');
-  const { loadRules } = await import('../../milestone/rules.ts');
+  const { claimReplay, processReplay } = await import('../worker/feedback/proposal-replay-worker.ts');
+  const { loadRules } = await import('../worker/feedback/rules.ts');
   const db = new pg.Pool({ connectionString });
   const repo = { id: 1234, installation: 5678, name: 'test/repo' };
   const sha = 'a'.repeat(40), buggy = 'b'.repeat(40);

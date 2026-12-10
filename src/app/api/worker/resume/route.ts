@@ -1,6 +1,6 @@
 import { handleCallback } from '@vercel/queue';
 import pg from 'pg';
-import { continueQueuedRun } from '../../../../../milestone/worker.ts';
+import { continueQueuedRun } from '../../../../worker/runtime/worker.ts';
 
 export const maxDuration = 300;
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 5 });

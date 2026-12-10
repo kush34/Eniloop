@@ -35,7 +35,7 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
   // Saved folds are read after mount so the server and client render the same markup.
   useEffect(() => {
     let saved: Partial<Record<Fold, unknown>> = {};
-    try { saved = JSON.parse(localStorage.getItem(storageKey) ?? '{}') ?? {}; } catch {}
+    try { saved = JSON.parse(localStorage.getItem(storageKey) ?? '{}') ?? {}; } catch { /* Use the default folds if storage is unavailable. */ }
     setFolds(current => ({
       working: activeGroup === 'working' || (typeof saved.working === 'boolean' ? saved.working : current.working),
       settled: activeGroup === 'settled' || (typeof saved.settled === 'boolean' ? saved.settled : current.settled),
@@ -46,7 +46,7 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
   function toggle(fold: Fold) {
     const next = { ...folds, [fold]: !folds[fold] };
     setFolds(next);
-    try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch {}
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* Keep the current session state. */ }
   }
 
   const searching = query.trim() !== '';

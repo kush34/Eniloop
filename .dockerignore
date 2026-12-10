@@ -1,5 +1,5 @@
 node_modules
-milestone/node_modules
+src/worker/node_modules
 .next
 .git
 .env*

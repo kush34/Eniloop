@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import pg from 'pg';
 import { snapshotIssue } from './github.ts';
 import { enqueueRun, getRunCompletions, getThreadRun, retryRun, scheduleQueuedRun, stopRun } from './runs.ts';
-import { claimJob, continueQueuedRun, expireJobs, finish, saveAgentHandoff } from '../../milestone/worker.ts';
+import { claimJob, continueQueuedRun, expireJobs, finish, saveAgentHandoff } from '../worker/runtime/worker.ts';
 
 test('external worker mode leaves queued runs for the separate worker', () => {
   const oldVercel = process.env.VERCEL, oldMode = process.env.WORKER_MODE;

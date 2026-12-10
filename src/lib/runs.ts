@@ -1,7 +1,7 @@
 import pg from 'pg';
 import type { Repository } from './github.ts';
-import type { SavedWorkflow } from '../../milestone/workflows.ts';
-import { chooseReplayCommits, isReplayOutOfDate, loadCommitInputs, type ReplayResult } from '../../milestone/replay.ts';
+import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
+import { chooseReplayCommits, isReplayOutOfDate, loadCommitInputs, type ReplayResult } from '../worker/feedback/replay.ts';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 export async function enqueueRun(userId: string, repo: Repository, issue: { number: number | null; _eniloo_installation_id?: number }, sha: string, requestKey: string, model?: string, workflow?: SavedWorkflow, automatic = false) {
@@ -35,7 +35,7 @@ export function scheduleQueuedRun(runId: string, schedule: (task: () => Promise<
   if (process.env.VERCEL !== '1' || process.env.WORKER_MODE === 'external') return;
   schedule(async () => {
     try {
-      const { claimJob, runJob } = await import('../../milestone/worker.ts');
+      const { claimJob, runJob } = await import('../worker/runtime/worker.ts');
       const job = await claimJob(pool, runId);
       if (job) await runJob(pool, job);
     } catch (error) {

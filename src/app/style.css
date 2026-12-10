@@ -716,7 +716,7 @@ aside nav a,
     outline: 2px solid var(--primary-foreground);
     outline-offset: -2px
 }
-/* Home: thread list beside a composer or one thread (layout from prototype/index.html) */
+/* Home: thread list beside a composer or one thread (layout from docs/prototype/index.html) */
 /* dvh, not vh: on mobile browsers vh includes the area under the address bar and hides the panel footer. */
 main:has(> .home-content) { min-height: 100dvh; }
 .home-content { display: flex; flex-direction: column; height: 100dvh; min-width: 0; }

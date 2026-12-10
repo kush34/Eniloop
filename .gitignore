@@ -4,4 +4,4 @@ node_modules/
 !.env.sample
 *.tsbuildinfo
 .vercel
-/worker-git-runtime/
+/.worker/

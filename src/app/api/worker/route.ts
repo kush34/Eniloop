@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { tick } from '../../../../milestone/worker.ts';
+import { tick } from '../../../worker/runtime/worker.ts';
 import { equal } from '../../../lib/github';
 
 export const maxDuration = 300;

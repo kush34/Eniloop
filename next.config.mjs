@@ -10,5 +10,5 @@ export default {
     '/api/runs/retry',
     '/api/webhooks/github',
     '/api/webhooks/tasks',
-  ].map(route => [route, ['./worker-git-runtime/**/*']])),
+  ].map(route => [route, ['./.worker/**/*']])),
 };
