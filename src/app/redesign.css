@@ -433,3 +433,9 @@ button[data-slot="streaming-response-button"]:hover { background: var(--surface-
   .theme-tiles { flex-wrap: wrap; }
   input:not([type]), input[type="text"], input[type="search"], input[type="number"], input[type="time"], input[type="datetime-local"], textarea, select { font-size: 16px; }
 }
+
+.run-stop-action { margin-left: auto; }
+.run-head-actions .run-stop-button { background: #b42318; border-color: #b42318; color: white; }
+.run-head-actions .run-stop-button:disabled { background: var(--surface); border-color: var(--border); color: var(--muted); }
+.run-raw-link { margin-top: var(--space-3); }
+.run-raw-page pre { padding: var(--space-3); overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; font: var(--text-sm) / 1.5 var(--font-mono); }
