@@ -52,9 +52,9 @@ Once your changes are complete, run every pre-commit check locally before commit
 
 - `npm run lint`
 - `npm run typecheck`
-- `npm test` with `DATABASE_URL` and `TEST_DATABASE_URL` pointing to the same disposable PostgreSQL database initialized with `milestone/schema.sql`
-- `npm test --prefix milestone`
-- `node prototype/check.cjs`
+- `npm test` with `DATABASE_URL` and `TEST_DATABASE_URL` pointing to the same disposable PostgreSQL database initialized with `src/worker/db/schema.sql`
+- `npm test --prefix src/worker`
+- `node docs/prototype/check.cjs`
 
 Fix local failures before pushing. If a check cannot run locally, report the blocker and the checks that did run.
 

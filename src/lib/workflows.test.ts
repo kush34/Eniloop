@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { type Workflow } from '../../milestone/workflows.ts';
+import { type Workflow } from '../worker/workflows/workflows.ts';
 // The worker is JavaScript and has its own package.
-const workerPath = '../../milestone/worker.ts';
-const runtimePath = '../../milestone/run-workflow.ts';
+const workerPath = '../worker/runtime/worker.ts';
+const runtimePath = '../worker/workflows/run-workflow.ts';
 
 test('workflow versions stay pinned through a durable, single-use approval', { skip: !process.env.TEST_DATABASE_URL }, async t => {
   assert.equal(process.env.DATABASE_URL, process.env.TEST_DATABASE_URL);
@@ -34,7 +34,7 @@ test('workflow versions stay pinned through a durable, single-use approval', { s
     edges: [{ from: 'issue', to: 'review', port: 'next' }]
   };
   try {
-    await pool.query(await readFile(new URL('../../milestone/schema.sql', import.meta.url), 'utf8'));
+    await pool.query(await readFile(new URL('../../src/worker/db/schema.sql', import.meta.url), 'utf8'));
     await saveConnection(owner, 'workflow-test', repo, 'test-token', Date.now() + 3600000);
     const first = await saveWorkflow(owner, definition);
     assert.ok(first);

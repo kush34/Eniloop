@@ -1,4 +1,4 @@
-import type { Workflow } from '../../milestone/workflows.ts';
+import type { Workflow } from '../worker/workflows/workflows.ts';
 
 type Event = { kind: string; message: string; attempt: number };
 export type NodeState = 'not reached' | 'unknown' | 'reached' | 'running' | 'awaiting approval' | 'failed' | 'stopped' | 'completed';

@@ -3,10 +3,10 @@ import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
-import { claimJob } from '../../milestone/worker.ts';
-import { claimReplay } from '../../milestone/proposal-replay-worker.ts';
-import { processOneGithubDelivery } from '../../milestone/github-events.ts';
-import { DRAIN_LOCK_ID } from '../../milestone/shared.ts';
+import { claimJob } from '../worker/runtime/worker.ts';
+import { claimReplay } from '../worker/feedback/proposal-replay-worker.ts';
+import { processOneGithubDelivery } from '../worker/github/github-events.ts';
+import { DRAIN_LOCK_ID } from '../worker/runtime/shared.ts';
 
 // Advisory locks are per database, so a scratch database keeps the drain lock from stalling the other test files.
 test('no work is claimed while a scaler holds the drain lock', { skip: !process.env.TEST_DATABASE_URL }, async () => {
@@ -17,7 +17,7 @@ test('no work is claimed while a scaler holds the drain lock', { skip: !process.
   url.pathname = `/${name}`;
   const pool = new pg.Pool({ connectionString: url.toString() });
   try {
-    await pool.query(readFileSync(new URL('../../milestone/schema.sql', import.meta.url), 'utf8'));
+    await pool.query(readFileSync(new URL('../../src/worker/db/schema.sql', import.meta.url), 'utf8'));
     const run = (await pool.query<{ id: string }>("INSERT INTO runs (request_key,requester,repository,issue_snapshot,base_sha,status) VALUES ('gate','u','o/r','{}',$1,'queued') RETURNING id::text", ['a'.repeat(40)])).rows[0].id;
     await pool.query('INSERT INTO jobs (run_id) VALUES ($1)', [run]);
     await pool.query("INSERT INTO regression_proposals (run_id,version,rule_title,rule_instructions) VALUES ($1,1,'Rule','Do it.')", [run]);

@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json<ExecutionResponse>({ status: 'ready', workspace: {
       scope: `${session.userId}:${repository.id}`, userId: session.userId, connected, csrf: connected ? session.csrf : undefined,
       repository: { id: repository.id, name: repository.name },
-    }, list: runs?.map(({ own, created_at, ...run }) => ({ ...run, created_at: created_at.toISOString() })), detail: detail && !connected ? { ...detail, canApprove: false, canMerge: false } : detail, options }, { headers });
+    }, list: runs?.map(({ own, created_at, ...run }) => { void own; return { ...run, created_at: created_at.toISOString() }; }), detail: detail && !connected ? { ...detail, canApprove: false, canMerge: false } : detail, options }, { headers });
   } catch {
     return NextResponse.json({ error: 'Unable to load executions. Try again.' }, { status: 502, headers });
   }

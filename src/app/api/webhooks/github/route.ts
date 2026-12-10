@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { after } from 'next/server';
 import pg from 'pg';
-import { readWebhookBody, shouldProcessWebhookAction, verifyWebhook } from '../../../../../milestone/webhook.ts';
-import { scheduleWorkerTick } from '../../../../../milestone/worker.ts';
+import { readWebhookBody, shouldProcessWebhookAction, verifyWebhook } from '../../../../worker/github/webhook.ts';
+import { scheduleWorkerTick } from '../../../../worker/runtime/worker.ts';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const maxDuration = 300;

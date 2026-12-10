@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { SieModelBadge } from '../components/sie-model-badge';
 import { ButtonLink, Card, ChipButtons, EmptyState, Page, PageHeader, Table, Tag } from '../components/ui';
-import type { SavedWorkflow } from '../../milestone/workflows.ts';
+import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
 
 const loops = '/?tab=loops';
 const tableIcon = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>;

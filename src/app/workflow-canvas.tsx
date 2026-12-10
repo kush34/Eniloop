@@ -7,7 +7,7 @@ import {
   type Connection, type Edge, type Node, type NodeProps, type OnNodesChange
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
-import { stepLabels, stepOutputs, type Step, type StepType, type Workflow } from '../../milestone/workflows.ts';
+import { stepLabels, stepOutputs, type Step, type StepType, type Workflow } from '../worker/workflows/workflows.ts';
 import { Icon } from './sidebar';
 import type { NodeState } from '../lib/workflow-progress';
 

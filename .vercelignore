@@ -3,6 +3,6 @@
 .next/
 .vercel/
 node_modules/
-milestone/node_modules/
+src/worker/node_modules/
 .env*
 !.env.sample

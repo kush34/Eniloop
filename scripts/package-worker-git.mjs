@@ -10,7 +10,7 @@ const https = join(run(git, ['--exec-path']), 'git-remote-https');
 const sourceCertificates = ['/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/certs/ca-certificates.crt'].find(existsSync);
 if (!sourceCertificates) throw new Error('Could not locate the system TLS certificate bundle for Git.');
 
-const root = resolve('worker-git-runtime');
+const root = resolve('.worker');
 const bin = join(root, 'bin');
 const lib = join(root, 'lib');
 rmSync(root, { recursive: true, force: true });
