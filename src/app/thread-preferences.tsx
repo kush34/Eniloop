@@ -8,6 +8,7 @@ type Presets = { evening: string; morning: string; hours: number };
 const defaults: Presets = { evening: '18:00', morning: '09:00', hours: 1 };
 const settingsKey = 'eniloo-snooze-presets';
 const stateKey = 'eniloo-thread-dispositions';
+const emptyDispositions: Record<string, Disposition> = {};
 function read<T>(key: string, fallback: T): T { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; } }
 function save(key: string, value: unknown) { localStorage.setItem(key, JSON.stringify(value)); window.dispatchEvent(new Event('thread-preferences')); }
 function useStored<T>(key: string, fallback: T) {
@@ -16,11 +17,11 @@ function useStored<T>(key: string, fallback: T) {
     const update = () => setValue(read(key, fallback));
     update(); window.addEventListener('thread-preferences', update); window.addEventListener('storage', update);
     return () => { window.removeEventListener('thread-preferences', update); window.removeEventListener('storage', update); };
-  }, [key]);
+  }, [key, fallback]);
   return value;
 }
 export function useDispositions() {
-  const values = useStored<Record<string, Disposition>>(stateKey, {});
+  const values = useStored<Record<string, Disposition>>(stateKey, emptyDispositions);
   const [now, setNow] = useState(0);
   useEffect(() => { setNow(Date.now()); const timer = window.setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(timer); }, []);
   return { values, now };

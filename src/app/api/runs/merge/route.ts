@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { mergePullRequest } from '../../../../../milestone/publish.ts';
+import { mergePullRequest } from '../../../../worker/github/publish.ts';
 import { config, equal, getSession, repositories } from '../../../../lib/github';
 import { getConnection } from '../../../../lib/connections';
 import { getThreadRun } from '../../../../lib/runs';

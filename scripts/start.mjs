@@ -1,12 +1,12 @@
 import { spawn, spawnSync } from 'node:child_process';
 import nextEnv from '@next/env';
-import { checkModels } from '../milestone/check-models.ts';
+import { checkModels } from '../src/worker/agent/check-models.ts';
 
 const mode = process.argv[2];
 if (!['dev', 'start'].includes(mode)) throw new Error('Expected dev or start.');
 nextEnv.loadEnvConfig(process.cwd(), mode === 'dev');
 if (mode === 'dev') {
-  const database = spawnSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.local.yml', 'up', '-d', '--wait', 'db'], { stdio: 'inherit' });
+  const database = spawnSync('docker', ['compose', '-f', 'docker/docker-compose.yml', '-f', 'docker/docker-compose.local.yml', 'up', '-d', '--wait', 'db'], { stdio: 'inherit' });
   if (database.error || database.status !== 0) {
     console.error('Unable to start the development database. Ensure Docker is running.', database.error?.message || '');
     process.exit(1);
@@ -18,7 +18,7 @@ try { await checkModels(); } catch (error) { console.error(`Startup failed: ${er
 
 const processes = [
   spawn(process.execPath, ['node_modules/next/dist/bin/next', mode], { stdio: 'inherit' }),
-  spawn(process.execPath, ['milestone/worker.ts'], { stdio: 'inherit' })
+  spawn(process.execPath, ['src/worker/runtime/worker.ts'], { stdio: 'inherit' })
 ];
 let stopping = false;
 function stop(code) {

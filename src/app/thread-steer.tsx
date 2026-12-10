@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { SavedWorkflow } from '../../milestone/workflows.ts';
+import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
 import { PromptBox } from '../components/prompt-box';
 
 export function ThreadSteer({ runId, workflow, csrf, repository, issue, model, status, onChanged }: { runId: string; workflow: SavedWorkflow; csrf: string; repository: string; issue: number | null; model: string; status: string; onChanged: () => void }) {

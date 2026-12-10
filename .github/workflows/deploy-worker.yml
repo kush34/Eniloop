@@ -64,7 +64,7 @@ jobs:
         run: |
           set -eu
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
-          docker build -f Dockerfile.worker -t "${IMAGE}:${COMMIT}" .
+          docker build -f docker/Dockerfile.worker -t "${IMAGE}:${COMMIT}" .
           docker push "${IMAGE}:${COMMIT}"
       - name: Update worker pool
         if: steps.commit.outputs.sha != ''

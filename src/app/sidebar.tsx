@@ -46,11 +46,11 @@ export function SidebarProvider({ children, initialMode }: { children: ReactNode
   useEffect(() => {
     const saved = document.cookie.match(/(?:^|; )eniloo-theme=([^;]*)/)?.[1];
     setThemeState(saved === 'system' ? 'system' : document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
-    try { const saved = localStorage.getItem('eniloo-sidebar'); if (modes.includes(saved as Mode)) { setModeState(saved as Mode); document.cookie = `eniloo-sidebar=${saved}; Path=/; Max-Age=31536000; SameSite=Lax`; } } catch {}
+    try { const saved = localStorage.getItem('eniloo-sidebar'); if (modes.includes(saved as Mode)) { setModeState(saved as Mode); document.cookie = `eniloo-sidebar=${saved}; Path=/; Max-Age=31536000; SameSite=Lax`; } } catch { /* The cookie still stores the preference. */ }
     document.documentElement.classList.remove('sidebar-pending');
   }, []);
   function setTheme(value: Theme) { setThemeState(value); document.documentElement.dataset.theme = resolveTheme(value); document.cookie = `eniloo-theme=${value}; Path=/; Max-Age=31536000; SameSite=Lax`; }
-  function setMode(value: Mode) { setModeState(value); document.cookie = `eniloo-sidebar=${value}; Path=/; Max-Age=31536000; SameSite=Lax`; try { localStorage.setItem('eniloo-sidebar', value); } catch {} }
+  function setMode(value: Mode) { setModeState(value); document.cookie = `eniloo-sidebar=${value}; Path=/; Max-Age=31536000; SameSite=Lax`; try { localStorage.setItem('eniloo-sidebar', value); } catch { /* The cookie still stores the preference. */ } }
   useEffect(() => {
     if (theme !== 'system') return;
     const query = matchMedia('(prefers-color-scheme: light)');

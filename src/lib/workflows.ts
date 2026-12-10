@@ -1,6 +1,6 @@
 import pg from 'pg';
 import { randomUUID } from 'node:crypto';
-import type { SavedWorkflow, Workflow } from '../../milestone/workflows.ts';
+import type { SavedWorkflow, Workflow } from '../worker/workflows/workflows.ts';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const fields = "id::text, version, definition";

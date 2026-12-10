@@ -3,7 +3,7 @@ import { cookies } from 'next/headers';
 import { getConnection } from '../../../lib/connections';
 import { config, getSession, random, repositories } from '../../../lib/github';
 import { feedbackSource } from '../../../lib/runs';
-import { validateWorkflow } from '../../../../milestone/workflows.ts';
+import { validateWorkflow } from '../../../worker/workflows/workflows.ts';
 
 export const dynamic = 'force-dynamic';
 

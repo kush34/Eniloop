@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { workflowProgress } from './workflow-progress.ts';
-import type { Workflow } from '../../milestone/workflows.ts';
+import type { Workflow } from '../worker/workflows/workflows.ts';
 
 const workflow: Workflow = { name: 'Test', description: '', retries: 1, minutes: 1, nodes: [
   { id: 'start', name: 'Start', type: 'trigger', config: '', x: 0, y: 0 },

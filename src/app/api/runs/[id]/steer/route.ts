@@ -2,7 +2,7 @@ import pg from 'pg';
 import { NextResponse, type NextRequest } from 'next/server';
 import { config, equal, getSession } from '../../../../../lib/github';
 import { getConnection } from '../../../../../lib/connections';
-import type { Workflow } from '../../../../../../milestone/workflows.ts';
+import type { Workflow } from '../../../../../worker/workflows/workflows.ts';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 

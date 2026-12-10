@@ -1,0 +1,18 @@
+{
+  "name": "eniloo-milestone-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build-template": "node sandbox/build-template.ts",
+    "worker": "node runtime/worker.ts",
+    "test": "node --test tests/*.test.ts",
+    "start": "node runtime/server.ts"
+  },
+  "dependencies": {
+    "@openai/agents": "^0.23.1",
+    "@superlinked/sie-sdk": "^0.11.4",
+    "e2b": "^2.67.1",
+    "pg": "^8.13.1",
+    "zod": "^4.6.7"
+  }
+}

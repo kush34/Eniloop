@@ -1,6 +1,6 @@
 import pg from 'pg';
 import type { Repository } from './github';
-import { approvalBlockReason, chooseReplayCommits, isReplayOutOfDate, loadCommitInputs, type ReplayResult } from '../../milestone/replay.ts';
+import { approvalBlockReason, chooseReplayCommits, isReplayOutOfDate, loadCommitInputs, type ReplayResult } from '../worker/feedback/replay.ts';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, allowExitOnIdle: true });
 

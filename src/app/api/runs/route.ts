@@ -4,7 +4,7 @@ import { config, equal, feedbackPullHead, getSession, repositories, reviewFeedba
 import { availableModels } from '../../../lib/models';
 import { enqueueRun, feedbackSource, scheduleQueuedRun, workflowRunSources } from '../../../lib/runs';
 import { getWorkflow, workflowId, workflowVersion } from '../../../lib/workflows';
-import { validateWorkflow } from '../../../../milestone/workflows.ts';
+import { validateWorkflow } from '../../../worker/workflows/workflows.ts';
 
 export const maxDuration = 300;
 
