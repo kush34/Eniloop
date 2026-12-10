@@ -439,3 +439,5 @@ button[data-slot="streaming-response-button"]:hover { background: var(--surface-
 .run-head-actions .run-stop-button:disabled { background: var(--surface); border-color: var(--border); color: var(--muted); }
 .run-raw-link { margin-top: var(--space-3); }
 .run-raw-page pre { padding: var(--space-3); overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; font: var(--text-sm) / 1.5 var(--font-mono); }
+
+.run-model { display: inline-flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }

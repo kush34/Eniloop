@@ -1,5 +1,7 @@
 'use client';
 
+import { ProviderLogo } from '../components/ui';
+
 import Link from 'next/link';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -207,12 +209,12 @@ export function ExecutionsView() {
         details={[
           { label: 'Repository', value: <a href={`https://github.com/${workspace.repository.name}`} target="_blank" rel="noreferrer">{workspace.repository.name}</a> },
           ...(run.issue_number !== null ? [{ label: 'Issue', value: <a href={`https://github.com/${workspace.repository.name}/issues/${run.issue_number}`} target="_blank" rel="noreferrer">#{run.issue_number}</a> }] : []),
-          ...(run.model ? [{ label: 'Model', value: modelName(run.model) }] : []),
+          ...(run.model ? [{ label: 'Model', value: <span className="run-model"><span>{modelName(run.model)}</span><ProviderLogo name={run.model}/></span> }] : []),
           ...(workspace.connected !== false && run.workflow_id && run.requester === workspace.userId ? [{ label: 'Workflow', value: <Link href={`/?tab=loops&workflow=${run.workflow_id}&version=${run.workflow_version}`}>{run.workflow_name} · v{run.workflow_version}</Link> }] : []),
           { label: 'Created', value: new Date(run.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) },
         ]}
         actions={<>
-          {['queued', 'inspecting', 'awaiting_approval'].includes(run.status) && run.requester === workspace.userId && workspace.csrf && <StopRun key={run.id} id={run.id} csrf={workspace.csrf} onChanged={refreshRun} iconOnly/>}
+          {run.requester === workspace.userId && workspace.csrf && <StopRun key={run.id} id={run.id} csrf={workspace.csrf} onChanged={refreshRun} disabled={!['queued', 'inspecting', 'awaiting_approval'].includes(run.status)} iconOnly/>}
           {detail.canMerge && detail.pullRequest?.state === 'open' && detail.pullRequest.mergeable && workspace.csrf &&
             <MergePullRequest run={run} csrf={workspace.csrf} onChanged={refreshRun}/>}
           {run.retry_finished_at && workspace.csrf && <RetryRun key={run.retry_finished_at} id={run.id} finishedAt={run.retry_finished_at} csrf={workspace.csrf} onChanged={refreshRun}/>}
