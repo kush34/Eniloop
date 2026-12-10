@@ -8,7 +8,6 @@ export type Chat = { id: string; title: string; prompt: string; model: string; r
 /** A conversation belongs to one run (questions about it) or one chat (no run). */
 export type Conversation = { run: string } | { chat: string };
 
-export const QUESTION_LIMIT = 2000;
 const HISTORY_MESSAGES = 12;
 const EVENT_CHARS = 600;
 const CONTEXT_CHARS = 16000;

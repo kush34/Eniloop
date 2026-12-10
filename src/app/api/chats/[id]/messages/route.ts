@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { config, equal, getSession } from '../../../../../lib/github';
 import { getConnection } from '../../../../../lib/connections';
-import { addExchange, answerStream, getChat, plainChatMessages, QUESTION_LIMIT, threadMessages } from '../../../../../lib/thread-chat';
+import { addExchange, answerStream, getChat, plainChatMessages, threadMessages } from '../../../../../lib/thread-chat';
 
 // Sends a message in a chat thread, streaming the model's reply as plain text.
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -14,7 +14,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const body = await request.json();
     if (!equal(body.csrf, session.csrf)) return new NextResponse('Forbidden.', { status: 403 });
     const question = typeof body.question === 'string' ? body.question.trim() : '';
-    if (!question || question.length > QUESTION_LIMIT) return new NextResponse(`Write a message of up to ${QUESTION_LIMIT.toLocaleString()} characters.`, { status: 400 });
+    if (!question) return new NextResponse('Write a message.', { status: 400 });
     const connection = await getConnection(session.userId);
     if (!connection) return new NextResponse('Connect the chat’s repository first.', { status: 403 });
     const chat = await getChat(id, session.userId, connection);
