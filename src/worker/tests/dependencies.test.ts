@@ -21,10 +21,16 @@ test('the sandbox network allows package registries and denies everything else',
   assert.ok(!SANDBOX_NETWORK.allowOut.some(host => /github|example/.test(host)));
 });
 
-test('dependencies are skipped without a root lockfile', async () => {
+test('dependencies are skipped without a root package.json and the agent is pointed at subdirectories', async () => {
   const fake = sandbox({});
-  assert.match(await installDependencies(fake.sandbox, '/ws', budget), /No package-lock\.json/);
+  assert.match(await installDependencies(fake.sandbox, '/ws', budget), /No package\.json.*subdirectory/);
   assert.deepEqual(fake.commands, []);
+});
+
+test('without a lockfile npm install runs from package.json and writes no lockfile', async () => {
+  const fake = sandbox({ '/ws/package.json': '{}' });
+  assert.match(await installDependencies(fake.sandbox, '/ws', budget), /from package\.json.*no lockfile/);
+  assert.match(fake.commands[1], /^npm install --no-package-lock /);
 });
 
 test('npm ci runs in the workspace and node_modules stays out of the diff', async () => {

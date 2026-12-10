@@ -26,16 +26,17 @@ export function createAgentSandbox(options: SandboxOpts) {
 export async function installDependencies(
   sandbox: CommandSandbox & FileSandbox, workspace: string, budget: (timeout: number) => number
 ): Promise<string> {
-  try {
-    await sandbox.files.read(`${workspace}/package-lock.json`);
-  } catch {
-    return 'No package-lock.json at the repository root; dependencies were not installed.';
+  const exists = (file: string) => sandbox.files.read(`${workspace}/${file}`).then(() => true, () => false);
+  const locked = await exists('package-lock.json');
+  if (!locked && !await exists('package.json')) {
+    return 'No package.json or package-lock.json at the repository root; dependencies were not installed. If the project lives in a subdirectory, install its dependencies there once with its package manager.';
   }
   try {
     // Keep node_modules out of the recorded diff even when the repository does not ignore it.
     await sandbox.commands.run(`printf 'node_modules\\n' >> ${workspace}/.git/info/exclude`, { timeoutMs: budget(30000) });
-    await sandbox.commands.run('npm ci --no-audit --no-fund --no-progress', { cwd: workspace, timeoutMs: budget(300000) });
-    return 'Installed dependencies from package-lock.json in the sandbox.';
+    // Without a lockfile, install from package.json but do not write a new lockfile into the diff.
+    await sandbox.commands.run(`${locked ? 'npm ci' : 'npm install --no-package-lock'} --no-audit --no-fund --no-progress`, { cwd: workspace, timeoutMs: budget(300000) });
+    return locked ? 'Installed dependencies from package-lock.json in the sandbox.' : 'Installed dependencies from package.json in the sandbox (no lockfile).';
   } catch (error) {
     if (error instanceof Error && /time budget/.test(error.message)) throw error;
     const stderr = errorField(error, 'stderr');
