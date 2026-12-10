@@ -198,6 +198,8 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   });
   const latestKey = latestStep?.key;
   const [selection, setSelection] = useState<{ openKey: string | null }>();
+  const [collapsedState, setCollapsedState] = useState<{ runId: Run['id']; attempts: number[] }>({ runId: run.id, attempts: [] });
+  const collapsedAttempts = collapsedState.runId === run.id ? collapsedState.attempts : [];
   const openKey = selection ? selection.openKey : latestKey;
   const pr = run.events.findLast(event => event.kind === 'pull_request' && isPullRequestUrl(event.message));
   const diff = run.events.findLast(event => event.kind === 'diff');
@@ -231,7 +233,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
         <div className="run-timeline-head">
           <h2>Timeline</h2>
           <div className="run-timeline-actions">
-            {latestKey && openKey !== latestKey && <button type="button" className="run-latest-logs" onClick={() => setSelection(undefined)}>See latest logs ↓</button>}
+            {latestKey && (openKey !== latestKey || collapsedAttempts.includes(latestStep.events[0].attempt)) && <button type="button" className="run-latest-logs" onClick={() => { setSelection(undefined); setCollapsedState({ runId: run.id, attempts: collapsedAttempts.filter(number => number !== latestStep.events[0].attempt) }); }}>See latest logs ↓</button>}
             <span className="run-live"><span className="ui-dot"/>{live ? 'Updates automatically' : 'Finished'}</span>
           </div>
         </div>
@@ -239,10 +241,15 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
         {steps.length ? <div className="run-attempts">{attempts.map(group => {
           const stopped = group.stop !== undefined && group.attempt < attempt;
           const span = group.steps.length ? (group.stop?.at ?? finished ?? new Date(group.steps.at(-1)!.at)).getTime() - group.steps[0].at.getTime() : 0;
+          const expanded = !collapsedAttempts.includes(group.attempt);
+          const attemptId = `run-${run.id}-attempt-${group.attempt}`;
           return <div key={group.attempt} className={`run-attempt${stopped ? ' run-attempt-stopped' : ''}`}>
-            <div className="run-attempt-head"><span>Attempt {group.attempt}</span>
-              {stopped ? <span className="run-attempt-warn">Stopped after {duration(span / 1000)}</span> : group.opened ? <span className="run-attempt-ok">Opened PR in {duration(span / 1000)}</span> : null}</div>
-            <ol>{group.steps.map(step => {
+            <button type="button" className="run-attempt-head" aria-expanded={expanded} aria-controls={attemptId} onClick={() => setCollapsedState({ runId: run.id, attempts: expanded ? [...collapsedAttempts, group.attempt] : collapsedAttempts.filter(number => number !== group.attempt) })}>
+              <span>Attempt {group.attempt}</span>
+              {stopped ? <span className="run-attempt-warn">Stopped after {duration(span / 1000)}</span> : group.opened ? <span className="run-attempt-ok">Opened PR in {duration(span / 1000)}</span> : null}
+              <svg className="run-attempt-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+            </button>
+            <ol id={attemptId} hidden={!expanded}>{group.steps.map(step => {
               const expanded = !stopped && openKey === step.key;
               const active = run.status === 'inspecting' && step === latestStep && (progressKinds.has(step.kind) || step.kind === 'step');
               const panelId = `run-${run.id}-step-${step.key}`;
