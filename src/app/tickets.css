@@ -92,3 +92,19 @@
 .ticket-row { height:auto; min-height:72px; border-radius:0; }
 .tickets-search input, .tickets-select select, .ticket-run-controls select { height:auto; padding:0; }
 .ticket-panel-header { display:block; height:auto; color:var(--text); font-size:inherit; }
+
+@media (max-width: 700px) {
+  .tickets-header { flex-wrap: wrap; }
+  .tickets-search, .tickets-select { min-height: 44px; }
+  .tickets-tabs button, .tickets-pagination button { min-height: 44px; min-width: 44px; }
+  .tickets-table { min-width: 0; }
+  .tickets-table-head { display: none; }
+  .ticket-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 16px; }
+  .ticket-identity, .ticket-source, .ticket-labels { grid-column: 1; }
+  .ticket-row > svg { grid-column: 2; grid-row: 1; }
+  .ticket-date { grid-column: 1; }
+  .ticket-title strong, .ticket-source strong { white-space: normal; overflow-wrap: anywhere; }
+  .ticket-source { padding-left: 28px; }
+  .ticket-labels, .ticket-date { margin-left: 28px; }
+  .ticket-labels:empty { display: none; }
+}

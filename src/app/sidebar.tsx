@@ -11,7 +11,7 @@ import { setPullRequestPreference, usePullRequestPreference } from './pull-reque
 import { SnoozeSettings, useDispositions } from './thread-preferences';
 import { isWorkspaceTab } from '../lib/workspace-tabs';
 import { navigateWorkspace, WorkspaceLink } from './workspace-navigation';
-import { createContext, useContext, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Connectors', 'Settings'];
 const modes = ['full', 'collapsed', 'hidden', 'hover'] as const;
@@ -21,7 +21,7 @@ const resolveTheme = (theme: Theme) => theme === 'system' ? (matchMedia('(prefer
 const SidebarContext = createContext<{ mode: Mode; setMode: (mode: Mode) => void; theme: Theme; setTheme: (theme: Theme) => void; pendingTab: string | null; setPendingTab: (tab: string | null) => void }>({ mode: 'full', setMode: () => {}, theme: 'dark', setTheme: () => {}, pendingTab: null, setPendingTab: () => {} });
 
 /** A workspace tab link that is highlighted as soon as it is clicked, while the server renders the new page. */
-function TabLink({ name, activeTab, children }: { name: string; activeTab: string; children: ReactNode }) {
+function TabLink({ name, activeTab, children, onSelect }: { name: string; activeTab: string; children: ReactNode; onSelect?: () => void }) {
   const { pendingTab, setPendingTab } = useContext(SidebarContext);
   const router = useRouter();
   const { lastHref } = useHomeCache();
@@ -29,6 +29,7 @@ function TabLink({ name, activeTab, children }: { name: string; activeTab: strin
   const href = name === 'Home' ? lastHref : name === 'Executions' ? lastExecution : `/?tab=${name.toLowerCase()}`;
   const current = (pendingTab ?? activeTab) === name;
   function click(event: MouseEvent) {
+    if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0) onSelect?.();
     if (name === activeTab || (isWorkspaceTab(activeTab.toLowerCase()) && isWorkspaceTab(name.toLowerCase())) ||
         event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     setPendingTab(name);
@@ -86,8 +87,25 @@ export function Icon({ name }: { name: string }) {
   return <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 
-function Navigation({ activeTab, mobile = false }: { activeTab: string; mobile?: boolean }) {
-  return <nav className={mobile ? 'mobile-nav' : undefined} aria-label="Workspace">{tabs.map(name => <TabLink key={name} name={name} activeTab={activeTab}><Icon name={name}/><span>{name}</span></TabLink>)}</nav>;
+function Navigation({ activeTab }: { activeTab: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const query = matchMedia('(min-width: 701px)');
+    const closeOnDesktop = () => { if (query.matches) dialog.current?.close(); };
+    query.addEventListener('change', closeOnDesktop);
+    return () => query.removeEventListener('change', closeOnDesktop);
+  }, []);
+  const extraActive = groups[1].includes(activeTab);
+  return <>
+    <nav className="mobile-nav" aria-label="Workspace">
+      {groups[0].map(name => <TabLink key={name} name={name} activeTab={activeTab}><Icon name={name}/><span>{name}</span></TabLink>)}
+      <button type="button" className="mobile-menu-button" aria-label="Open more navigation" aria-haspopup="dialog" aria-controls="mobile-menu" data-active={extraActive || undefined} onClick={() => dialog.current?.showModal()}><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>More</span></button>
+    </nav>
+    <dialog ref={dialog} id="mobile-menu" className="mobile-menu" aria-labelledby="mobile-menu-title" onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+      <div className="mobile-menu-head"><h2 id="mobile-menu-title">More navigation</h2><button type="button" aria-label="Close navigation" onClick={() => dialog.current?.close()}><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <nav aria-label="More workspace navigation">{groups[1].map(name => <TabLink key={name} name={name} activeTab={activeTab} onSelect={() => dialog.current?.close()}><Icon name={name}/><span>{name}</span></TabLink>)}</nav>
+    </dialog>
+  </>;
 }
 const groups = [['Home', 'Loops', 'Executions', 'Tickets'], ['Rules', 'Connectors', 'Settings']];
 
@@ -129,7 +147,7 @@ export function Sidebar({ activeTab: serverTab, user, repository, attention = []
 }
 export function WorkspaceHeader({ activeTab, detail }: { activeTab: string; detail?: string }) {
   const { mode, setMode } = useContext(SidebarContext);
-  return <><header>{mode !== 'full' && <button type="button" className="sidebar-toggle" onClick={() => setMode('full')} aria-label="Open sidebar" title="Open sidebar" aria-controls="main-sidebar"><Icon name="Toggle"/></button>}<WorkspaceLink href="/?tab=home" className="crumb-root">EniLoop</WorkspaceLink><span className="crumb">/</span>{detail ? <><ExecutionLink href="/?tab=executions" className="crumb-link">{activeTab}</ExecutionLink><span className="crumb">/</span><span className="crumb-current">{detail}</span></> : <span className="crumb-current">{activeTab}</span>}</header><Navigation activeTab={activeTab} mobile/></>;
+  return <><header>{mode !== 'full' && <button type="button" className="sidebar-toggle" onClick={() => setMode('full')} aria-label="Open sidebar" title="Open sidebar" aria-controls="main-sidebar"><Icon name="Toggle"/></button>}<WorkspaceLink href="/?tab=home" className="crumb-root">EniLoop</WorkspaceLink><span className="crumb">/</span>{detail ? <><ExecutionLink href="/?tab=executions" className="crumb-link">{activeTab}</ExecutionLink><span className="crumb">/</span><span className="crumb-current">{detail}</span></> : <span className="crumb-current">{activeTab}</span>}</header><Navigation activeTab={activeTab}/></>;
 }
 export function SidebarSettings() {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);
@@ -156,6 +174,6 @@ export function SidebarSettings() {
       <SettingsRow label="Developer mode" description="Show agent debug records in execution timelines and copied logs." htmlFor="developer-mode"><Toggle id="developer-mode" label="Developer mode" checked={developerMode} onChange={event => setDeveloperMode(event.target.checked)}/></SettingsRow>
     </SettingsGroup>
     <p className="settings-credit">Composer, model picker, streaming response and toast by <a href="https://www.rareui.com/" target="_blank" rel="noreferrer">Rare UI</a>.</p>
-    <p className="sidebar-narrow-note">Sidebar views are available on screens wider than 700px. On this screen, navigation stays at the top.</p>
+    <p className="sidebar-narrow-note">Sidebar views are available on screens wider than 700px. On this screen, use the navigation tabs and More menu.</p>
   </div>;
 }

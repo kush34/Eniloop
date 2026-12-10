@@ -115,8 +115,12 @@ header .crumb-current { color: var(--text); }
 @keyframes run-spin { to { transform: rotate(360deg); } }
 .run-attempts { display: flex; flex-direction: column; gap: var(--space-5, 20px); }
 .run-attempt > ol { list-style: none; margin: 0; padding: 0; }
-.run-attempt-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; padding: 0 4px; color: var(--muted); font-size: var(--text-sm); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
-.run-attempt-head > span + span { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.run-attempt-head { display: flex; justify-content: flex-start; align-items: center; gap: 12px; width: 100%; height: auto; min-height: 40px; margin-bottom: 8px; padding: 4px; background: transparent; color: var(--muted); font-size: var(--text-sm); font-weight: 600; letter-spacing: .04em; text-align: left; text-transform: uppercase; }
+.run-attempt-head:hover { background: var(--surface-2); color: var(--text); }
+.run-attempt-head > span + span { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.run-attempt-chevron { flex: none; margin-left: auto; }
+.run-attempt-head > span + span + .run-attempt-chevron { margin-left: 0; }
+.run-attempt-head[aria-expanded="true"] .run-attempt-chevron { transform: rotate(90deg); }
 .run-attempt-ok { color: var(--success-text); }
 .run-attempt-warn { color: var(--warning); }
 .run-attempt-stopped { padding: 14px var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-lg, 12px); background: var(--surface); }
@@ -392,3 +396,40 @@ button[data-slot="streaming-response-button"]:hover { background: var(--surface-
 .thread-ask .home-prompt { position: sticky; bottom: -32px; z-index: 5; margin-top: 0; padding: var(--space-3) 0; background: var(--bg, var(--background)); }
 /* .home-main scrolls with 32px padding that sticky insets by; on mobile the page scrolls instead. */
 @media (max-width: 800px) { .thread-ask .home-prompt { bottom: 0; } }
+
+/* Keep the workspace usable on narrow touch screens. */
+@media (max-width: 700px) {
+  aside#main-sidebar { display: none; }
+  .content { padding-bottom: calc(65px + env(safe-area-inset-bottom, 0px)); }
+  .content > header { padding-inline: 16px; min-width: 0; }
+  .content > header .crumb-current { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-nav { position: fixed; z-index: 20; right: 0; bottom: 0; left: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); overflow: visible; border-top: 1px solid var(--border); border-bottom: 0; background: var(--bg); }
+  .mobile-nav a, .mobile-nav .mobile-menu-button { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; min-height: 52px; height: auto; padding: 5px 1px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); font-size: 10px; line-height: 1.2; white-space: nowrap; }
+  .mobile-nav a[aria-current], .mobile-nav .mobile-menu-button[data-active] { background: var(--surface-3); color: var(--text); }
+  .mobile-nav .nav-icon { width: 18px; height: 18px; }
+  .mobile-menu[open] { position: fixed; inset: 0 0 0 auto; width: min(300px, 85vw); max-width: none; max-height: none; height: 100dvh; margin: 0; padding: 16px; border: 0; border-left: 1px solid var(--border); background: var(--bg); color: var(--text); }
+  .mobile-menu::backdrop { background: rgba(0, 0, 0, .5); }
+  .mobile-menu-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+  .mobile-menu-head h2 { margin: 0; font-size: 16px; }
+  .mobile-menu-head button { width: 44px; height: 44px; padding: 0; background: transparent; color: var(--text); }
+  .mobile-menu nav { display: grid; gap: 4px; }
+  .mobile-menu nav a { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 12px; border-radius: var(--radius); color: var(--muted); }
+  .mobile-menu nav a[aria-current] { background: var(--surface-3); color: var(--text); }
+  .ui-page { padding: 20px 16px; }
+  .home-main { padding: 24px 16px; }
+  .thread-ask .home-prompt, .thread-steer { bottom: calc(65px + env(safe-area-inset-bottom, 0px)); }
+  .home-compose h1 { font-size: 24px; }
+  .thread-header, .thread-actions { flex-wrap: wrap; }
+  .thread-actions { gap: 8px 14px; }
+  .thread-actions a { min-height: 44px; display: inline-flex; align-items: center; }
+  .thread-new, .thread-search input { height: 44px; }
+  .thread-new { width: 44px; }
+  .side-group summary { min-height: 44px; }
+  .settings-page { padding: 24px 0; }
+  .panel:has(.settings-page) { margin: 0 auto; padding: 0 16px; }
+  .settings-page .ui-settings-control, .settings-page .ui-segmented { max-width: 100%; }
+  .settings-page .ui-segmented { flex-wrap: wrap; }
+  .settings-page .ui-segmented button { min-height: 44px; }
+  .theme-tiles { flex-wrap: wrap; }
+  input:not([type]), input[type="text"], input[type="search"], input[type="number"], input[type="time"], input[type="datetime-local"], textarea, select { font-size: 16px; }
+}
