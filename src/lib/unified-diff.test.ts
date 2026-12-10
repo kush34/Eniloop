@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { parseUnifiedDiff } from './unified-diff.ts';
+import { parseUnifiedDiff, sideBySideLines } from './unified-diff.ts';
+
+test('pairs changed lines and keeps context aligned in side-by-side view', () => {
+  const lines = parseUnifiedDiff(['diff --git a/a b/a', '@@ -1,3 +1,4 @@', ' context', '-old', '+new', '+extra', ' tail'].join('\n'))[0].hunks[0].lines;
+  assert.deepEqual(sideBySideLines(lines), [[lines[0], lines[0]], [lines[1], lines[2]], [null, lines[3]], [lines[4], lines[4]]]);
+});
 
 test('parses file hunks, change counts, and old/new line numbers', () => {
   const files = parseUnifiedDiff([

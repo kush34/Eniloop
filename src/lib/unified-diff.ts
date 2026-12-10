@@ -8,6 +8,23 @@ export type DiffLine = {
 export type DiffHunk = { header: string; lines: DiffLine[] };
 export type DiffFile = { name: string; added: number; removed: number; binary: boolean; hunks: DiffHunk[] };
 
+export function sideBySideLines(lines: DiffLine[]): [DiffLine | null, DiffLine | null][] {
+  const rows: [DiffLine | null, DiffLine | null][] = [];
+  for (let i = 0; i < lines.length;) {
+    if (lines[i].type === ' ') {
+      rows.push([lines[i], lines[i]]);
+      i++;
+      continue;
+    }
+    const removed: DiffLine[] = [], added: DiffLine[] = [];
+    while (i < lines.length && lines[i].type !== ' ') {
+      (lines[i].type === '-' ? removed : added).push(lines[i++]);
+    }
+    for (let j = 0; j < Math.max(removed.length, added.length); j++) rows.push([removed[j] ?? null, added[j] ?? null]);
+  }
+  return rows;
+}
+
 export function parseUnifiedDiff(patch: string): DiffFile[] {
   const files: DiffFile[] = [];
   let file: DiffFile | undefined;
