@@ -219,12 +219,11 @@ export async function runAgent(
       throw new Error('SIE agent returned invalid tool arguments.');
     }
     const command = dig(args, 'command'), description = dig(args, 'description');
-    if (!isRecord(args) || typeof command !== 'string' || !command.trim() || command.length > 10000 || Object.keys(args).some(key => key !== 'command' && key !== 'description') || (description !== undefined && typeof description !== 'string')) {
+    if (!isRecord(args) || typeof command !== 'string' || !command.trim() || Object.keys(args).some(key => key !== 'command' && key !== 'description') || (description !== undefined && typeof description !== 'string')) {
       const reasons = [
         !isRecord(args) && 'arguments are not an object',
         typeof command !== 'string' && `command is ${command === null ? 'null' : typeof command}, expected a string`,
         typeof command === 'string' && !command.trim() && 'command is empty',
-        typeof command === 'string' && command.length > 10000 && `command length ${command.length} exceeds 10000`,
         isRecord(args) && Object.keys(args).some(key => key !== 'command' && key !== 'description') && `unexpected keys: ${Object.keys(args).filter(key => key !== 'command' && key !== 'description').slice(0, 20).map(key => diagnosticExcerpt(key).slice(0, 100)).join(', ')}`,
         description !== undefined && typeof description !== 'string' && `description is ${description === null ? 'null' : typeof description}, expected a string`,
       ].filter(Boolean);
