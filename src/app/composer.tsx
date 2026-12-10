@@ -47,7 +47,6 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     if (number && !issues.some(issue => String(issue.number) === number)) {
       setValue(prompt); setError(`#${number} is not an open issue in ${repository.name}. Choose one below, or remove the issue reference to start a task.`); return;
     }
-    if (instructions.length > 4000) { setValue(prompt); setError('Keep your instructions under 4000 characters.'); return; }
     const search = window.location.search;
     setPending(true); setError('');
     const data = new FormData();
@@ -76,7 +75,6 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     finally { setPending(false); }
   }
   async function startChat(prompt: string) {
-    if (prompt.length > 2000) { setValue(prompt); setError('Keep your message under 2000 characters.'); return; }
     const search = window.location.search;
     setPending(true); setError('');
     try {
