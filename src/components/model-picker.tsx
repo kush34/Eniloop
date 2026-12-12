@@ -1,6 +1,7 @@
 'use client'
 
 import { Check, ChevronsUpDown, Search } from 'lucide-react'
+import { featuredModels } from '../lib/model-options'
 import {
     AnimatePresence,
     animate,
@@ -126,6 +127,7 @@ function ModelPicker({
     const [foldTo, setFoldTo] = useState<string | undefined>(undefined)
     const [picked, setPicked] = useState<string | undefined>(undefined)
     const [query, setQuery] = useState('')
+    const [showAll, setShowAll] = useState(false)
     const [active, setActive] = useState(0)
 
     const rootRef = useRef<HTMLDivElement>(null)
@@ -144,8 +146,11 @@ function ModelPicker({
     const open = phase === 'open'
     const filtered = useMemo(() => {
         const q = query.trim().toLowerCase()
-        return q ? models.filter((model) => `${model.name} ${model.provider ?? ''}`.toLowerCase().includes(q)) : models
-    }, [models, query])
+        if (q) return models.filter((model) => `${model.name} ${model.provider ?? ''} ${model.id}`.toLowerCase().includes(q))
+        if (showAll) return models
+        const featured = featuredModels(models.map(model => model.id))
+        return featured.flatMap(id => models.filter(model => model.id === id))
+    }, [models, query, showAll])
     const detailed = models.some((model) => model.description || model.speed || model.intelligence)
     const current = filtered[active]
 
@@ -154,7 +159,8 @@ function ModelPicker({
             return
         }
         setQuery('')
-        setActive(Math.max(0, models.indexOf(selected)))
+        setShowAll(false)
+        setActive(Math.max(0, featuredModels(models.map(model => model.id)).indexOf(selected.id)))
         setPhase('open')
     }
 
@@ -373,6 +379,11 @@ function ModelPicker({
     }, [active, open])
 
     const onPanelKey = (event: React.KeyboardEvent) => {
+        if (event.target instanceof HTMLButtonElement) {
+            if (event.key === 'Escape') { event.preventDefault(); close(selectedId, 'keyboard') }
+            else if (event.key === 'Tab' && !event.shiftKey) close(selectedId, false)
+            return
+        }
         const count = filtered.length
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault()
@@ -390,7 +401,7 @@ function ModelPicker({
         } else if (event.key === 'Escape') {
             event.preventDefault()
             close(selectedId, 'keyboard')
-        } else if (event.key === 'Tab') {
+        } else if (event.key === 'Tab' && (showAll || !!query.trim() || filtered.length >= models.length || event.shiftKey)) {
             close(selectedId, false)
         }
     }
@@ -571,6 +582,10 @@ function ModelPicker({
                                 </div>
                             )}
                         </div>
+
+                        {!query.trim() && !showAll && filtered.length < models.length && (
+                            <button type="button" className="model-picker-more" onClick={() => { setShowAll(true); setActive(0) }}>More models</button>
+                        )}
 
                         {detailed && current && (
                             <div className="flex flex-col gap-1.5 border-t border-black/[0.06] px-3.5 py-3 text-[12px] text-black/45 dark:border-white/[0.06] dark:text-white/45">

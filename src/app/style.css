@@ -965,8 +965,11 @@ html.sidebar-pending body { visibility: hidden; }
 .home-model-picker [data-slot="model-picker-surface"] { background: var(--secondary); border-color: var(--border-strong); }
 .home-model-picker [data-slot="model-picker-panel"] { color: var(--foreground); }
 .home-model-picker [data-slot="model-picker-panel"] * { color: inherit; border-color: var(--border); }
+.home-model-picker [data-slot="model-picker-panel"] input { min-width: 0; padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; }
 .home-model-picker [data-slot="model-picker-panel"] input::placeholder { color: var(--muted-foreground); }
 .home-model-picker [data-slot="model-picker-highlight"] { background: var(--secondary-active); }
+.home-model-picker [data-slot="model-picker-panel"] .model-picker-more { justify-content: flex-start; height: 40px; margin: 0 6px 6px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--foreground); font: inherit; cursor: pointer; }
+.home-model-picker [data-slot="model-picker-panel"] .model-picker-more:hover, .home-model-picker [data-slot="model-picker-panel"] .model-picker-more:focus-visible { background: var(--secondary-active); outline: 2px solid var(--primary); outline-offset: -2px; }
 .home-prompt [data-slot="prompt-box-actions"] { overflow: hidden; }
 button.composer-select-trigger { display: inline-flex; align-items: center; gap: 7px; flex: 1 1 0; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--background); color: var(--foreground); font-size: 12px; font-weight: 400; text-align: left; }
 button.composer-select-trigger:hover { background: var(--secondary-hover); }
