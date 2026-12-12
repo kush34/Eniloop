@@ -89,7 +89,7 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
     </div>}
     <div className="home-prompt"><PromptBox value={value} onValueChange={setValue} onSubmit={prompt => void ask(prompt)} status={busy ? 'streaming' : 'idle'} onStop={() => abort.current?.abort()}
       efforts={[{ id: 'ask', label: 'Ask' }]} hint={null} placeholder={messages.length ? 'Ask a follow-up…' : suggestions}
-      inputProps={{ 'aria-label': title, maxLength: 2000 }}/></div>
+      inputProps={{ 'aria-label': title }}/></div>
     {error && <p className="notice" role="alert">{error}</p>}
   </section>;
 }

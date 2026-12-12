@@ -58,12 +58,44 @@ test('agent accepts a task without an issue', async () => {
   assert.equal(await runAgent(client, idle, { title: 'Add tests', body: 'Add five backend tests' }), 'Done');
 });
 
-test('agent continues beyond 150 turns', async () => {
-  let calls = 0;
-  const client = { chatCompletions: async () => ++calls <= 150 ? shell('{"command":"true"}') : stop('Done') };
+test('agent asks for a final report without tools once the turn budget is spent', async () => {
+  const requests: ChatRequest[] = [];
+  const client = { chatCompletions: async (request: ChatRequest) => {
+    requests.push(request);
+    return request.tools ? shell('{"command":"true","description":"Check"}') : stop('Final report');
+  } };
   const sandbox: CommandSandbox = { commands: { run: async () => ({ exitCode: 0, stdout: '' }) } };
+  const notices: string[] = [];
+  assert.equal(await runAgent(client, sandbox, {}, message => notices.push(message)), 'Final report');
+  assert.equal(requests.length, 61);
+  assert.ok(requests.slice(0, 60).every(request => request.tools));
+  const last = requests[60];
+  assert.equal(last.tools, undefined);
+  assert.equal(last.parallel_tool_calls, undefined);
+  assert.match(text(last.messages.at(-1)), /Turn budget reached/);
+  assert.ok(notices.includes('Turn limit reached · asking SIE for a final report (turn 61)'));
+});
+
+test('agent tells the model to stop after a passing check and not to hide failures', async () => {
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => {
+    assert.match(text(messages[0]), /stop and report instead of polishing/);
+    assert.match(text(messages[0]), /do not hide failures with "\|\| true"/);
+    return stop('Done');
+  } };
+  await runAgent(client, idle, {});
+});
+
+test('agent keeps up to 12000 characters of command output', async () => {
+  let calls = 0;
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => {
+    if (calls++ === 0) return shell('{"command":"cat big","description":"Read"}');
+    const output = text(messages.at(-1));
+    assert.ok(output.includes('y'.repeat(11000)));
+    assert.match(output, /Output truncated/);
+    return stop('Done');
+  } };
+  const sandbox: CommandSandbox = { commands: { run: async () => ({ exitCode: 0, stdout: 'y'.repeat(13000) }) } };
   assert.equal(await runAgent(client, sandbox, {}), 'Done');
-  assert.equal(calls, 151);
 });
 
 test('agent receives the actual dependency setup result and bounded network guidance', async () => {
@@ -86,9 +118,16 @@ test('invalid shell arguments record the validation reason without command conte
   const diagnostics: string[] = [];
   const client = { chatCompletions: async () => shell(JSON.stringify({ command: 'x'.repeat(10001), extra: true })) };
   await assert.rejects(runAgent(client, idle, {}, undefined, undefined, undefined, [], '', undefined, undefined, message => diagnostics.push(message)), /invalid shell arguments/);
-  assert.match(diagnostics[0], /command length 10001 exceeds 10000/);
   assert.match(diagnostics[0], /unexpected keys: extra/);
   assert.doesNotMatch(diagnostics[0], /x{20}/);
+});
+
+test('agent passes shell commands longer than 10000 characters to the sandbox', async () => {
+  const command = 'x'.repeat(12005);
+  let calls = 0;
+  const client = { chatCompletions: async () => ++calls === 1 ? shell(JSON.stringify({ command })) : stop('Done') };
+  const sandbox: CommandSandbox = { commands: { run: async cmd => { assert.equal(cmd, command); return { exitCode: 0, stdout: '' }; } } };
+  assert.equal(await runAgent(client, sandbox, {}), 'Done');
 });
 
 test('malformed shell JSON records a diagnostic without its contents', async () => {

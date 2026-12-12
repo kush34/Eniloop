@@ -4,6 +4,11 @@ import { join, resolve } from 'node:path';
 
 if (process.argv.includes('--if-vercel') && process.env.VERCEL !== '1') process.exit(0);
 
+// Vercel installs only the root package, but the app imports the worker package.
+if (process.env.VERCEL === '1') {
+  execFileSync('npm', ['ci', '--prefix', 'src/worker'], { stdio: 'inherit' });
+}
+
 const run = (file, args) => execFileSync(file, args, { encoding: 'utf8' }).trim();
 const git = run('sh', ['-c', 'command -v git']);
 const https = join(run(git, ['--exec-path']), 'git-remote-https');

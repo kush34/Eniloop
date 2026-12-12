@@ -8,7 +8,7 @@ import { WorkflowEditor, WorkflowList } from './workflow-views';
 import type { Issue, Repository } from '../lib/github';
 import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
 
-export async function Loops({ id, version }: { id?: string; version?: string }) {
+export async function Loops({ id, version, template }: { id?: string; version?: string; template?: string }) {
   const sessionId = (await cookies()).get('eniloo')?.value;
   let session;
   try {
@@ -53,8 +53,8 @@ export async function Loops({ id, version }: { id?: string; version?: string }) 
     if (available.status === 'fulfilled') labels = available.value;
     issueError = open.status === 'rejected' || history.status === 'rejected';
   }
-  return <WorkflowEditor key={`${id}:${version ?? ''}`} initial={workflow}
+  return <WorkflowEditor key={`${id}:${version ?? ''}:${template ?? ''}`} initial={workflow}
     historical={historical} labels={labels}
-    template={id === 'new' && version === 'starter'} csrf={session.csrf} repository={repository} issues={issues.map(({ number, title }) => ({ number, title }))}
+    template={id === 'new' ? template ?? (version === 'starter' ? 'starter' : undefined) : undefined} csrf={session.csrf} repository={repository} issues={issues.map(({ number, title }) => ({ number, title }))}
     sources={sources} issueError={issueError} requestKey={random()} model={model}/>;
 }

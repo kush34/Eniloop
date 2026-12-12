@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
     // Only the literal "home" changes where we go next; the value is never used in a URL.
     if (!sourceRequested && form.get('return_to') === 'home') home = { origin, issue: !directTask && typeof issueValue === 'string' ? issueValue : '' };
     // Optional requester instructions sent with an issue from the Home composer.
-    if (promptValue !== null && (typeof promptValue !== 'string' || promptValue.length > 4000)) return fail('connection', 'Instructions must be text under 4000 characters.', 400);
+    if (promptValue !== null && typeof promptValue !== 'string') return fail('connection', 'Instructions must be text.', 400);
     const prompt = typeof promptValue === 'string' ? promptValue.trim() : '';
     if (directTask && (sourceRequested || issueValue !== null || !prompt)) return fail('connection', 'A task description is required.', 400);
     const saved = await getConnection(session.userId);

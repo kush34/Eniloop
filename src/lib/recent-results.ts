@@ -2,7 +2,7 @@ const lifetime = 30_000;
 const capacity = 24;
 
 /** Reuse recent successful reads and share a pending read for the same key. */
-export function recentResults<T>() {
+export function recentResults<T>(maxAge = lifetime) {
   const entries = new Map<string, { result: Promise<T>; expires: number }>();
 
   function read(key: string, load: () => Promise<T>): Promise<T> {
@@ -15,7 +15,7 @@ export function recentResults<T>() {
     const entry = { result: Promise.resolve().then(load), expires: Infinity };
     entries.set(key, entry);
     void entry.result.then(
-      () => { entry.expires = Date.now() + lifetime; },
+      () => { entry.expires = Date.now() + maxAge; },
       () => { if (entries.get(key) === entry) entries.delete(key); },
     );
     return entry.result;
