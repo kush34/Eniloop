@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { BrandLogo, Kbd, Segmented, SettingsGroup, SettingsRow, Toggle } from '../components/ui';
+import { BrandLogo, Button, Kbd, Segmented, SettingsGroup, SettingsRow, Toggle } from '../components/ui';
 import { ExecutionLink, useExecutionCache } from './execution-cache';
 import { useHomeCache } from './thread-navigation';
 import { NotificationSettings } from './completion-notifications';
@@ -189,7 +189,7 @@ export function WorkspaceHeader({ activeTab, detail }: { activeTab: string; deta
   const { mode, setMode } = useContext(SidebarContext);
   return <><header>{mode !== 'full' && <button type="button" className="sidebar-toggle" onClick={() => setMode('full')} aria-label="Open sidebar" title="Open sidebar" aria-controls="main-sidebar"><Icon name="Toggle"/></button>}<WorkspaceLink href="/?tab=home" className="crumb-root">EniLoop</WorkspaceLink><span className="crumb">/</span>{detail ? <><ExecutionLink href="/?tab=executions" className="crumb-link">{activeTab}</ExecutionLink><span className="crumb">/</span><span className="crumb-current">{detail}</span></> : <span className="crumb-current">{activeTab}</span>}</header><Navigation activeTab={activeTab}/></>;
 }
-export function SidebarSettings() {
+export function SidebarSettings({ csrfToken }: { csrfToken?: string }) {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);
   const developerMode = useDeveloperMode();
   const createPullRequest = usePullRequestPreference();
@@ -210,6 +210,11 @@ export function SidebarSettings() {
     </SettingsGroup>
     <SnoozeSettings/>
     <NotificationSettings/>
+    {csrfToken && <SettingsGroup title="Account">
+      <SettingsRow label="GitHub account" description="Sign out of your GitHub account on this device.">
+        <form method="post" action="/api/auth/logout"><input type="hidden" name="csrf" value={csrfToken}/><Button type="submit">Sign out</Button></form>
+      </SettingsRow>
+    </SettingsGroup>}
     <SettingsGroup title="Developer">
       <SettingsRow label="Developer mode" description="Show agent debug records in execution timelines and copied logs." htmlFor="developer-mode"><Toggle id="developer-mode" label="Developer mode" checked={developerMode} onChange={event => setDeveloperMode(event.target.checked)}/></SettingsRow>
     </SettingsGroup>
