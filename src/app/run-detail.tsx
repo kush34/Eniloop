@@ -7,7 +7,6 @@ import { isPullRequestUrl, liveSeconds, runWorking, threadState } from '../lib/t
 import type { ExecutionRun as Run } from '../lib/execution-data';
 import { formatRunLogs, visibleRunEvents } from '../lib/run-logs';
 import { useDeveloperMode } from './developer-mode';
-import { useDemoMode } from './demo-mode';
 import { SieModelBadge } from '../components/sie-model-badge';
 import { modelLabel } from '../lib/model-options';
 import { parseUnifiedDiff, sideBySideLines, type DiffLine } from '../lib/unified-diff';
@@ -227,31 +226,6 @@ function PullRequestAside({ pullRequest, url }: { pullRequest: PullRequestView; 
   </>;
 }
 
-function DemoReplay({ run, steps, onClose }: { run: Run; steps: Step[]; onClose: () => void }) {
-  const [count, setCount] = useState(1);
-  const [playing, setPlaying] = useState(true);
-  const finished = count >= steps.length;
-  useEffect(() => {
-    if (!playing || finished) return;
-    const timer = window.setInterval(() => setCount(value => Math.min(value + 1, steps.length)), 45000 / Math.max(steps.length - 1, 1));
-    return () => window.clearInterval(timer);
-  }, [playing, finished, steps.length]);
-  const state = threadState(run);
-  const pr = run.events.findLast(event => event.kind === 'pull_request' && isPullRequestUrl(event.message));
-  return <Page>
-    <div className="run-head"><div className="run-head-main"><div className="run-head-status"><StatusPill solid tone="accent">Recorded demo replay</StatusPill><span>Run #{run.id}</span></div><h1>{run.title || 'Task'}</h1><p className="run-step-note">Replaying recorded activity at an accelerated pace. No agent is running.</p></div>
-      <div className="run-head-actions"><Button onClick={onClose}>Exit replay</Button></div></div>
-    <section className="run-timeline" aria-label="Demo replay timeline">
-      <div className="run-timeline-head"><h2>Recorded timeline</h2><div className="run-timeline-actions">
-        {!finished && <><Button onClick={() => setPlaying(value => !value)}>{playing ? 'Pause' : 'Resume'}</Button><Button onClick={() => setCount(steps.length)}>Show outcome</Button></>}
-        {finished && <Button onClick={() => { setCount(1); setPlaying(true); }}>Replay again</Button>}
-      </div></div>
-      <ol className="demo-replay-steps">{steps.slice(0, count).map(step => <li key={step.key}><strong>{step.title}</strong><StepBody step={step}/></li>)}</ol>
-      {finished && <div className="demo-replay-outcome" role="status"><h2>Recorded outcome: {state.label}</h2>{pr && <p><a href={pr.message} target="_blank" rel="noreferrer">View recorded pull request ↗</a></p>}<Button onClick={onClose}>View full execution and diff</Button></div>}
-    </section>
-  </Page>;
-}
-
 export function RunDetail({ run, extras, actions, details, pullRequest, onRefresh, refreshing, refreshFailed }: {
   run: Run; extras?: ReactNode; actions?: ReactNode; details?: { label: string; value: ReactNode }[];
   pullRequest?: PullRequestView | null;
@@ -262,8 +236,6 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const seenRunEvents = useRef(new Set(run.events.map(event => event.id)));
   const arrivingEvents = new Set(run.events.filter(event => !seenRunEvents.current.has(event.id)).map(event => event.id));
   useEffect(() => { for (const event of run.events) seenRunEvents.current.add(event.id); }, [run.events]);
-  const demoMode = useDemoMode();
-  const [replaying, setReplaying] = useState(false);
   const visibleEvents = visibleRunEvents(run.events, developerMode);
   const state = threadState(run);
   const live = ['queued', 'inspecting', 'awaiting_approval'].includes(run.status);
@@ -302,7 +274,6 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
-  if (demoMode && replaying && !live && steps.length) return <DemoReplay key={run.id} run={run} steps={steps} onClose={() => setReplaying(false)}/>;
   return <Page>
     <div className="run-head">
       <div className="run-head-main">
@@ -310,7 +281,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
         <h1>{run.title || 'Task'}</h1>
         <div className="run-meta">{meta.map((item, index) => <span key={index}>{item}</span>)}</div>
       </div>
-      <div className="run-head-actions">{demoMode && !live && steps.length > 0 && <Button onClick={() => setReplaying(true)}>Play demo replay</Button>}<CopyRunLogs logs={logs} disabled={!visibleEvents.length}/><Button className="run-icon-btn" onClick={onRefresh} disabled={refreshing} aria-label={refreshing ? 'Refreshing timeline' : 'Refresh timeline'} title={refreshing ? 'Refreshing…' : 'Refresh'}><svg className={refreshing ? 'run-spin' : undefined} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></Button><details className="run-log-menu" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }} onKeyDown={event => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}><summary className="ui-btn ui-btn-secondary ui-btn-md run-icon-btn" aria-label="Log options" title="Log options"><Ellipsis size={16} aria-hidden="true"/></summary><div className="run-log-menu-items"><button type="button" onClick={event => { openRawLogs(false); event.currentTarget.closest('details')!.open = false; }}>View raw logs ({run.events.length} events) ↗</button><button type="button" onClick={event => { openRawLogs(true); event.currentTarget.closest('details')!.open = false; }}>Download logs ↓</button></div></details>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md run-view-pr" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
+      <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!visibleEvents.length}/><Button className="run-icon-btn" onClick={onRefresh} disabled={refreshing} aria-label={refreshing ? 'Refreshing timeline' : 'Refresh timeline'} title={refreshing ? 'Refreshing…' : 'Refresh'}><svg className={refreshing ? 'run-spin' : undefined} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></Button><details className="run-log-menu" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }} onKeyDown={event => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}><summary className="ui-btn ui-btn-secondary ui-btn-md run-icon-btn" aria-label="Log options" title="Log options"><Ellipsis size={16} aria-hidden="true"/></summary><div className="run-log-menu-items"><button type="button" onClick={event => { openRawLogs(false); event.currentTarget.closest('details')!.open = false; }}>View raw logs ({run.events.length} events) ↗</button><button type="button" onClick={event => { openRawLogs(true); event.currentTarget.closest('details')!.open = false; }}>Download logs ↓</button></div></details>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md run-view-pr" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
     </div>
     <dl className="run-stats">
       <div><dt>Changes</dt><dd>{diffs.length} file{diffs.length === 1 ? '' : 's'} <span className="run-add">+{added}</span> <span className="run-del">−{removed}</span></dd></div>
