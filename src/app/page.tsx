@@ -19,7 +19,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
   const initialMode = savedMode === 'collapsed' || savedMode === 'hidden' || savedMode === 'hover' ? savedMode : 'full';
   const activeTab = tabs.find(name => name.toLowerCase() === tab) ?? 'Home';
   if (isWorkspaceTab(activeTab.toLowerCase())) {
-    const csrfToken = activeTab === 'Settings' ? (await getSession(cookieStore.get('eniloo')?.value))?.csrf : undefined;
+    const csrfToken = (await getSession(cookieStore.get('eniloo')?.value).catch(() => null))?.csrf;
     return <SidebarProvider initialMode={initialMode}>
       <Suspense fallback={<Sidebar/>}><AppSidebar/></Suspense>
       <WorkspaceView csrfToken={csrfToken}/>
