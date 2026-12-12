@@ -11,8 +11,8 @@ import { TicketsView } from './tickets-view';
 import { Page, PageHeader } from '../components/ui';
 export const dynamic = 'force-dynamic';
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Settings'];
-export default async function Home({ searchParams }: { searchParams: Promise<{ tab?: string; workflow?: string; version?: string; repo?: string; refresh?: string }> }) {
-  const { tab, workflow, version, repo, refresh } = await searchParams;
+export default async function Home({ searchParams }: { searchParams: Promise<{ tab?: string; workflow?: string; version?: string; repo?: string; refresh?: string; category?: string; template?: string }> }) {
+  const { tab, workflow, version, repo, refresh, category, template } = await searchParams;
   const savedMode = (await cookies()).get('eniloo-sidebar')?.value;
   const initialMode = savedMode === 'collapsed' || savedMode === 'hidden' || savedMode === 'hover' ? savedMode : 'full';
   const activeTab = tabs.find(name => name.toLowerCase() === tab) ?? 'Home';
@@ -27,7 +27,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
     </section>
   </SidebarProvider>;
   if (activeTab === 'Loops') return <SidebarProvider initialMode={initialMode}><Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
-    <section className="content loops-content"><WorkspaceHeader activeTab={activeTab}/><Loops id={workflow} version={version}/></section>
+    <section className="content loops-content"><WorkspaceHeader activeTab={activeTab}/><Loops id={workflow} version={version} template={template}/></section>
   </SidebarProvider>;
   if (activeTab === 'Tickets') return <SidebarProvider initialMode={initialMode}>
     <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
@@ -35,7 +35,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
       <TicketsView selectedRepo={repo}/>
     </section>
   </SidebarProvider>;
-  const body = activeTab === 'Connectors' ? <Suspense fallback={<ConnectorsLoading/>}><ConnectorsView refresh={refresh === '1'}/></Suspense>
+  const body = activeTab === 'Connectors' ? <Suspense fallback={<ConnectorsLoading category={category}/>}><ConnectorsView refresh={refresh === '1'} category={category}/></Suspense>
       : <Page><PageHeader title={activeTab} description="Coming soon."/></Page>;
   return <SidebarProvider initialMode={initialMode}>
     <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>

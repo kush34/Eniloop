@@ -9,6 +9,7 @@ import { SieModelBadge } from '../components/sie-model-badge';
 import { Tabs } from '../components/ui';
 import type { Repository } from '../lib/github';
 import { WorkflowCanvas, arrangeSteps, canConnect, nodeWidth, nodeHeight, stepIcons, type StepEdge } from './workflow-canvas';
+import { createWorkflowTemplate } from './workflow-templates';
 
 const loops = '/?tab=loops';
 const assistantSuggestions = [
@@ -30,23 +31,6 @@ const blank = (): Workflow => ({
   nodes: [{ id: 'issue', type: 'trigger', name: 'GitHub issue', config: '', x: 44, y: 88 }], edges: []
 });
 
-function starter(): Workflow {
-  const workflow = blank();
-  workflow.name = 'Issue to draft PR';
-  workflow.description = 'Implement an issue, verify the changes, and open a draft for review.';
-  workflow.nodes.push(
-    { id: 'implement', type: 'agent', name: 'Implement', config: 'Inspect the issue and implement the smallest change that meets its acceptance criteria.', x: 274, y: 88 },
-    { id: 'verify', type: 'check', name: 'Run checks', config: 'npm test', x: 504, y: 88 },
-    { id: 'draft-pr', type: 'pr', name: 'Open draft PR', config: '', x: 734, y: 32 },
-    { id: 'review', type: 'approval', name: 'Review failed checks', config: 'Review the check output and decide whether to close this run.', x: 734, y: 179 }
-  );
-  workflow.edges = [
-    { from: 'issue', to: 'implement', port: 'next' }, { from: 'implement', to: 'verify', port: 'next' },
-    { from: 'verify', to: 'draft-pr', port: 'pass' }, { from: 'verify', to: 'review', port: 'fail' }
-  ];
-  return workflow;
-}
-
 function PositionInput({ value, readOnly, onChange }: { value: number; readOnly: boolean; onChange: (value: number) => void }) {
   const [input, setInput] = useState<string>();
   return <input type="number" value={input ?? value} readOnly={readOnly} onBlur={() => setInput(undefined)} onChange={event => {
@@ -59,7 +43,7 @@ function PositionInput({ value, readOnly, onChange }: { value: number; readOnly:
 type EditorProps = {
   initial?: SavedWorkflow;
   historical: boolean;
-  template?: boolean;
+  template?: string;
   csrf: string;
   repository?: Repository;
   labels?: string[];
@@ -78,7 +62,7 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
   const [saved, setSaved] = useState(initial);
   const [runKey, setRunKey] = useState(requestKey);
   const [sourceMode, setSourceMode] = useState(false);
-  const [draft, setDraft] = useState<Workflow>(() => initial ?? (template ? starter() : blank()));
+  const [draft, setDraft] = useState<Workflow>(() => initial ?? (template ? createWorkflowTemplate(template) : undefined) ?? blank());
   const [baseline, setBaseline] = useState(draft);
   const [selected, setSelected] = useState<string>();
   const [panel, setPanel] = useState<'step' | 'settings' | 'run'>();

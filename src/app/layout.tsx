@@ -6,7 +6,7 @@ import { Toaster } from '../components/toast';
 import { CompletionNotifications } from './completion-notifications';
 import './style.css';
 import './redesign.css';
-export const metadata = { title: 'EniLoo' };
+export const metadata = { title: 'Eniloop' };
 export default async function Layout({ children }: { children: React.ReactNode }) {
   const openedAt = Date.now();
   const cookieStore = await cookies();
