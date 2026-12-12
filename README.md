@@ -29,7 +29,9 @@ Once connected, start a task from **Home**, or open **Loops** to create and run 
 
 ## How Eniloop uses Superlinked SIE
 
-[Superlinked SIE](https://superlinked.com/docs/quickstart) serves the models Eniloop uses for ranking and generation:
+[Superlinked SIE](https://superlinked.com/docs/quickstart) is the inference layer behind Eniloop's repository-aware agent. It provides the relevance ranking that finds the files worth reading and the tool-calling generation that turns them into a plan and drives the coding agent. SIE is open source and ships Docker images, so Eniloop can point at a hosted endpoint or one you run yourself; the [hosting notes](docs/reports/SIE%20and%20sandbox%20hosting.md) cover image and model compatibility.
+
+SIE serves the models Eniloop uses for ranking and generation:
 
 | Task | How Eniloop uses SIE |
 | --- | --- |
@@ -37,6 +39,12 @@ Once connected, start a task from **Home**, or open **Loops** to create and run 
 | Plan and write code | Uses a generation model to plan the work and direct the coding agent's tools in an E2B sandbox. |
 | Draft workflows | Turns a description into a workflow for you to review in the editor. |
 | Chat | Streams responses in direct chats and answers questions about runs. |
+
+### Why we like SIE
+
+- **One backend, two jobs.** The reranker narrows a repository to the files worth reading; the generation model turns that context into a plan and drives the coding agent's tools.
+- **Open source and self-hostable.** SIE runs from Docker images you host yourself and avoids per-token API fees, though hardware, storage, electricity, and operations still cost money. The [SIE and sandbox hosting notes](docs/reports/SIE%20and%20sandbox%20hosting.md) cover the tradeoffs and current limitations.
+- **Models stay swappable.** `SIE_MODEL` and `SIE_CODE_MODEL` let you choose separate ranking and generation models, while startup checks confirm the server provides scoring and tool calling before a run depends on them.
 
 Set `SIE_BASE_URL` to your SIE server and `SIE_API_KEY` if authentication is required. Set `SIE_CODE_MODEL` to a deployed generation model that supports tool calling; the [sample configuration](.env.sample) uses `Qwen/Qwen3.5-4B`. Runs can use their selected generation model; workflow drafts and runs started from Loops use `SIE_CODE_MODEL`. Older runs without a saved model also use it for chat. At startup, Eniloop checks that the server provides the required scoring and generation capabilities. See the [SIE cookbook](https://github.com/superlinked/cookbook) for more examples.
 
