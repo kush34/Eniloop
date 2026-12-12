@@ -91,9 +91,9 @@ export async function repositories(token: string) {
   return repos;
 }
 
-const recentRepositories = recentResults<Repository[]>();
+const recentRepositories = recentResults<Repository[]>(Infinity);
 
-/** Cache repository discovery for display; callers that verify access use repositories directly. */
+/** Cache repository discovery for display until refreshed; access checks use repositories directly. */
 export function displayedRepositories(token: string, refresh = false) {
   const key = sessionKey(token);
   if (refresh) recentRepositories.invalidate(key);
@@ -208,6 +208,12 @@ export async function canReviewRepository(repo: Repository, token: string) {
   return details.id === repo.id && (details.permissions?.admin === true || details.permissions?.maintain === true);
 }
 
+const recentReviewerAccess = recentResults<boolean>();
+/** Cache the display state only; rule changes still verify access directly. */
+export function displayedCanReviewRepository(repo: Repository, token: string) {
+  return recentReviewerAccess(repositoryReadKey(repo, token), () => canReviewRepository(repo, token));
+}
+
 export type PullRequestCheck = {
   id: string;
   name: string;
@@ -223,8 +229,22 @@ export type PullRequestView = {
   state: 'open' | 'closed' | 'merged';
   headSha: string;
   mergeable: boolean;
+  mergeStatus: PullRequestMergeStatus;
   checks: PullRequestCheck[];
 };
+
+export type PullRequestMergeStatus = 'merged' | 'closed' | 'draft' | 'clean' | 'conflicts' | 'blocked' | 'behind' | 'unstable' | 'unmergeable' | 'unknown';
+
+export function pullRequestMergeStatus(pr: { merged?: boolean; state?: string; draft?: boolean; mergeable?: boolean | null; mergeable_state?: string }): PullRequestMergeStatus {
+  if (pr.merged) return 'merged';
+  if (pr.state === 'closed') return 'closed';
+  if (pr.draft) return 'draft';
+  if (pr.mergeable == null) return 'unknown';
+  if (pr.mergeable_state === 'dirty') return 'conflicts';
+  if (pr.mergeable_state === 'blocked' || pr.mergeable_state === 'behind' || pr.mergeable_state === 'unstable') return pr.mergeable_state;
+  if (pr.mergeable === false) return 'unmergeable';
+  return pr.mergeable_state === 'clean' ? 'clean' : 'unknown';
+}
 
 const outcome = (status: unknown, conclusion: unknown): PullRequestCheck['status'] =>
   status === 'completed' ? (conclusion === 'success' || conclusion === 'neutral' || conclusion === 'skipped' ? 'passed' : 'failed') : status === 'in_progress' ? 'running' : 'queued';
@@ -298,6 +318,7 @@ export async function pullRequestView(repo: Repository, pullUrl: string, token: 
     state: pr.merged === true ? 'merged' : pr.state === 'closed' ? 'closed' : 'open',
     headSha,
     mergeable: pr.mergeable === true && pr.mergeable_state === 'clean',
+    mergeStatus: pullRequestMergeStatus(pr),
     checks,
   };
 }

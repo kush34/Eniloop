@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { cookies } from 'next/headers';
-import { canReviewRepository, getSession, repositories } from '../lib/github';
+import { displayedCanReviewRepository, getSession, repositories } from '../lib/github';
 import { ensureConnection } from '../lib/connections';
 import { getApprovedRules } from '../lib/rules';
 import { RulesTable } from './rules-table';
@@ -19,7 +19,7 @@ async function RulesContent() {
 
   const [rules, canManage] = await Promise.all([
     getApprovedRules(repo.id),
-    session.csrf ? canReviewRepository(repo, session.token).catch(() => null) : false,
+    session.csrf ? displayedCanReviewRepository(repo, session.token).catch(() => null) : false,
   ]);
 
   return <>

@@ -11,6 +11,8 @@ import { setPullRequestPreference, usePullRequestPreference } from './pull-reque
 import { SnoozeSettings, useDispositions } from './thread-preferences';
 import { isWorkspaceTab } from '../lib/workspace-tabs';
 import { navigateWorkspace, WorkspaceLink } from './workspace-navigation';
+import type { HomeResponse } from '../lib/home-data';
+import type { ExecutionResponse } from '../lib/execution-data';
 import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Connectors', 'Settings'];
@@ -43,6 +45,44 @@ export function SidebarProvider({ children, initialMode }: { children: ReactNode
   const [pendingTab, setPendingTab] = useState<string | null>(null);
   // A new URL means the clicked tab has rendered.
   const params = useSearchParams().toString();
+  const router = useRouter();
+  const home = useHomeCache();
+  const executions = useExecutionCache();
+  const latest = useRef({ home, executions });
+  latest.current = { home, executions };
+  useEffect(() => {
+    const controller = new AbortController();
+    const currentTab = new URLSearchParams(params).get('tab') ?? 'home';
+    const timer = window.setTimeout(() => {
+      for (const tab of ['loops', 'tickets', 'rules', 'connectors']) {
+        if (tab !== currentTab) {
+          router.prefetch(`/?tab=${tab}`);
+          // Next.js disables router prefetching in development; warm the server reads there.
+          if (process.env.NODE_ENV === 'development' && (tab === 'tickets' || tab === 'rules')) {
+            void fetch(`/?tab=${tab}`, { signal: controller.signal }).then(response => response.text()).catch(() => {});
+          }
+        }
+      }
+      const { home, executions } = latest.current;
+      if (currentTab !== 'home' && !home.cache.list) {
+        const read = { revision: home.revision, readAt: Date.now() };
+        void fetch('/api/home?list=1&composer=1', { cache: 'no-store', signal: controller.signal })
+          .then(response => response.ok ? response.json() as Promise<HomeResponse> : null)
+          .then(data => {
+            if (data?.status === 'ready' && !controller.signal.aborted && !latest.current.home.cache.list && latest.current.home.revision === read.revision) home.store(data, undefined, read);
+          }).catch(() => {});
+      }
+      if (currentTab !== 'executions' && !executions.cache.list) {
+        const read = { revision: executions.revision, readAt: Date.now() };
+        void fetch('/api/executions?issues=1', { cache: 'no-store', signal: controller.signal })
+          .then(response => response.ok ? response.json() as Promise<ExecutionResponse> : null)
+          .then(data => {
+            if (data?.status === 'ready' && !controller.signal.aborted && !latest.current.executions.cache.list && latest.current.executions.revision === read.revision) executions.store(data, null, read);
+          }).catch(() => {});
+      }
+    }, 1500);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [params, router]);
   useEffect(() => setPendingTab(null), [params]);
   useEffect(() => {
     const saved = document.cookie.match(/(?:^|; )eniloo-theme=([^;]*)/)?.[1];

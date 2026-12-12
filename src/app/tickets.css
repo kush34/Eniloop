@@ -66,9 +66,10 @@
 .ticket-loader { display:block; box-sizing:border-box; width:18px; height:18px; border:2px solid var(--accent-soft-strong); border-top-color:var(--accent); border-radius:50%; animation:ticket-spin 1s linear infinite; }
 @keyframes ticket-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ticket-loader { animation:none; border-color:var(--accent); } }
-.ticket-title, .ticket-source > span:last-child { display:flex; flex-direction:column; min-width:0; gap:4px; }
-.ticket-title strong, .ticket-source strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
-.ticket-title small, .ticket-source small, .ticket-date { color:var(--muted); font-size:12px; }
+.ticket-title { display:flex; align-items:baseline; min-width:0; gap:6px; }
+.ticket-title strong, .ticket-source strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
+.ticket-title small { flex:none; }
+.ticket-title small, .ticket-date { color:var(--muted); font-size:12px; }
 .platform-badge { display:inline-flex; flex:none; align-items:center; justify-content:center; width:24px; height:24px; border-radius:6px; font-size:10px; font-weight:700; letter-spacing:-.03em; }
 .platform-badge.round { border-radius:50%; }
 .platform-badge { background:var(--surface-3); }.platform-github { background:#f0f0f2; }
@@ -103,7 +104,7 @@
   .ticket-identity, .ticket-source, .ticket-labels { grid-column: 1; }
   .ticket-row > svg { grid-column: 2; grid-row: 1; }
   .ticket-date { grid-column: 1; }
-  .ticket-title strong, .ticket-source strong { white-space: normal; overflow-wrap: anywhere; }
+  .ticket-source strong { white-space: normal; overflow-wrap: anywhere; }
   .ticket-source { padding-left: 28px; }
   .ticket-labels, .ticket-date { margin-left: 28px; }
   .ticket-labels:empty { display: none; }

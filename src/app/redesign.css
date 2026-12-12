@@ -92,6 +92,14 @@ header .crumb-current { color: var(--text); }
 .run-diff-mode { display: flex; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .run-diff-mode button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--muted); cursor: pointer; }
 .run-diff-mode button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
+.run-diff-browser { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr); gap: var(--space-3); align-items: start; }
+.run-diff-files { min-width: 0; max-height: 65vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.run-diff-files-title { display: flex; justify-content: space-between; padding: 10px 12px; color: var(--muted); font-size: var(--text-sm); font-weight: 600; }
+.run-diff-files button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 9px 12px; border: 0; border-radius: 0; background: transparent; color: var(--text); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
+.run-diff-files button:hover, .run-diff-files button[aria-pressed="true"] { background: var(--surface-2); }
+.run-diff-files button:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: -2px; }
+.run-diff-files button > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-diff-file-counts { flex: none; font-size: var(--text-xs); }
 .run-diff { border: 1px solid var(--border); border-radius: var(--radius-lg, 12px); overflow: hidden; background: var(--surface); font: 12px / 22px var(--font-mono); }
 .run-diff-file + .run-diff-file { border-top: 1px solid var(--border); }
 .run-diff-file > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: 10px var(--space-4); background: var(--surface-2); border-bottom: 1px solid var(--border); color: var(--text); font-size: 13px; cursor: pointer; list-style-position: inside; }
@@ -182,6 +190,7 @@ header .crumb-current { color: var(--text); }
 .run-check-failed { color: var(--danger); }
 .run-check-running, .run-check-queued { color: var(--warning); }
 @media (max-width: 900px) { .run-layout { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .run-diff-browser { grid-template-columns: 1fr; } .run-diff-files { max-height: 180px; } }
 @media (max-width: 700px) { .run-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .run-step-toggle { grid-template-columns: 28px minmax(0, 1fr) 14px; row-gap: 0; } .run-step-time { grid-column: 2; grid-row: 2; } .run-step-chevron { grid-column: 3; grid-row: 1; } }
 
 /* Executions */
