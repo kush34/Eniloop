@@ -213,7 +213,8 @@ header .crumb-current { color: var(--text); }
 .run-details dd { margin: 0; overflow-wrap: anywhere; }
 .run-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .run-checks li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: var(--text-sm); }
-.run-check-state { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-xs); text-align: right; }
+.run-checks li > :nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
+.run-check-state { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-xs); text-align: right; white-space: nowrap; }
 .run-pr-card { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-sm); color: var(--muted); }
 .run-pr-card strong { color: var(--text); font-size: var(--text-base); }
 .run-pr-branch { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: anywhere; }
