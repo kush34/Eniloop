@@ -9,12 +9,13 @@ import { writeSandboxContext } from '../sandbox/sandbox-context.ts';
 import { checkout, WORKSPACE } from '../sandbox/checkout.ts';
 import { AgentHandoff, runAgent, type ChatClient, type ChatRequest } from '../agent/agent.ts';
 import { checkModels } from '../agent/check-models.ts';
-import { publish } from '../github/publish.ts';
-import { runWorkflow, type RunState } from '../workflows/run-workflow.ts';
+import { enableAutoMerge, publish } from '../github/publish.ts';
+import { runWorkflow, workspaceTree, type RunState } from '../workflows/run-workflow.ts';
 import { connectedInstallationToken } from '../github/github-app.ts';
 import { processOneGithubDelivery } from '../github/github-events.ts';
 import { loadRules, rulesPrompt } from '../feedback/rules.ts';
 import { claimReplay, processReplay } from '../feedback/proposal-replay-worker.ts';
+import { processWhatsAppNotification } from '../whatsapp/notifications.ts';
 import { CLAIM_GATE, collectPatch, dig, errorField, errorMessage, type AgentContinuation, type CommandSandbox, type Db, type HttpFetch, type IssueSnapshot, type Job, type Pool } from './shared.ts';
 
 export type TreeItem = { type?: string; path: string; sha?: string; size?: number };
@@ -309,12 +310,22 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
     }
     await event(pool, job, 'progress', job.issue_snapshot._eniloo_pr_branch ? 'Updating the pull request branch.' : 'Publishing a branch and opening a pull request.');
     const publishToken = job.issue_snapshot._eniloo_github_requester ? await credential(pool, job) : token;
-    const pr = await publish(job, publishToken, diff, async () => {
+    const assertPublishLease = async () => {
       if (sandboxState.lost) throw new Error('Job lease lost.');
       const result = await pool.query('SELECT 1 FROM jobs WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL', [job.id, job.lease_token]);
       if (!result.rowCount) throw new Error('Job lease lost.');
-    });
+    };
+    const tree = job.issue_snapshot._eniloo_auto_merge ? await workspaceTree(sandbox, 30000) : undefined;
+    const pr = await publish(job, publishToken, diff, assertPublishLease);
     await event(pool, job, 'pull_request', pr);
+    if (job.issue_snapshot._eniloo_auto_merge) {
+      try {
+        await enableAutoMerge(job, publishToken, pr, null, assertPublishLease, fetch, undefined, tree);
+        await event(pool, job, 'progress', 'GitHub auto-merge enabled; required checks and approvals still apply.');
+      } catch (error) {
+        await event(pool, job, 'error', `Auto-merge was not enabled: ${errorMessage(error)}`);
+      }
+    }
     await finish(pool, job, 'completed');
   } catch (error) {
     if (error instanceof AgentHandoff && sandbox) {
@@ -402,6 +413,7 @@ export async function continueQueuedRun(pool: Pool, runId: string): Promise<bool
 /** One pass of every worker loop, for serverless hosts that cannot keep a process running. */
 export async function tick(pool: Pool): Promise<void> {
   const deadline = workerDeadline();
+  await processWhatsAppNotification(pool).catch(error => { if (errorField(error, 'code') !== '42P01') console.error(`WhatsApp notification failed: ${errorMessage(error)}`); });
   await processOneGithubDelivery(pool).catch(error => { if (errorField(error, 'code') !== '42P01') console.error(`GitHub webhook inbox failed: ${errorMessage(error)}`); });
   try {
     const request = await claimReplay(pool);
@@ -447,6 +459,13 @@ async function main(): Promise<void> {
   let stopping = false;
   process.once('SIGTERM', () => { stopping = true; console.log('Stopping: no more work will be claimed.'); });
   const loops: Promise<void>[] = [];
+  loops.push((async () => {
+    while (!stopping) {
+      try { await processWhatsAppNotification(pool); }
+      catch (error) { if (errorField(error, 'code') !== '42P01') console.error(`WhatsApp notification failed: ${errorMessage(error)}`); }
+      await sleep(2000);
+    }
+  })());
   loops.push((async () => {
     let inboxMissing = false;
     while (!stopping) {

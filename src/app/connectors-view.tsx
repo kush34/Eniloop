@@ -2,6 +2,9 @@ import { BrandMark, Button, ButtonLink, Card, IconTile, Notice, Page, PageHeader
 import { cookies } from 'next/headers';
 import { ensureConnection } from '../lib/connections';
 import { config, displayedRepositories, getSession, githubAppInstallUrl, type Repository, type Session } from '../lib/github';
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 // Logos live in public/connectors/<slug>.svg; mono ones are drawn in the text color so they work on any theme.
 const soon: { name: string; text: string; mono?: boolean }[] = [
@@ -9,13 +12,12 @@ const soon: { name: string; text: string; mono?: boolean }[] = [
   { name: 'Slack', text: 'Run updates and feedback in channels' },
   { name: 'Discord', text: 'Follow runs in your server' },
   { name: 'Telegram', text: 'Notifications on your phone' },
-  { name: 'WhatsApp', text: 'Notifications on the go' },
   { name: 'PostHog', text: 'Product analytics on what runs change', mono: true },
   { name: 'Sentry', text: 'Start runs from new errors', mono: true },
 ];
 
 export async function ConnectorsView({ refresh = false }: { refresh?: boolean }) {
-  let error: string | undefined, installUrl: string | undefined, repos: Repository[] = [], session: Session | null = null;
+  let error: string | undefined, installUrl: string | undefined, repos: Repository[] = [], session: Session | null = null, whatsappPhone: string | undefined;
   try {
     const { appSlug } = config();
     session = await getSession((await cookies()).get('eniloo')?.value);
@@ -23,18 +25,23 @@ export async function ConnectorsView({ refresh = false }: { refresh?: boolean })
       installUrl = githubAppInstallUrl(appSlug);
       repos = await displayedRepositories(session.token, refresh);
       session.selected = await ensureConnection(session, repos);
+      if (process.env.WHATSAPP_APP_SECRET) {
+        const linked = await pool.query<{ phone: string }>('SELECT phone FROM whatsapp_links WHERE github_user_id=$1', [session.userId]);
+        whatsappPhone = linked.rows[0]?.phone;
+      }
     }
   } catch (err) { error = err instanceof Error ? err.message : 'Unable to load GitHub.'; }
   const saved = session?.selected;
   const selected = saved && repos.find(r => r.id === saved.id && r.installation === saved.installation && r.name === saved.name);
-  return <ConnectorsContent error={error} session={session} repos={repos} selected={selected || undefined} installUrl={installUrl} manageUrl={(selected ?? repos[0])?.manageUrl}/>;
+  const whatsappNumber = process.env.WHATSAPP_PUBLIC_NUMBER;
+  return <ConnectorsContent error={error} session={session} repos={repos} selected={selected || undefined} installUrl={installUrl} manageUrl={(selected ?? repos[0])?.manageUrl} whatsappPhone={whatsappPhone} whatsappNumber={whatsappNumber && /^[1-9]\d{4,14}$/.test(whatsappNumber) ? whatsappNumber : undefined}/>;
 }
 
 export function ConnectorsLoading() {
   return <ConnectorsContent session={null} repos={[]} loading/>;
 }
 
-function ConnectorsContent({ error, session, repos, selected, installUrl, manageUrl, loading = false }: { error?: string; session: Session | null; repos: Repository[]; selected?: Repository; installUrl?: string; manageUrl?: string; loading?: boolean }) {
+function ConnectorsContent({ error, session, repos, selected, installUrl, manageUrl, whatsappPhone, whatsappNumber, loading = false }: { error?: string; session: Session | null; repos: Repository[]; selected?: Repository; installUrl?: string; manageUrl?: string; whatsappPhone?: string; whatsappNumber?: string; loading?: boolean }) {
   const signedIn = !!session?.token;
   return <Page>
     <PageHeader title="Connectors" description="Bring tickets, code and review feedback into the same loop."/>
@@ -55,6 +62,14 @@ function ConnectorsContent({ error, session, repos, selected, installUrl, manage
       {signedIn && !error && (repos.length ? <div className="connector-repo">
         <span>GitHub App access is available for {repos.length} {repos.length === 1 ? 'repository' : 'repositories'}. Choose a repository when starting work. · <a href="/?tab=connectors&refresh=1">Refresh repositories</a></span>
       </div> : <Notice tone="danger" role="alert">No accessible repositories found. Install the GitHub App or update its repository access, then <a href="/?tab=connectors&refresh=1">refresh repositories</a>.</Notice>)}
+    </Card>
+    <Card className="connector-github">
+      <div className="connector-github-head">
+        <div className="connector-id"><IconTile size="lg"><BrandMark slug="whatsapp" size={22}/></IconTile>
+          <div><h2>WhatsApp {whatsappPhone && <StatusPill solid tone="success">Connected</StatusPill>}</h2>
+            <p>{loading ? 'Loading connection…' : whatsappPhone ? `Connected to +${whatsappPhone}. Send /disconnect to unlink.` : 'Message the bot with your verified GitHub email to connect and receive run updates.'}</p></div></div>
+        {whatsappNumber && <div className="connector-actions"><ButtonLink href={`https://wa.me/${whatsappNumber}`} external>Open WhatsApp ↗</ButtonLink></div>}
+      </div>
     </Card>
     <section><h2 className="ui-section-title">Coming soon</h2>
       <div className="connector-grid">{soon.map(item => <div className="connector-soon" key={item.name}>

@@ -48,6 +48,7 @@ export interface IssueSnapshot {
   _eniloo_direct_task?: boolean;
   _eniloo_publish_task?: boolean;
   _eniloo_no_pr?: boolean;
+  _eniloo_auto_merge?: boolean;
   _eniloo_workflow?: SavedWorkflow;
   _eniloo_feedback?: unknown;
   _eniloo_prompt?: string;

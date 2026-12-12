@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import pg from 'pg';
+
+const database = process.env.TEST_DATABASE_URL;
+test('processes model selection and an ambiguous issue request into one queued run', { skip: !database }, async () => {
+  process.env.DATABASE_URL = database;
+  process.env.CREDENTIAL_ENCRYPTION_KEY = 'ab'.repeat(32);
+  process.env.WHATSAPP_PHONE_NUMBER_ID = '123';
+  process.env.WHATSAPP_ACCESS_TOKEN = 'meta-token';
+  process.env.SIE_BASE_URL = 'https://sie.test';
+  process.env.SIE_CODE_MODEL = 'model-a';
+  process.env.BASE_URL = 'https://eniloop.test';
+  process.env.WHATSAPP_NOTIFICATION_TEMPLATE = 'run_update';
+  process.env.WHATSAPP_VERIFICATION_SECRET = 'verification-secret-that-is-long-enough';
+  const { encryptCredential } = await import('./connections.ts');
+  const { processWhatsAppInbox } = await import('./whatsapp-bot.ts');
+  const { emailHash } = await import('./whatsapp-identity.ts');
+  const { processWhatsAppNotification } = await import('../worker/whatsapp/notifications.ts');
+  const pool = new pg.Pool({ connectionString: database });
+  const originalFetch = globalThis.fetch, replies: string[] = [], notifications: string[][] = [];
+  let failNextReply = false;
+  const user = '987654321', phone = '15559998888';
+  let verificationCode = '';
+  globalThis.fetch = async (input, options) => {
+    const url = String(input);
+    if (url.startsWith('https://graph.facebook.com/')) { const payload = JSON.parse(String(options?.body)); if (payload.type === 'text' && failNextReply) { failNextReply = false; return new Response('failed', { status: 503 }); } if (payload.type === 'text') replies.push(payload.text.body); else notifications.push(payload.template.components[0].parameters.map((parameter: { text: string }) => parameter.text)); return Response.json({ messages: [{ id: 'sent' }] }); }
+    if (url === 'https://sie.test/v1/models') return Response.json({ models: [{ name: 'model-a', outputs: ['tokens'], capabilities: { tools: true } }, { name: 'model-b', outputs: ['tokens'], capabilities: { tools: true } }] });
+    if (url === 'https://api.github.com/user') return Response.json({ id: Number(user) });
+    if (url === 'https://api.github.com/user/emails?per_page=100') return Response.json([{ email: 'user@example.com', verified: true }]);
+    if (url.startsWith('https://api.github.com/user/installations?')) return Response.json({ installations: [{ id: 9 }] });
+    if (url.startsWith('https://api.github.com/user/installations/9/repositories?')) return Response.json({ repositories: [{ id: 1, full_name: 'owner/one' }, { id: 2, full_name: 'owner/two' }] });
+    if (/https:\/\/api.github.com\/repos\/owner\/(one|two)\/issues\?state=open/.test(url)) return Response.json([{ number: 123, title: 'Fix login' }]);
+    if (/https:\/\/api.github.com\/repos\/owner\/(one|two)\/issues\/123$/.test(url)) return Response.json({ number: 123, state: 'open', title: 'Fix login', body: 'Details' });
+    if (url === 'https://api.github.com/repos/owner/two') return Response.json({ id: 2, default_branch: 'main', permissions: { maintain: true } });
+    if (url === 'https://api.github.com/repos/owner/two/commits/main') return Response.json({ sha: 'a'.repeat(40) });
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  try {
+    await pool.query('INSERT INTO repository_connections (github_user_id, github_login, repository_id, repository_name, installation_id, credential, credential_expires_at) VALUES ($1,$2,1,$3,9,$4,now()+interval \'1 hour\')', [user, 'test-user', 'owner/one', encryptCredential('github-token')]);
+    await pool.query('INSERT INTO whatsapp_verified_emails (email_hash, github_user_id) VALUES ($1,$2)', [emailHash('user@example.com', process.env.CREDENTIAL_ENCRYPTION_KEY), user]);
+    async function message(id: string, body: string) {
+      await pool.query('INSERT INTO whatsapp_inbox (message_id, phone, body) VALUES ($1,$2,$3)', [id, phone, body]);
+      assert.equal(await processWhatsAppInbox(() => {}, async (to, code) => { assert.equal(to, 'user@example.com'); verificationCode = code; }), true);
+    }
+    await message('test-email', 'user@example.com');
+    assert.match(verificationCode, /^\d{8}$/);
+    await message('test-code', verificationCode);
+    assert.match(replies.at(-1)!, /linked/);
+    assert.equal((await pool.query("SELECT body FROM whatsapp_inbox WHERE message_id='test-code'")).rows[0].body, '');
+    await message('test-model', '/model model-b');
+    assert.match(replies.at(-1)!, /model-b/);
+    await message('test-issues', '/issues');
+    assert.match(replies.at(-1)!, /owner\/one#123/);
+    await message('test-issue', '#123 Fix login #noPR');
+    assert.match(replies.at(-1)!, /2\. owner\/two/);
+    await message('test-choice', '2');
+    assert.match(replies.at(-1)!, /Started run/);
+    const runs = await pool.query('SELECT repository, issue_snapshot FROM runs WHERE requester=$1', [user]);
+    assert.equal(runs.rowCount, 1);
+    assert.equal(runs.rows[0].repository, 'owner/two');
+    assert.equal(runs.rows[0].issue_snapshot._eniloo_model, 'model-b');
+    assert.equal(runs.rows[0].issue_snapshot._eniloo_auto_merge, true);
+    await message('test-execution', '/execution');
+    assert.match(replies.at(-1)!, /owner\/two#123/);
+    await message('test-direct', 'Improve the login flow');
+    assert.match(replies.at(-1)!, /2\. owner\/two/);
+    await message('test-direct-choice', '2');
+    assert.match(replies.at(-1)!, /Started run/);
+    const direct = await pool.query("SELECT id::text, issue_snapshot FROM runs WHERE requester=$1 AND issue_number IS NULL", [user]);
+    assert.equal(direct.rowCount, 1);
+    assert.equal(direct.rows[0].issue_snapshot._eniloo_publish_task, true);
+    await pool.query("UPDATE runs SET status='completed' WHERE requester=$1 AND issue_number=123", [user]);
+    assert.equal(await processWhatsAppNotification(pool), true);
+    assert.equal(notifications[0][0], 'completed');
+    assert.equal(notifications[0][1], 'owner/two#123');
+    assert.match(notifications[0][3], /tab=executions&run=/);
+    await pool.query("UPDATE runs SET status='queued' WHERE requester=$1 AND issue_number=123", [user]);
+    await pool.query("UPDATE runs SET status='completed' WHERE requester=$1 AND issue_number=123", [user]);
+    assert.equal(await processWhatsAppNotification(pool), true);
+    assert.equal(notifications.length, 2);
+    failNextReply = true;
+    await message('test-retry', '/model model-a');
+    const queued = await pool.query("SELECT body, response, completed_at FROM whatsapp_inbox WHERE message_id='test-retry'");
+    assert.equal(queued.rows[0].body, '');
+    assert.deepEqual(queued.rows[0].response, ['Model selected: model-a']);
+    assert.equal(queued.rows[0].completed_at, null);
+    await pool.query("UPDATE whatsapp_inbox SET available_at=now() WHERE message_id='test-retry'");
+    assert.equal(await processWhatsAppInbox(() => {}), true);
+    assert.equal(replies.at(-1), 'Model selected: model-a');
+  } finally {
+    globalThis.fetch = originalFetch;
+    await pool.query('DELETE FROM whatsapp_inbox WHERE phone=$1', [phone]);
+    await pool.query('DELETE FROM whatsapp_verified_emails WHERE github_user_id=$1', [user]);
+    await pool.query('DELETE FROM whatsapp_verification_challenges WHERE phone=$1', [phone]);
+    await pool.query('DELETE FROM whatsapp_links WHERE github_user_id=$1', [user]);
+    await pool.query('DELETE FROM whatsapp_notifications WHERE run_id IN (SELECT id FROM runs WHERE requester=$1)', [user]);
+    await pool.query('DELETE FROM jobs WHERE run_id IN (SELECT id FROM runs WHERE requester=$1)', [user]);
+    await pool.query('DELETE FROM runs WHERE requester=$1', [user]);
+    await pool.query('DELETE FROM repository_connections WHERE github_user_id=$1', [user]);
+    await pool.end();
+  }
+});

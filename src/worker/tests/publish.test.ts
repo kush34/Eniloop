@@ -122,6 +122,35 @@ test('auto-merge requires the current issue label, maintainer access and verifie
   assert.equal(mutations.length, 2);
 });
 
+test('WhatsApp auto-merge requires a protected base and never falls back to a direct merge', async () => {
+  let protectedBranch = false, mergeCalls = 0;
+  const request: HttpFetch = async (path) => {
+    if (path.endsWith('/graphql')) return response(200, { errors: [{ message: 'Pull request Pull request is in clean status' }] });
+    if (path.endsWith('/merge')) { mergeCalls++; return response(200, { merged: true }); }
+    if (path.endsWith('/issues/5')) return response(200, { state: 'open', labels: [] });
+    if (path.endsWith('/pulls/12')) return response(200, { state: 'open', node_id: 'PR_1', draft: false, head: { sha: 'b'.repeat(40), ref: branch, repo: { full_name: job.repository } }, base: { ref: 'main', repo: { full_name: job.repository } } });
+    if (path.includes('/git/commits/')) return response(200, { tree: { sha: 'c'.repeat(40) }, parents: [{ sha: job.base_sha }] });
+    if (path.endsWith('/branches/main')) return response(200, { protected: protectedBranch, commit: { sha: job.base_sha } });
+    return response(200, { permissions: { maintain: true }, default_branch: 'main', allow_merge_commit: true });
+  };
+  await assert.rejects(enableAutoMerge(job, 'token', url, null, async () => {}, request, undefined, 'c'.repeat(40)), /protected base/);
+  protectedBranch = true;
+  await assert.rejects(enableAutoMerge(job, 'token', url, null, async () => {}, request, undefined, 'c'.repeat(40)), /no direct merge/);
+  assert.equal(mergeCalls, 0);
+});
+
+test('a WhatsApp task without an issue can enable protected-branch auto-merge', async () => {
+  const request: HttpFetch = async path => {
+    if (path.endsWith('/graphql')) return response(200, { data: { enablePullRequestAutoMerge: { pullRequest: { id: 'PR_1' } } } });
+    if (path.includes('/issues/')) throw new Error('A direct task has no issue to fetch.');
+    if (path.endsWith('/pulls/12')) return response(200, { state: 'open', node_id: 'PR_1', draft: false, head: { sha: 'b'.repeat(40), ref: branch, repo: { full_name: job.repository } }, base: { ref: 'main', repo: { full_name: job.repository } } });
+    if (path.includes('/git/commits/')) return response(200, { tree: { sha: 'c'.repeat(40) }, parents: [{ sha: job.base_sha }] });
+    if (path.endsWith('/branches/main')) return response(200, { protected: true, commit: { sha: job.base_sha } });
+    return response(200, { permissions: { maintain: true }, default_branch: 'main', allow_merge_commit: true });
+  };
+  assert.equal(await enableAutoMerge({ ...job, issue_number: null }, 'token', url, null, async () => {}, request, undefined, 'c'.repeat(40)), 'enabled');
+});
+
 test('clean unprotected pull requests merge only at the verified head and base using an enabled merge method', async () => {
   let protectedBranch = false, mergeCalls = 0, baseSha = job.base_sha;
   const pr = { state: 'open', node_id: 'PR_1', draft: false, mergeable: true, mergeable_state: 'clean', head: { sha: 'b'.repeat(40), ref: branch, repo: { full_name: job.repository } }, base: { ref: 'main', repo: { full_name: job.repository } } };
