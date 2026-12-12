@@ -4,11 +4,11 @@ import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
 import { chooseReplayCommits, isReplayOutOfDate, loadCommitInputs, type ReplayResult } from '../worker/feedback/replay.ts';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
-export async function enqueueRun(userId: string, repo: Repository, issue: { number: number | null; _eniloo_installation_id?: number }, sha: string, requestKey: string, model?: string, workflow?: SavedWorkflow, automatic = false) {
+export async function enqueueRun(userId: string, repo: Repository, issue: { number: number | null; _eniloo_installation_id?: number }, sha: string, requestKey: string, model?: string, workflow?: SavedWorkflow, automatic = false, verifiedRepository = false) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const connection = await client.query('SELECT 1 FROM repository_connections WHERE github_user_id=$1 AND repository_id=$2 AND installation_id=$3 AND repository_name=$4 AND ($5 OR credential_expires_at > now()) FOR SHARE', [userId, repo.id, repo.installation, repo.name, automatic]);
+    const connection = await client.query('SELECT 1 FROM repository_connections WHERE github_user_id=$1 AND ($6 OR (repository_id=$2 AND installation_id=$3 AND repository_name=$4)) AND ($5 OR credential_expires_at > now()) FOR SHARE', [userId, repo.id, repo.installation, repo.name, automatic, verifiedRepository]);
     if (!connection.rowCount) throw new Error('Repository connection changed or expired. Reconnect and try again.');
     const run = await client.query(`INSERT INTO runs (request_key, requester, repository, issue_number, issue_snapshot, base_sha)
       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (request_key) DO UPDATE SET request_key=EXCLUDED.request_key

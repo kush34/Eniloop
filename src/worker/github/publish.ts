@@ -25,13 +25,13 @@ export async function enableAutoMerge(
   job: Pick<Job, 'repository' | 'issue_number' | 'run_id' | 'base_sha' | 'requester'>,
   token: string,
   url: string,
-  label: string,
+  label: string | null,
   checkLease: () => Promise<void>,
   request: HttpFetch = fetch,
   maintainer?: string,
   expectedTree?: string
 ): Promise<'merged' | 'enabled'> {
-  if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(job.repository) || !/^[1-9]\d*$/.test(String(job.issue_number)) || typeof label !== 'string' || !label.trim()) throw new Error('Invalid auto-merge policy.');
+  if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(job.repository) || (job.issue_number === null ? label !== null : !/^[1-9]\d*$/.test(String(job.issue_number))) || (label !== null && (typeof label !== 'string' || !label.trim()))) throw new Error('Invalid auto-merge policy.');
   const prefix = `https://github.com/${job.repository}/pull/`;
   const number = url.startsWith(prefix) ? url.slice(prefix.length) : '';
   if (!/^[1-9]\d*$/.test(number)) throw new Error('Invalid pull request URL.');
@@ -41,7 +41,7 @@ export async function enableAutoMerge(
     if (!response.ok) throw new Error('Unable to verify auto-merge permissions or issue label.');
     return response.json();
   };
-  const [repo, issue, pr] = await Promise.all([get(''), get(`/issues/${job.issue_number}`), get(`/pulls/${number}`)]);
+  const [repo, issue, pr] = await Promise.all([get(''), job.issue_number === null ? Promise.resolve(null) : get(`/issues/${job.issue_number}`), get(`/pulls/${number}`)]);
   let allowed = Boolean(dig(repo, 'permissions', 'admin') || dig(repo, 'permissions', 'maintain'));
   if (maintainer) {
     if (!/^[A-Za-z0-9-]{1,39}$/.test(maintainer)) throw new Error('Invalid maintainer identity.');
@@ -50,7 +50,7 @@ export async function enableAutoMerge(
   }
   if (!allowed) throw new Error('Auto-merge requires current maintainer permission.');
   const issueLabels = dig(issue, 'labels');
-  if (dig(issue, 'state') !== 'open' || !Array.isArray(issueLabels) || !issueLabels.some(item => dig(item, 'name') === label)) throw new Error(`Auto-merge skipped: issue must be open and have the ${label} label.`);
+  if (job.issue_number !== null && (dig(issue, 'state') !== 'open' || (label !== null && (!Array.isArray(issueLabels) || !issueLabels.some(item => dig(item, 'name') === label))))) throw new Error(`Auto-merge skipped: issue must be open${label === null ? '' : ` and have the ${label} label`}.`);
   const nodeId = dig(pr, 'node_id'), headSha = dig(pr, 'head', 'sha'), baseRef = dig(pr, 'base', 'ref');
   if (dig(pr, 'state') !== 'open' || typeof nodeId !== 'string' || typeof headSha !== 'string' || !/^[0-9a-f]{40}$/.test(headSha) || dig(pr, 'head', 'ref') !== `eniloo/run-${job.run_id}-${job.base_sha.slice(0, 12)}` || dig(pr, 'head', 'repo', 'full_name') !== job.repository || dig(pr, 'base', 'repo', 'full_name') !== job.repository || typeof baseRef !== 'string' || baseRef !== dig(repo, 'default_branch')) throw new Error('Pull request changed or is unavailable.');
   if (!/^[0-9a-f]{40}$/.test(expectedTree || '')) throw new Error('Verified workspace tree is unavailable.');
@@ -59,6 +59,7 @@ export async function enableAutoMerge(
   if (dig(head, 'tree', 'sha') !== expectedTree || !Array.isArray(parents) || parents.length !== 1 || dig(parents, 0, 'sha') !== job.base_sha) throw new Error('Pull request does not match the verified workspace.');
   const base = await get(`/branches/${encodeURIComponent(baseRef)}`);
   if (dig(base, 'commit', 'sha') !== job.base_sha) throw new Error('The base branch changed since verification; run the workflow again.');
+  if (label === null && dig(base, 'protected') !== true) throw new Error('Automatic merge requires a protected base branch.');
   const method = dig(repo, 'allow_merge_commit') ? 'MERGE' : dig(repo, 'allow_squash_merge') ? 'SQUASH' : dig(repo, 'allow_rebase_merge') ? 'REBASE' : null;
   if (!method) throw new Error('The repository has no supported merge method enabled.');
   const graphql = async (query: string, variables: Record<string, string>, field: string): Promise<boolean> => {
@@ -77,6 +78,7 @@ export async function enableAutoMerge(
   if (dig(pr, 'draft')) await graphql('mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id}}}', { id: nodeId }, 'markPullRequestReadyForReview');
   const enabled = await graphql('mutation($id:ID!,$sha:GitObjectID!,$method:PullRequestMergeMethod!){enablePullRequestAutoMerge(input:{pullRequestId:$id,expectedHeadOid:$sha,mergeMethod:$method}){pullRequest{id}}}', { id: nodeId, sha: headSha, method }, 'enablePullRequestAutoMerge');
   if (!enabled) {
+    if (label === null) throw new Error('GitHub did not enable auto-merge; no direct merge was attempted.');
     const [current, branch] = await Promise.all([get(`/pulls/${number}`), get(`/branches/${encodeURIComponent(baseRef)}`)]);
     if (dig(branch, 'protected') !== false || dig(branch, 'commit', 'sha') !== job.base_sha || dig(current, 'state') !== 'open' || dig(current, 'draft') || dig(current, 'mergeable') !== true || dig(current, 'mergeable_state') !== 'clean' || dig(current, 'head', 'sha') !== headSha || dig(current, 'base', 'ref') !== baseRef || dig(current, 'base', 'repo', 'full_name') !== job.repository) throw new Error('Pull request is no longer eligible for an immediate merge; the base branch may have changed.');
     await checkLease();
