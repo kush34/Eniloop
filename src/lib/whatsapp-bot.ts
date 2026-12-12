@@ -4,7 +4,7 @@ import { decryptCredential } from './connections.ts';
 import { canReviewRepository, github, openTickets, repositories, snapshotDefaultBranch, snapshotIssue, type Repository } from './github.ts';
 import { availableModels } from './models.ts';
 import { enqueueRun, scheduleQueuedRun } from './runs.ts';
-import { sendWhatsApp, type WhatsAppConfig } from './whatsapp-api.ts';
+import { sendWhatsApp, type WhatsAppBody, type WhatsAppConfig } from './whatsapp-api.ts';
 import { parseWhatsAppCommand, type WhatsAppCommand } from './whatsapp-commands.ts';
 import { sendWhatsAppVerificationEmail } from './whatsapp-email.ts';
 import { emailHash, verifiedEmails } from './whatsapp-identity.ts';
@@ -52,7 +52,7 @@ async function startRun(userId: string, token: string, repo: Repository, command
   scheduleQueuedRun(id, schedule);
   return `Started run ${id} for ${repo.name}${issue.number === null ? '' : `#${issue.number}`}. ${process.env.BASE_URL}/?tab=executions&run=${id}&repo=${repo.id}`;
 }
-async function handle(phone: string, text: string, messageId: string, schedule: (task: () => Promise<void>) => void, sendEmail: typeof sendWhatsAppVerificationEmail): Promise<string[]> {
+async function handle(phone: string, text: string, messageId: string, schedule: (task: () => Promise<void>) => void, sendEmail: typeof sendWhatsAppVerificationEmail): Promise<(string | WhatsAppBody)[]> {
   const link = await pool.query<{ github_user_id: string; model: string | null; pending_request: Pending | null }>('SELECT github_user_id, model, pending_request FROM whatsapp_links WHERE phone=$1', [phone]);
   const account = link.rows[0];
   if (!account) {
@@ -84,10 +84,19 @@ async function handle(phone: string, text: string, messageId: string, schedule: 
     await pool.query('UPDATE whatsapp_links SET pending_request=NULL WHERE phone=$1', [phone]);
     return ['Repository selection cancelled.'];
   }
-  const command = parseWhatsAppCommand(text);
+  const selectedIssue = /^\/select-issue ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#[1-9]\d{0,8})$/.exec(text.trim());
+  const selectedModel = /^\/select-model ([a-f0-9]{64})$/.exec(text.trim());
+  if (selectedIssue && account.pending_request) await pool.query('UPDATE whatsapp_links SET pending_request=NULL WHERE phone=$1', [phone]);
+  const command = parseWhatsAppCommand(selectedIssue ? selectedIssue[1] : text);
   let token: string;
   try { token = await userToken(account.github_user_id); }
   catch { return ['Your GitHub authorization is unavailable. Sign in to Eniloop again and retry.']; }
+  if (selectedModel) {
+    const model = (await availableModels()).find(name => createHash('sha256').update(name).digest('hex') === selectedModel[1]);
+    if (!model) return ['That model is unavailable. Send /model to choose another.'];
+    await pool.query('UPDATE whatsapp_links SET model=$2 WHERE phone=$1', [phone, model]);
+    return [`Model selected: ${model}`];
+  }
   if (account.pending_request?.messageId === messageId) return chunks(['Choose a repository by replying with its number:', ...account.pending_request.choices.map((repo, index) => `${index + 1}. ${repo.name}`)]);
   if (account.pending_request && !text.trim().startsWith('/')) {
     const pending = account.pending_request, choice = text.trim();
@@ -100,23 +109,31 @@ async function handle(phone: string, text: string, messageId: string, schedule: 
     await pool.query('UPDATE whatsapp_links SET pending_request=NULL WHERE phone=$1', [phone]);
     return [result];
   }
-  if (command.kind === 'help' || command.kind === 'unknown') return ['Commands: /issues, /model, /model <name>, /execution, /disconnect. Send a task or #123 followed by instructions to start a run. Use owner/repo#123 to select a repository, and add #noPR to request auto-merge.'];
+  if (command.kind === 'help' || command.kind === 'unknown') return ['*Commands*\n/issues — choose an open issue\n/model — list models\n/model <name> — select a model\n/execution — view active runs\n/disconnect — unlink WhatsApp\n\nSend a task or #123 with instructions to start a run. Use owner/repo#123 to specify a repository. Add #noPR to request auto-merge.'];
   if (command.kind === 'execution') {
     const rows = await pool.query<{ id: string; repository: string; issue_number: number | null; status: string }>("SELECT id::text, repository, issue_number, status FROM runs WHERE requester=$1 AND status IN ('queued','inspecting','awaiting_approval') ORDER BY id DESC", [account.github_user_id]);
-    return chunks(rows.rows.length ? rows.rows.map(row => `Run ${row.id} · ${row.repository}${row.issue_number ? `#${row.issue_number}` : ''} · ${row.status}`) : ['No active executions.']);
+    return chunks(rows.rows.length ? ['*Active executions*', ...rows.rows.map(row => `• ${row.repository}${row.issue_number ? `#${row.issue_number}` : ''} · ${row.status}\n  Run ${row.id}`)] : ['No active executions.']);
   }
   if (command.kind === 'model') {
     const models = await availableModels();
-    if (!command.model) return chunks(['Available models:', ...models.map(name => `${name}${name === account.model ? ' (selected)' : ''}`), 'Choose with /model <name>.']);
-    if (!models.includes(command.model)) return ['That model is unavailable. Use /model to list available models.'];
-    await pool.query('UPDATE whatsapp_links SET model=$2 WHERE phone=$1', [phone, command.model]);
-    return [`Model selected: ${command.model}`];
+    if (command.model && models.includes(command.model)) {
+      await pool.query('UPDATE whatsapp_links SET model=$2 WHERE phone=$1', [phone, command.model]);
+      return [`Model selected: ${command.model}`];
+    }
+    const matches = command.model ? models.filter(name => name.toLowerCase().includes(command.model!.toLowerCase())) : models;
+    if (!matches.length) return [models.length ? 'No matching models. Try /model followed by part of a model name.' : 'No models are currently available.'];
+    const rows = matches.slice(0, 10).map((name, index) => ({ id: `/select-model ${createHash('sha256').update(name).digest('hex')}`, title: Array.from(`${index + 1}. ${name}`).slice(0, 24).join(''), description: Array.from(`${name}${name === account.model ? ' (selected)' : ''}`).slice(0, 72).join('') }));
+    return [{ type: 'interactive', interactive: { type: 'list', body: { text: `*Models* (${Math.min(matches.length, 10)} of ${matches.length})\nSelect a model.${matches.length > 10 ? '\nSend /model followed by part of a name to narrow the list.' : ''}` }, action: { button: 'Choose model', sections: [{ title: 'Models', rows }] } } }];
   }
   const repos = await repositories(token);
   if (command.kind === 'issues') {
+    if (account.pending_request) await pool.query('UPDATE whatsapp_links SET pending_request=NULL WHERE phone=$1', [phone]);
     const groups = await Promise.all(repos.map(async repo => ({ repo, issues: await openTickets(repo, token) })));
-    const lines = groups.flatMap(({ repo, issues }) => issues.map(issue => `${repo.name}#${issue.number} ${issue.title}`));
-    return chunks(lines.length ? lines : ['No open issues in connected repositories.']);
+    const rows = groups.flatMap(({ repo, issues }) => issues.map(issue => ({ id: `/select-issue ${repo.name}#${issue.number}`, title: Array.from(`#${issue.number} ${issue.title}`).slice(0, 24).join(''), description: Array.from(repo.name).slice(0, 72).join('') })));
+    if (!rows.length) return ['No open issues in connected repositories.'];
+    const menus: WhatsAppBody[] = [];
+    for (let i = 0; i < rows.length; i += 10) menus.push({ type: 'interactive', interactive: { type: 'list', body: { text: `*Open issues* (${i + 1}–${Math.min(i + 10, rows.length)} of ${rows.length})\nSelect an issue to start a run.` }, action: { button: 'Choose issue', sections: [{ title: 'Open issues', rows: rows.slice(i, i + 10) }] } } });
+    return menus;
   }
   if (command.kind !== 'run') return ['Send /help to see the available commands.'];
   const candidates = command.repository ? repos.filter(repo => repo.name.toLowerCase() === command.repository!.toLowerCase()) : repos;
@@ -140,7 +157,7 @@ async function handle(phone: string, text: string, messageId: string, schedule: 
 
 export async function processWhatsAppInbox(schedule: (task: () => Promise<void>) => void, sendEmail: typeof sendWhatsAppVerificationEmail = sendWhatsAppVerificationEmail): Promise<boolean> {
   const lease = randomUUID();
-  const claim = await pool.query<{ message_id: string; phone: string; body: string; response: string[] | null; sent_count: number; attempts: number }>(`WITH item AS (
+  const claim = await pool.query<{ message_id: string; phone: string; body: string; response: (string | WhatsAppBody)[] | null; sent_count: number; attempts: number }>(`WITH item AS (
     SELECT message_id FROM whatsapp_inbox q WHERE completed_at IS NULL AND available_at <= now() AND (lease_until IS NULL OR lease_until < now())
       AND NOT EXISTS (SELECT 1 FROM whatsapp_inbox older WHERE older.phone=q.phone AND older.completed_at IS NULL AND older.sequence < q.sequence)
     ORDER BY sequence FOR UPDATE SKIP LOCKED LIMIT 1
@@ -153,7 +170,8 @@ export async function processWhatsAppInbox(schedule: (task: () => Promise<void>)
       if (!saved.rowCount) throw new Error('WhatsApp message lease lost.');
     }
     for (let index = item.sent_count; index < replies.length; index++) {
-      await sendWhatsApp(settings(), item.phone, { type: 'text', text: { body: replies[index] } });
+      const reply = replies[index];
+      await sendWhatsApp(settings(), item.phone, typeof reply === 'string' ? { type: 'text', text: { body: reply } } : reply);
       await pool.query('UPDATE whatsapp_inbox SET sent_count=$3 WHERE message_id=$1 AND lease_token=$2', [item.message_id, lease, index + 1]);
     }
     await pool.query("UPDATE whatsapp_inbox SET completed_at=now(), body='', lease_token=NULL, lease_until=NULL WHERE message_id=$1 AND lease_token=$2", [item.message_id, lease]);

@@ -1,6 +1,7 @@
 export type WhatsAppConfig = { apiVersion: string; phoneNumberId: string; accessToken: string };
 export type WhatsAppBody =
   | { type: 'text'; text: { body: string } }
+  | { type: 'interactive'; interactive: { type: 'list'; body: { text: string }; action: { button: string; sections: { title: string; rows: { id: string; title: string; description: string }[] }[] } } }
   | { type: 'template'; template: { name: string; language: { code: string }; components: { type: 'body'; parameters: { type: 'text'; text: string }[] }[] } };
 
 /** Send through Meta's Cloud API; callers choose a template for business-initiated notifications. */
