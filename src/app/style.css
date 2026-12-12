@@ -792,9 +792,9 @@ button:disabled { opacity: .65; cursor: progress; }
 .conversation { padding: 14px 0 26px; }
 .thread-request, .thread-reply { max-width: 75ch; margin: 12px 0 20px; padding: 14px 16px; border-radius: 10px; background: var(--secondary); }
 .thread-reply { background: transparent; padding-inline: 0; }
-.thread-request h2, .thread-reply h2 { margin: 0 0 8px; color: var(--primary-foreground); font-size: 12px; }
-.thread-reply h2 span { color: var(--muted-foreground); font-weight: 400; }
-.thread-request p, .thread-reply p { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.thread-request h2, .thread-reply > h2 { margin: 0 0 8px; color: var(--primary-foreground); font-size: 12px; }
+.thread-reply > h2 span { color: var(--muted-foreground); font-weight: 400; }
+.thread-request p { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .thread-activity { margin-top: 18px; color: var(--secondary-foreground); font-size: 13px; }
 .thread-activity > summary { cursor: pointer; }
 .message { max-width: 75ch; padding: 14px 0; }

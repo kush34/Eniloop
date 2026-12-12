@@ -1,6 +1,8 @@
 'use client';
 
 import Link from 'next/link';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { SquarePen } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -69,7 +71,7 @@ function RunConversation({ run }: { run: HomeRun }) {
   const activity = run.events.filter(event => event.kind !== 'agent' && event.kind !== 'step_id' && event.kind !== 'steer_ready');
   return <div className="conversation" aria-label="Run conversation">
     <article className="thread-request"><h2>{run.issue_number === null ? 'Task request' : `Issue request · #${run.issue_number}`}</h2><strong>{run.title || 'Task'}</strong>{run.issue_body && <p>{run.issue_body}</p>}{run.prompt && <><h2>Your instructions</h2><p>{run.prompt}</p></>}</article>
-    {replies.map(event => <article className="thread-reply" key={event.id}><h2>Agent <span>· Attempt {event.attempt}</span></h2><p>{event.message}</p></article>)}
+    {replies.map(event => <article className="thread-reply" key={event.id}><h2>Agent <span>· Attempt {event.attempt}</span></h2><div className="run-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml>{event.message}</Markdown></div></article>)}
     {!replies.length && <p className="muted">{['queued', 'inspecting'].includes(run.status) ? 'Waiting for the agent response.' : 'No agent response was recorded for this run.'}</p>}
     {!!activity.length && <details className="thread-activity"><summary>Execution activity</summary>{activity.map(event => <Message key={event.id} event={event}/>)}</details>}
   </div>;
