@@ -19,9 +19,10 @@ test('extracts text messages only from the configured phone number', () => {
       { id: 'wamid.3', from: 'invalid', type: 'text', text: { body: '/issues' } },
       { id: 'wamid.4', from: '15551234567', type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: '/select-issue owner/repo#42', title: 'Fix it' } } },
       { id: 'wamid.5', from: '15551234567', type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: '/disconnect' } } },
+      { id: 'wamid.7', from: '15551234567', type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: '/model-page 9' } } },
       { id: 'wamid.6', from: '15551234567', type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: `/select-model ${'a'.repeat(64)}` } } },
     ]
   } }] }] };
-  assert.deepEqual(whatsAppMessages(payload, '123'), [{ id: 'wamid.1', from: '15551234567', text: '/issues' }, { id: 'wamid.4', from: '15551234567', text: '/select-issue owner/repo#42' }, { id: 'wamid.6', from: '15551234567', text: `/select-model ${'a'.repeat(64)}` }]);
+  assert.deepEqual(whatsAppMessages(payload, '123'), [{ id: 'wamid.1', from: '15551234567', text: '/issues' }, { id: 'wamid.4', from: '15551234567', text: '/select-issue owner/repo#42' }, { id: 'wamid.7', from: '15551234567', text: '/model-page 9' }, { id: 'wamid.6', from: '15551234567', text: `/select-model ${'a'.repeat(64)}` }]);
   assert.deepEqual(whatsAppMessages(payload, '456'), []);
 });

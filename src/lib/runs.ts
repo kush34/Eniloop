@@ -74,12 +74,13 @@ export async function getRunCompletions(userId: string, repository: Repository, 
 }
 
 export async function getThreadRuns(userId: string, repository: Repository) {
-  const result = await pool.query<{ id: string; issue_number: number | null; title: string | null; status: string; created_at: Date; has_pull_request: boolean; own: boolean; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null }>(`
-    SELECT r.id::text, r.issue_number, r.issue_snapshot->>'title' AS title, r.status, r.created_at, r.requester=$1 AS own,
+  const result = await pool.query<{ id: string; issue_number: number | null; title: string | null; status: string; created_at: Date; updated_at: Date; last_reply_id: string | null; has_pull_request: boolean; own: boolean; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null }>(`
+    SELECT r.id::text, r.issue_number, r.issue_snapshot->>'title' AS title, r.status, r.created_at, r.updated_at, r.requester=$1 AS own,
       r.issue_snapshot->'_eniloo_workflow'->>'id' AS workflow_id,
       r.issue_snapshot->'_eniloo_workflow'->>'name' AS workflow_name,
       r.issue_snapshot->'_eniloo_workflow'->>'version' AS workflow_version,
-      EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='pull_request') AS has_pull_request
+      EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='pull_request') AS has_pull_request,
+      (SELECT m.id::text FROM thread_messages m WHERE m.run_id=r.id AND m.role='assistant' ORDER BY m.id DESC LIMIT 1) AS last_reply_id
     FROM runs r WHERE r.repository=$2 AND COALESCE(r.issue_snapshot->>'_eniloo_repository_id',$3)=$3
       AND ${threadAccess} ORDER BY r.id DESC`, [userId, repository.name, String(repository.id)]);
   return result.rows;

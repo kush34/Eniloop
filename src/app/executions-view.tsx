@@ -1,6 +1,7 @@
 'use client';
 
 import { ProviderLogo } from '../components/ui';
+import { LoadingIndicator } from '../components/loading-indicator';
 
 import Link from 'next/link';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -67,7 +68,7 @@ function ExecutionsList({ workspace, workflowFilter, options, runs, queued, stat
           <td className="ui-num">{when(run.created_at)}</td></tr>; })}/>}
     <p className="ui-footnote">Updates automatically</p>
     {!workflowFilter && (!options || !!options.error || options.issues.length > 0) && <details id="new-run" className="ui-card exec-new" open={!!options?.error || undefined}><summary>New run</summary>
-      {!options ? <p role="status">Loading issues…</p> : options.error ? <Notice tone="danger" role="alert">{options.error}</Notice> : options.issues.length ? <ExecutionForm action="/api/runs" newRun>
+      {!options ? <LoadingIndicator label="Loading issues" compact/> : options.error ? <Notice tone="danger" role="alert">{options.error}</Notice> : options.issues.length ? <ExecutionForm action="/api/runs" newRun>
         <input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="repository" value={repository.id}/>
         <label htmlFor="issue">Open issue · {repository.name}</label>
         <div className="row"><select id="issue" name="issue" defaultValue="" required><option value="" disabled>Select an issue</option>{options.issues.map(issue => <option key={issue.number} value={issue.number}>#{issue.number} {issue.title}</option>)}</select><Button type="submit" variant="primary">Start run</Button></div>
@@ -233,7 +234,7 @@ export function ExecutionsView() {
     const state = summary && threadState({ status: summary.status, events: summary.has_pull_request ? [{ kind: 'pull_request' }] : [] });
     return <Page>
       {summary && state && <PageHeader title={summary.title || 'Task'} description={`Run #${summary.id}`} actions={<StatusPill tone={tone(state.tone)}>{state.label}</StatusPill>}/>}
-      <div role="status" aria-busy="true" aria-label={runId ? 'Loading run' : 'Loading executions'}>{!summary && <div className="skeleton skeleton-title"/>}<div className="skeleton skeleton-line"/></div>
+      <LoadingIndicator label={runId ? 'Loading run' : 'Loading executions'}/>
     </Page>;
   };
   return <><WorkspaceHeader activeTab="Executions" detail={loadedRun ? `Run #${loadedRun}` : undefined}/>{body()}</>;

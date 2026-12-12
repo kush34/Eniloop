@@ -32,8 +32,8 @@ export async function createChat(userId: string, repository: { id: number; name:
   return result.rows[0].id as string;
 }
 
-export async function getChats(userId: string, repository: { name: string; id: number }): Promise<Pick<Chat, 'id' | 'title' | 'model' | 'created_at'>[]> {
-  const result = await pool.query("SELECT id::text, title, model, created_at FROM chats WHERE requester=$1 AND repository=$2 AND repository_id=$3 ORDER BY id DESC LIMIT 100", [userId, repository.name, repository.id]);
+export async function getChats(userId: string, repository: { name: string; id: number }): Promise<(Pick<Chat, 'id' | 'title' | 'model' | 'created_at'> & { last_reply_id: string | null })[]> {
+  const result = await pool.query(`SELECT c.id::text, c.title, c.model, c.created_at, (SELECT m.id::text FROM thread_messages m WHERE m.chat_id=c.id AND m.role='assistant' ORDER BY m.id DESC LIMIT 1) AS last_reply_id FROM chats c WHERE c.requester=$1 AND c.repository=$2 AND c.repository_id=$3 ORDER BY c.id DESC LIMIT 100`, [userId, repository.name, repository.id]);
   return result.rows;
 }
 

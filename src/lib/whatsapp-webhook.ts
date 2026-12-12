@@ -25,7 +25,7 @@ export function whatsAppMessages(payload: unknown, phoneNumberId: string): Whats
       for (const item of value.messages) {
         const message = record(item), interactive = record(message?.interactive), selection = record(interactive?.list_reply)?.id;
         const text = message?.type === 'text' ? record(message.text)?.body :
-          message?.type === 'interactive' && interactive?.type === 'list_reply' && typeof selection === 'string' && (/^\/select-issue [A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#[1-9]\d{0,8}$/.test(selection) || /^\/select-model [a-f0-9]{64}$/.test(selection)) ? selection : undefined;
+          message?.type === 'interactive' && interactive?.type === 'list_reply' && typeof selection === 'string' && (/^\/select-issue [A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#[1-9]\d{0,8}$/.test(selection) || (/^\/select-model [a-f0-9]{64}$/.test(selection) || /^\/model-page \d{1,6}$/.test(selection))) ? selection : undefined;
         if (typeof message?.id !== 'string' || !message.id || message.id.length > 256 ||
             typeof message.from !== 'string' || !/^[1-9]\d{4,14}$/.test(message.from) ||
             typeof text !== 'string' || !text.trim() || text.length > 4096) continue;

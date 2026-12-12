@@ -44,6 +44,13 @@ function useHomeState() {
   const [cache, setCache] = useState(emptyCache);
   const [revision, setRevision] = useState(0);
   const [lastHref, setLastHref] = useState(homeHref);
+  const [workingThreads, setWorkingThreads] = useState<Set<string>>(() => new Set());
+  const setThreadWorking = useCallback((key: string, working: boolean) => setWorkingThreads(current => {
+    if (current.has(key) === working) return current;
+    const next = new Set(current);
+    if (working) next.add(key); else next.delete(key);
+    return next;
+  }), []);
   const store = useCallback((data: HomeResponse, key: string | undefined, read: CacheRead) => setCache(current => merge(current, data, key, read)), []);
   const storeComposer = useCallback((data: HomeResponse) => setCache(current => {
     if (data.status !== 'ready' || !data.composer ||
@@ -63,8 +70,8 @@ function useHomeState() {
     setLastHref(homeHref);
     refresh();
   }, [refresh]);
-  return useMemo(() => ({ cache, revision, lastHref, setLastHref, store, storeComposer, storeExchange, refresh, reset }),
-    [cache, revision, lastHref, store, storeComposer, storeExchange, refresh, reset]);
+  return useMemo(() => ({ cache, revision, lastHref, setLastHref, store, storeComposer, storeExchange, refresh, reset, workingThreads, setThreadWorking }),
+    [cache, revision, lastHref, store, storeComposer, storeExchange, refresh, reset, workingThreads, setThreadWorking]);
 }
 
 export function HomeCacheProvider({ children }: { children: ReactNode }) {

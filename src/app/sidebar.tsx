@@ -7,6 +7,7 @@ import { ExecutionLink, useExecutionCache } from './execution-cache';
 import { useHomeCache } from './thread-navigation';
 import { NotificationSettings } from './completion-notifications';
 import { setDeveloperMode, useDeveloperMode } from './developer-mode';
+import { setDemoMode, useDemoMode } from './demo-mode';
 import { setPullRequestPreference, usePullRequestPreference } from './pull-request-preference';
 import { SnoozeSettings, useDispositions } from './thread-preferences';
 import { isWorkspaceTab } from '../lib/workspace-tabs';
@@ -54,15 +55,6 @@ export function SidebarProvider({ children, initialMode }: { children: ReactNode
     const controller = new AbortController();
     const currentTab = new URLSearchParams(params).get('tab') ?? 'home';
     const timer = window.setTimeout(() => {
-      for (const tab of ['loops', 'tickets', 'rules', 'connectors']) {
-        if (tab !== currentTab) {
-          router.prefetch(`/?tab=${tab}`);
-          // Next.js disables router prefetching in development; warm the server reads there.
-          if (process.env.NODE_ENV === 'development' && (tab === 'tickets' || tab === 'rules')) {
-            void fetch(`/?tab=${tab}`, { signal: controller.signal }).then(response => response.text()).catch(() => {});
-          }
-        }
-      }
       const { home, executions } = latest.current;
       if (currentTab !== 'home' && !home.cache.list) {
         const read = { revision: home.revision, readAt: Date.now() };
@@ -80,9 +72,23 @@ export function SidebarProvider({ children, initialMode }: { children: ReactNode
             if (data?.status === 'ready' && !controller.signal.aborted && !latest.current.executions.cache.list && latest.current.executions.revision === read.revision) executions.store(data, null, read);
           }).catch(() => {});
       }
-    }, 1500);
+    }, 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [params, router]);
+  }, [params]);
+  // Refresh preloaded server sections in the background without interrupting an editor.
+  useEffect(() => {
+    let lastRefresh = Date.now();
+    const revalidate = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastRefresh < 60_000) return;
+      const current = new URLSearchParams(window.location.search);
+      if (current.has('workflow') || document.querySelector('dialog[open]') || document.activeElement?.matches('input, textarea, select, [contenteditable="true"]')) return;
+      lastRefresh = Date.now();
+      router.refresh();
+    };
+    const timer = window.setInterval(revalidate, 60_000);
+    document.addEventListener('visibilitychange', revalidate);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', revalidate); };
+  }, [router]);
   useEffect(() => setPendingTab(null), [params]);
   useEffect(() => {
     const saved = document.cookie.match(/(?:^|; )eniloo-theme=([^;]*)/)?.[1];
@@ -192,6 +198,7 @@ export function WorkspaceHeader({ activeTab, detail }: { activeTab: string; deta
 export function SidebarSettings({ csrfToken }: { csrfToken?: string }) {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);
   const developerMode = useDeveloperMode();
+  const demoMode = useDemoMode();
   const createPullRequest = usePullRequestPreference();
   const modeLabels: Record<Mode, string> = { full: 'Full', collapsed: 'Collapsed', hidden: 'Hidden', hover: 'On hover' };
   const themes: { id: Theme; label: string }[] = [{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'System' }];
@@ -207,6 +214,9 @@ export function SidebarSettings({ csrfToken }: { csrfToken?: string }) {
     </SettingsGroup>
     <SettingsGroup title="Agent runs">
       <SettingsRow label="Create pull requests for changes" description="Add @nopr to skip for a run." htmlFor="create-pull-request"><Toggle id="create-pull-request" label="Create pull requests for changes" checked={createPullRequest} onChange={event => setPullRequestPreference(event.target.checked)}/></SettingsRow>
+    </SettingsGroup>
+    <SettingsGroup title="Demo">
+      <SettingsRow label="Demo mode" description="Replay a finished execution in about 45 seconds. Record a real run first, then open it in Executions. New runs still execute normally." htmlFor="demo-mode"><Toggle id="demo-mode" label="Demo mode" checked={demoMode} onChange={event => setDemoMode(event.target.checked)}/></SettingsRow>
     </SettingsGroup>
     <SnoozeSettings/>
     <NotificationSettings/>

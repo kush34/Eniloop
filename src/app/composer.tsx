@@ -12,6 +12,7 @@ import { useHomeCache } from './thread-navigation';
 import { navigateWorkspace } from './workspace-navigation';
 import { usePullRequestPreference } from './pull-request-preference';
 import { parseAgentRequest } from '../lib/agent-request';
+import { modelLabel } from '../lib/model-options';
 
 type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string };
 
@@ -101,7 +102,7 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
       <div className="composer-bar">
     <div className="composer-selects">
       <Picker label="Repository" value={String(repository.id)} disabled={pending || !!switching} onChange={switchRepository} options={repositories.map(repo => ({ value: String(repo.id), label: repo.name }))}/>
-      {models.length ? <ModelPicker className="home-model-picker" models={models.map(name => ({ id: name, name, provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={model} onChange={setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>}
+      {models.length ? <ModelPicker className="home-model-picker" models={models.map(name => ({ id: name, name: modelLabel(name), provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={model} onChange={setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>}
     </div>
       <span className="composer-spacer"/><Button variant="primary" disabled={blocked} onClick={() => void submit(value)}>{pending ? 'Starting…' : chatting ? 'Start chat' : 'Start run'}</Button>
       </div>

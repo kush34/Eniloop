@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import type { ComponentProps } from 'react';
-import { isWorkspaceTab } from '../lib/workspace-tabs';
+import { isShallowWorkspaceDestination, isWorkspaceTab } from '../lib/workspace-tabs';
 
 export function navigateWorkspace(href: string, scroll = false) {
   const { pathname, search, hash } = window.location;
@@ -17,7 +17,7 @@ export function WorkspaceLink({ href, scroll, prefetch, ...props }: Omit<Compone
   const path = usePathname();
   const params = useSearchParams();
   const destinationTab = new URLSearchParams(href.slice(2).split('#', 1)[0]).get('tab');
-  const shallow = path === '/' && isWorkspaceTab(params.get('tab')) && href.startsWith('/?') && isWorkspaceTab(destinationTab);
+  const shallow = path === '/' && isWorkspaceTab(params.get('tab')) && isShallowWorkspaceDestination(href);
   return <Link {...props} href={href} scroll={scroll} prefetch={shallow ? false : prefetch} onNavigate={shallow ? event => {
     event.preventDefault();
     navigateWorkspace(href, scroll ?? (destinationTab === 'settings'));

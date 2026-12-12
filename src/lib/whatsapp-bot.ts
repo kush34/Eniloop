@@ -3,6 +3,7 @@ import pg from 'pg';
 import { decryptCredential } from './connections.ts';
 import { canReviewRepository, github, openTickets, repositories, snapshotDefaultBranch, snapshotIssue, type Repository } from './github.ts';
 import { availableModels } from './models.ts';
+import { featuredModels, modelLabel } from './model-options.ts';
 import { enqueueRun, scheduleQueuedRun } from './runs.ts';
 import { sendWhatsApp, type WhatsAppBody, type WhatsAppConfig } from './whatsapp-api.ts';
 import { parseWhatsAppCommand, type WhatsAppCommand } from './whatsapp-commands.ts';
@@ -86,6 +87,7 @@ async function handle(phone: string, text: string, messageId: string, schedule: 
   }
   const selectedIssue = /^\/select-issue ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#[1-9]\d{0,8})$/.exec(text.trim());
   const selectedModel = /^\/select-model ([a-f0-9]{64})$/.exec(text.trim());
+  const modelPage = /^\/model-page (\d{1,6})$/.exec(text.trim());
   if (selectedIssue && account.pending_request) await pool.query('UPDATE whatsapp_links SET pending_request=NULL WHERE phone=$1', [phone]);
   const command = parseWhatsAppCommand(selectedIssue ? selectedIssue[1] : text);
   let token: string;
@@ -95,7 +97,7 @@ async function handle(phone: string, text: string, messageId: string, schedule: 
     const model = (await availableModels()).find(name => createHash('sha256').update(name).digest('hex') === selectedModel[1]);
     if (!model) return ['That model is unavailable. Send /model to choose another.'];
     await pool.query('UPDATE whatsapp_links SET model=$2 WHERE phone=$1', [phone, model]);
-    return [`Model selected: ${model}`];
+    return [`Model selected: ${modelLabel(model)}`];
   }
   if (account.pending_request?.messageId === messageId) return chunks(['Choose a repository by replying with its number:', ...account.pending_request.choices.map((repo, index) => `${index + 1}. ${repo.name}`)]);
   if (account.pending_request && !text.trim().startsWith('/')) {
@@ -114,16 +116,25 @@ async function handle(phone: string, text: string, messageId: string, schedule: 
     const rows = await pool.query<{ id: string; repository: string; issue_number: number | null; status: string }>("SELECT id::text, repository, issue_number, status FROM runs WHERE requester=$1 AND status IN ('queued','inspecting','awaiting_approval') ORDER BY id DESC", [account.github_user_id]);
     return chunks(rows.rows.length ? ['*Active executions*', ...rows.rows.map(row => `• ${row.repository}${row.issue_number ? `#${row.issue_number}` : ''} · ${row.status}\n  Run ${row.id}`)] : ['No active executions.']);
   }
-  if (command.kind === 'model') {
+  if (command.kind === 'model' || modelPage) {
     const models = await availableModels();
-    if (command.model && models.includes(command.model)) {
-      await pool.query('UPDATE whatsapp_links SET model=$2 WHERE phone=$1', [phone, command.model]);
-      return [`Model selected: ${command.model}`];
+    const query = command.kind === 'model' ? command.model : undefined;
+    if (query && models.includes(query)) {
+      await pool.query('UPDATE whatsapp_links SET model=$2 WHERE phone=$1', [phone, query]);
+      return [`Model selected: ${modelLabel(query)}`];
     }
-    const matches = command.model ? models.filter(name => name.toLowerCase().includes(command.model!.toLowerCase())) : models;
+    const matches = query ? models.filter(name => name.toLowerCase().includes(query.toLowerCase())) : models;
     if (!matches.length) return [models.length ? 'No matching models. Try /model followed by part of a model name.' : 'No models are currently available.'];
-    const rows = matches.slice(0, 10).map((name, index) => ({ id: `/select-model ${createHash('sha256').update(name).digest('hex')}`, title: Array.from(`${index + 1}. ${name}`).slice(0, 24).join(''), description: Array.from(`${name}${name === account.model ? ' (selected)' : ''}`).slice(0, 72).join('') }));
-    return [{ type: 'interactive', interactive: { type: 'list', body: { text: `*Models* (${Math.min(matches.length, 10)} of ${matches.length})\nSelect a model.${matches.length > 10 ? '\nSend /model followed by part of a name to narrow the list.' : ''}` }, action: { button: 'Choose model', sections: [{ title: 'Models', rows }] } } }];
+    const featured = !query && !modelPage;
+    const offset = modelPage ? Math.min(Number(modelPage[1]), Math.max(0, matches.length - 1)) : 0;
+    const pageSize = modelPage && offset > 0 ? 8 : 9;
+    const shown = featured ? featuredModels(matches) : matches.slice(offset, offset + pageSize);
+    const rows = shown.map(name => ({ id: `/select-model ${createHash('sha256').update(name).digest('hex')}`, title: Array.from(modelLabel(name)).slice(0, 24).join(''), description: name === account.model ? 'Selected' : '' }));
+    if (modelPage && offset > 0) rows.push({ id: `/model-page ${Math.max(0, offset - (offset <= 9 ? 9 : 8))}`, title: 'Previous models', description: 'See the previous page' });
+    if (featured && shown.length < matches.length) rows.push({ id: '/model-page 0', title: 'More models', description: 'Browse all available models' });
+    else if (modelPage && offset + shown.length < matches.length) rows.push({ id: `/model-page ${offset + shown.length}`, title: 'More models', description: 'See the next page' });
+    const note = query && matches.length > shown.length ? '\nRefine your search to see more matches.' : '';
+    return [{ type: 'interactive', interactive: { type: 'list', body: { text: `*Models*\nSelect a model.${note}` }, action: { button: 'Choose model', sections: [{ title: featured ? 'Featured' : 'Models', rows }] } } }];
   }
   const repos = await repositories(token);
   if (command.kind === 'issues') {

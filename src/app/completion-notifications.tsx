@@ -37,6 +37,15 @@ function playSound() {
   } catch { /* Audio can be unavailable or blocked by the browser. */ }
 }
 
+export function notifyThreadReply(title: string, href: string, id: string) {
+  const settings = readSettings();
+  if (settings.toast) showSuccessToast(`Reply ready: ${title}`, `thread-reply-${id}`, href);
+  if (settings.sound) {
+    if (audio?.state === 'running') playSound();
+    else void unlockSound().then(playSound);
+  }
+}
+
 const overlap = 30_000;
 const cursorKey = 'eniloo-completion-cursor';
 type CompletionCursor = { sessionKey: string; startedAt: number; checkedAt: number; seen: [string, number][] };
@@ -141,8 +150,8 @@ export function NotificationSettings() {
       if (next.sound) void unlockSound().then(() => { if (readSettings().sound) playSound(); });
     }
   }
-  return <SettingsGroup title="Notifications" description="When one of your runs or workflows completes while EniLoop is open.">
-    <SettingsRow label="Show a toast" description="A small message in the corner with a link to the run." htmlFor="notify-toast"><Toggle id="notify-toast" label="Show completion toast" checked={settings.toast} onChange={event => update('toast', event.target.checked)}/></SettingsRow>
+  return <SettingsGroup title="Notifications" description="When a run completes or a chat reply arrives while EniLoop is open.">
+    <SettingsRow label="Show a toast" description="A small message in the corner with a link to the thread." htmlFor="notify-toast"><Toggle id="notify-toast" label="Show completion toast" checked={settings.toast} onChange={event => update('toast', event.target.checked)}/></SettingsRow>
     <SettingsRow label="Play a sound" description="A short chime after you interact with the app to enable browser audio." htmlFor="notify-sound"><Toggle id="notify-sound" label="Play completion sound" checked={settings.sound} onChange={event => update('sound', event.target.checked)}/></SettingsRow>
     {error && <p className="settings-error" role="alert">{error}</p>}
   </SettingsGroup>;

@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import pg from 'pg';
+
+const database = process.env.TEST_DATABASE_URL;
+test('thread lists include the latest assistant reply and run update', { skip: !database }, async () => {
+  process.env.DATABASE_URL = database;
+  const { getChats } = await import('./thread-chat.ts');
+  const { getThreadRuns } = await import('./runs.ts');
+  const pool = new pg.Pool({ connectionString: database });
+  const user = 'attention-test-user', repo = { id: 987, installation: 1, name: 'attention/test' };
+  let chatId = '', runId = '';
+  try {
+    chatId = (await pool.query("INSERT INTO chats (requester, repository, repository_id, model, title, prompt) VALUES ($1,$2,$3,'model','Chat','Hi') RETURNING id::text", [user, repo.name, repo.id])).rows[0].id;
+    runId = (await pool.query("INSERT INTO runs (request_key, requester, repository, issue_snapshot, base_sha) VALUES ($1,$2,$3,$4,$5) RETURNING id::text", [`attention-${Date.now()}`, user, repo.name, { title: 'Task', _eniloo_repository_id: String(repo.id) }, 'a'.repeat(40)])).rows[0].id;
+    assert.equal((await getChats(user, repo))[0].last_reply_id, null);
+    assert.equal((await getThreadRuns(user, repo))[0].last_reply_id, null);
+    const chatReply = (await pool.query("INSERT INTO thread_messages (chat_id, author, role, content) VALUES ($1,$2,'assistant','Hello') RETURNING id::text", [chatId, user])).rows[0].id;
+    const runReply = (await pool.query("INSERT INTO thread_messages (run_id, author, role, content) VALUES ($1,$2,'assistant','Done') RETURNING id::text", [runId, user])).rows[0].id;
+    assert.equal((await getChats(user, repo))[0].last_reply_id, chatReply);
+    const run = (await getThreadRuns(user, repo))[0];
+    assert.equal(run.last_reply_id, runReply);
+    assert.ok(run.updated_at instanceof Date);
+  } finally {
+    if (chatId || runId) await pool.query('DELETE FROM thread_messages WHERE chat_id=$1 OR run_id=$2', [chatId || null, runId || null]);
+    if (chatId) await pool.query('DELETE FROM chats WHERE id=$1', [chatId]);
+    if (runId) await pool.query('DELETE FROM runs WHERE id=$1', [runId]);
+    await pool.end();
+  }
+});
