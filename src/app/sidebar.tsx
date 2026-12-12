@@ -14,7 +14,7 @@ import { isWorkspaceTab } from '../lib/workspace-tabs';
 import { navigateWorkspace, WorkspaceLink } from './workspace-navigation';
 import type { HomeResponse } from '../lib/home-data';
 import type { ExecutionResponse } from '../lib/execution-data';
-import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Connectors', 'Settings'];
 const modes = ['full', 'collapsed', 'hidden', 'hover'] as const;
@@ -22,6 +22,13 @@ type Mode = typeof modes[number];
 type Theme = 'light' | 'dark' | 'system';
 const resolveTheme = (theme: Theme) => theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : theme;
 const SidebarContext = createContext<{ mode: Mode; setMode: (mode: Mode) => void; theme: Theme; setTheme: (theme: Theme) => void; pendingTab: string | null; setPendingTab: (tab: string | null) => void }>({ mode: 'full', setMode: () => {}, theme: 'dark', setTheme: () => {}, pendingTab: null, setPendingTab: () => {} });
+// Workspace effects can update the cache before the streamed sidebar hydrates.
+// Context already handles updates, so only the hydration snapshot needs a fallback.
+const noSubscribe = () => () => {};
+function useSidebarValue<T>(live: T, server: T) {
+  return useSyncExternalStore(noSubscribe, () => live, () => server);
+}
+
 
 /** A workspace tab link that is highlighted as soon as it is clicked, while the server renders the new page. */
 function TabLink({ name, activeTab, children, onSelect }: { name: string; activeTab: string; children: ReactNode; onSelect?: () => void }) {
@@ -29,7 +36,8 @@ function TabLink({ name, activeTab, children, onSelect }: { name: string; active
   const router = useRouter();
   const { lastHref } = useHomeCache();
   const { lastHref: lastExecution } = useExecutionCache();
-  const href = name === 'Home' ? lastHref : name === 'Executions' ? lastExecution : `/?tab=${name.toLowerCase()}`;
+  const baseHref = `/?tab=${name.toLowerCase()}`;
+  const href = useSidebarValue(name === 'Home' ? lastHref : name === 'Executions' ? lastExecution : baseHref, baseHref);
   const current = (pendingTab ?? activeTab) === name;
   function click(event: MouseEvent) {
     if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0) onSelect?.();
@@ -162,7 +170,8 @@ export function Sidebar({ activeTab: serverTab, user, repository, attention = []
   const { cache } = useHomeCache();
   const router = useRouter();
   const { values, now } = useDispositions();
-  const liveAttention = activeTab === 'Home' && cache.workspace?.scope === scope ? cache.list?.data.attention ?? attention : attention;
+  const cachedAttention = activeTab === 'Home' && cache.workspace?.scope === scope ? cache.list?.data.attention : undefined;
+  const liveAttention = useSidebarValue(cachedAttention ?? attention, attention);
   const count = liveAttention.filter(id => { const state = values[`${scope}:${id}`]; return !(state?.settled === true || (state?.until && state.until > now)); }).length;
   // Search lives in the Home thread list.
   function search() {
