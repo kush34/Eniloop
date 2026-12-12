@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import pg from 'pg';
-import { createIssue, displayedRepositories, equal, feedbackPullHead, getSession, githubAppInstallUrl, openIssues, openTickets, allTickets, putSession, deleteSession, repositoryLabels, reviewFeedback, pullRequestView } from './github.ts';
+import { createIssue, displayedRepositories, equal, feedbackPullHead, getSession, githubAppInstallUrl, openIssues, openTickets, allTickets, putSession, deleteSession, repositoryLabels, reviewFeedback, pullRequestMergeStatus, pullRequestView } from './github.ts';
 
 test('displayed repositories are cached per token and refresh fetches again', async t => {
   let lookups = 0;
@@ -12,6 +12,8 @@ test('displayed repositories are cached per token and refresh fetches again', as
     return Response.json({ repositories: [{ id: lookups, full_name: `example/repo${lookups}` }] });
   });
   const first = await displayedRepositories('display-cache-token');
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 60_000);
   assert.deepEqual(await displayedRepositories('display-cache-token'), first);
   assert.equal(lookups, 1);
   assert.notDeepEqual(await displayedRepositories('other-display-cache-token'), first);
@@ -155,6 +157,16 @@ test('pull request checks expand GitHub Actions jobs into named CI steps', async
   assert.equal(new Set(view?.checks.map(check => check.id)).size, view?.checks.length);
   assert.equal(view?.checks[0].url, 'https://github.com/example/project/actions/runs/1/job/2#step:3:1');
   assert.deepEqual([view?.title, view?.head, view?.base], ['Update the README', 'eniloop/issue-1', 'main']);
+  assert.equal(view?.mergeStatus, 'clean');
+});
+
+test('pull request merge status distinguishes unknown, conflicts, requirements, and completed requests', () => {
+  assert.equal(pullRequestMergeStatus({ mergeable: null, mergeable_state: 'unknown' }), 'unknown');
+  assert.equal(pullRequestMergeStatus({ mergeable: false, mergeable_state: 'dirty' }), 'conflicts');
+  assert.equal(pullRequestMergeStatus({ mergeable: true, mergeable_state: 'blocked' }), 'blocked');
+  assert.equal(pullRequestMergeStatus({ draft: true, mergeable: true, mergeable_state: 'clean' }), 'draft');
+  assert.equal(pullRequestMergeStatus({ state: 'closed', merged: true }), 'merged');
+  assert.equal(pullRequestMergeStatus({ state: 'closed', merged: false }), 'closed');
 });
 
 test('pull request checks retain matrix results, failed actions, and failed job conclusions', async t => {

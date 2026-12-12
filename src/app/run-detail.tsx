@@ -139,6 +139,8 @@ function DiffFileView({ file, split }: { file: ReturnType<typeof parseUnifiedDif
 
 function Changes({ files }: { files: ReturnType<typeof parseUnifiedDiff> }) {
   const [split, setSplit] = useState(false);
+  const [selectedName, setSelectedName] = useState<string>();
+  const selected = files.find(file => file.name === selectedName) ?? files[0];
   const added = files.reduce((total, file) => total + file.added, 0);
   const removed = files.reduce((total, file) => total + file.removed, 0);
   return <section className="run-changes" aria-labelledby="run-changes-title">
@@ -146,11 +148,21 @@ function Changes({ files }: { files: ReturnType<typeof parseUnifiedDiff> }) {
       <div><h2 id="run-changes-title">Changes</h2><p>Compared with the pinned default branch</p></div>
       <div className="run-diff-controls"><span>{files.length} file{files.length === 1 ? '' : 's'} <b className="run-add">+{added}</b> <b className="run-del">−{removed}</b></span><div className="run-diff-mode" role="group" aria-label="Diff view"><button type="button" aria-label="Unified" title="Unified" aria-pressed={!split} onClick={() => setSplit(false)}><Rows2 size={16} aria-hidden="true"/></button><button type="button" aria-label="Side by side" title="Side by side" aria-pressed={split} onClick={() => setSplit(true)}><Columns2 size={16} aria-hidden="true"/></button></div></div>
     </div>
-    {files.length ? <div className="run-diff">{files.map((file, index) => <DiffFileView key={`${file.name}:${index}`} file={file} split={split}/>)}</div> : <p className="run-step-note">No changes available.</p>}
+    {selected ? <div className="run-diff-browser">
+      <nav className="run-diff-files" aria-label="Changed files"><div className="run-diff-files-title">Changed files <span>{files.length}</span></div>
+        {files.map((file, index) => <button type="button" key={`${file.name}:${index}`} title={file.name} aria-pressed={file === selected} onClick={() => setSelectedName(file.name)}><span>{file.name}</span><span className="run-diff-file-counts"><b className="run-add">+{file.added}</b> <b className="run-del">−{file.removed}</b></span></button>)}
+      </nav>
+      <div className="run-diff" key={selected.name}><DiffFileView file={selected} split={split}/></div>
+    </div> : <p className="run-step-note">No changes available.</p>}
   </section>;
 }
 
 const checkLabel = { passed: 'Passed', failed: 'Failed', running: 'Running', queued: 'Queued' } as const;
+const mergeLabel: Record<PullRequestView['mergeStatus'], string> = {
+  merged: 'Merged', closed: 'Closed without merging', draft: 'Draft', clean: 'Ready to merge',
+  conflicts: 'Merge conflicts', blocked: 'Requirements pending', behind: 'Branch is behind',
+  unstable: 'Checks pending or failing', unmergeable: 'Cannot merge', unknown: 'Unavailable or still calculating',
+};
 
 function PullRequestAside({ pullRequest, url }: { pullRequest: PullRequestView; url?: string }) {
   const { checks } = pullRequest;
@@ -161,6 +173,7 @@ function PullRequestAside({ pullRequest, url }: { pullRequest: PullRequestView; 
     <Card title="Pull request"><div className="run-pr-card">
       <a href={url} target="_blank" rel="noreferrer"><strong>{pullRequest.title || 'Pull request'} #{pullRequest.number}</strong></a>
       {pullRequest.head && <span className="run-pr-branch">{pullRequest.head} → {pullRequest.base}</span>}
+      <span className="run-pr-merge-status">Merge status: <strong>{mergeLabel[pullRequest.mergeStatus] ?? mergeLabel.unknown}</strong></span>
       <span>{checks.length ? `${passed} of ${checks.length} checks passed${failed ? ` · ${failed} failed` : ''}${running ? ` · ${running} running` : ''}` : 'No checks reported'}</span>
     </div></Card>
     <Card title="CI workflows"><div className="run-ci">
