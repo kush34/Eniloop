@@ -3,13 +3,22 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useState } from 'react';
+import { ArrowRight, Bot, Bug, CalendarDays, CircleDollarSign, FileText, GitPullRequest, Headset, MessageCircle, ReceiptText, Sparkles, UserRoundCheck } from 'lucide-react';
 import { SieModelBadge } from '../components/sie-model-badge';
 import { ButtonLink, Card, ChipButtons, EmptyState, Page, PageHeader, Table, Tag } from '../components/ui';
 import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
+import { businessTemplates, softwareTemplates } from './workflow-templates';
 
 const loops = '/?tab=loops';
 const tableIcon = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>;
 const cardsIcon = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>;
+const softwareDetails = [
+  { icon: GitPullRequest, steps: ['Issue', 'Implement', 'Verify', 'Draft PR'] },
+  { icon: Bug, steps: ['Issue', 'Fix + test', 'Verify', 'Draft PR'] },
+  { icon: UserRoundCheck, steps: ['Plan', 'Approval', 'Implement', 'Draft PR'] },
+  { icon: FileText, steps: ['Issue', 'Update docs', 'Verify', 'Draft PR'] },
+];
+const businessIcons = [MessageCircle, CalendarDays, CircleDollarSign, Headset, ReceiptText];
 
 export const WorkflowEditor = dynamic(() => import('./workflow-editor').then(module => module.WorkflowEditor), {
   loading: () => <p className="loops-list" role="status">Loading workflow editor…</p>
@@ -17,6 +26,7 @@ export const WorkflowEditor = dynamic(() => import('./workflow-editor').then(mod
 
 export function WorkflowList({ workflows, model }: { workflows: SavedWorkflow[]; model?: string }) {
   const [layout, setLayout] = useState<'table' | 'cards'>('table');
+  const [templateCategory, setTemplateCategory] = useState<'software' | 'business'>('software');
   const workflowLink = ({ id, name, nodes }: SavedWorkflow) => <Link className="workflow-link workflow-model-title" href={`${loops}&workflow=${id}`}>
     {model && nodes.some(node => node.type === 'agent') && <SieModelBadge model={model}/>}
     <span>{name}</span>
@@ -33,5 +43,30 @@ export function WorkflowList({ workflows, model }: { workflows: SavedWorkflow[];
       : <div className="workflow-cards">{workflows.map(workflow => <Card className="workflow-list-item" key={workflow.id} title={workflowLink(workflow)}>
         <p className="muted">{workflow.description}</p><p className="muted">{workflow.nodes.length} steps · {workflow.edges.length} connections · v{workflow.version}</p>
       </Card>)}</div>}
+    <section className="workflow-templates" aria-labelledby="templates-title">
+      <div className="template-header">
+        <div className="template-heading"><span className="template-heading-icon"><Sparkles size={17} aria-hidden="true"/></span><div><h2 id="templates-title">Start with a template</h2><p>Pick a workflow and make it your own.</p></div></div>
+        <ChipButtons label="Template category" value={templateCategory} onChange={setTemplateCategory} items={[{ id: 'software', label: 'Software' }, { id: 'business', label: 'Business' }]}/>
+      </div>
+      {templateCategory === 'software' ? <div className="workflow-template-grid">{softwareTemplates.map((template, index) => {
+        const { icon: TemplateIcon, steps } = softwareDetails[index];
+        return <Link key={template.id} className="workflow-template-card" href={`${loops}&workflow=new&template=${template.id}`}>
+          <div className="template-card-top"><span className="template-icon"><TemplateIcon size={17} aria-hidden="true"/></span><ArrowRight className="template-arrow" size={17} aria-hidden="true"/></div>
+          <div className="template-copy"><h3>{template.name}</h3><p>{template.description}</p></div>
+          <div className="template-steps" aria-label={`Steps: ${steps.join(', ')}`}>{steps.map((step, i) => <span key={step}>{i > 0 && <span className="template-step-arrow" aria-hidden="true">→</span>}{step}</span>)}</div>
+          <span className="template-action">Use template <ArrowRight size={13} aria-hidden="true"/></span>
+        </Link>;
+      })}</div> : <>
+        <div className="template-coming"><Bot size={16} aria-hidden="true"/><span>Business workflows are coming soon. They need new connectors and workflow steps.</span></div>
+        <div className="workflow-template-grid">{businessTemplates.map((template, index) => {
+          const TemplateIcon = businessIcons[index];
+          return <div key={template.name} className="workflow-template-card template-unavailable">
+            <div className="template-card-top"><span className="template-icon"><TemplateIcon size={17} aria-hidden="true"/></span><span className="template-status">Coming soon</span></div>
+            <div className="template-copy"><h3>{template.name}</h3><p>{template.description}</p></div>
+            <span className="template-requires">Requires {template.requires}</span>
+          </div>;
+        })}</div>
+      </>}
+    </section>
   </Page>;
 }

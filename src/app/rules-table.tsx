@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { Repository } from '../lib/github';
 import type { ApprovedRule } from '../lib/rules';
 import styles from './rules.module.css';
@@ -21,7 +21,15 @@ export function RulesTable({ initialRules, repository, csrf }: {
   const [showAddForm, setShowAddForm] = useState(false);
   const addFormId = useId();
   const addButton = useRef<HTMLButtonElement>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
   const requestId = useRef<string | null>(null);
+
+  useEffect(() => { if (showAddForm) titleInput.current?.focus(); }, [showAddForm]);
+
+  function closeAddForm() {
+    setShowAddForm(false);
+    addButton.current?.focus();
+  }
 
   async function addRule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -84,18 +92,10 @@ export function RulesTable({ initialRules, repository, csrf }: {
 
   const shown = rules.filter(rule => tab === 'all' || (tab === 'enabled' ? rule.enabled : rule.source_run_id !== null));
   const { items: paged, control: pager } = usePagination(shown, tab);
-  return <section className={styles.rules} aria-label="Repository rules">
+  return <div className={styles.layout} data-panel-open={showAddForm}>
+  <section className={styles.rules} aria-label="Repository rules">
     <PageHeader title="Rules" description={`Instructions the agent follows on ${repository.name}. Approved feedback adds new ones.`}
       actions={csrf ? <Button variant="primary" ref={addButton} aria-expanded={showAddForm} aria-controls={addFormId} onClick={() => setShowAddForm(open => !open)}>Add rule</Button> : undefined}/>
-    {csrf && <form id={addFormId} className={styles.addPanel} hidden={!showAddForm}
-      onSubmit={addRule} onChange={() => { requestId.current = null; }}>
-      <fieldset disabled={adding}>
-        <label>Title<input name="title" required maxLength={120}/></label>
-        <label>When it applies<input name="trigger" required maxLength={240}/></label>
-        <label>Instructions<textarea name="instructions" required maxLength={4000} rows={4}/></label>
-        <Button type="submit" variant="primary">{adding ? 'Adding…' : 'Add rule'}</Button>
-      </fieldset>
-    </form>}
     <Tabs label="Rule filter" value={tab} onChange={setTab} items={[
       { id: 'all', label: 'All', count: rules.length },
       { id: 'enabled', label: 'Enabled', count: rules.filter(rule => rule.enabled).length },
@@ -125,6 +125,24 @@ export function RulesTable({ initialRules, repository, csrf }: {
     <div className={styles.info}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h0"/></svg>
       <div>Rules come from you or from approved feedback on a run. Turning a rule on or off keeps its approval history. Applying rules to executions is pending.</div></div>
     <p role="status" className={feedback.error ? undefined : 'success'}>{feedback.error ? '' : feedback.message}</p>
-    {feedback.error && <Notice tone="danger" role="alert">{feedback.message} <a href="/?tab=rules">Refresh Rules</a></Notice>}
-  </section>;
+    {feedback.error && !showAddForm && <Notice tone="danger" role="alert">{feedback.message} <a href="/?tab=rules">Refresh Rules</a></Notice>}
+  </section>
+  {csrf && <aside id={addFormId} className={styles.addPanel} hidden={!showAddForm} aria-labelledby={`${addFormId}-title`}
+    onKeyDown={event => { if (event.key === 'Escape' && !adding) closeAddForm(); }}>
+    <div className={styles.panelHeader}>
+      <div><p>Repository rules</p><h2 id={`${addFormId}-title`}>Add rule</h2></div>
+      <button type="button" className={styles.closePanel} aria-label="Close add rule panel" disabled={adding} onClick={closeAddForm}>×</button>
+    </div>
+    <form className={styles.addForm} onSubmit={addRule} onChange={() => { requestId.current = null; }}>
+      <fieldset disabled={adding}>
+        <p className={styles.panelDescription}>Add instructions for the agent to follow on future runs.</p>
+        <label>Title<input ref={titleInput} name="title" required maxLength={120}/></label>
+        <label>When it applies<input name="trigger" required maxLength={240}/></label>
+        <label>Instructions<textarea name="instructions" required maxLength={4000} rows={6}/></label>
+        {feedback.error && <Notice tone="danger" role="alert">{feedback.message}</Notice>}
+        <div className={styles.panelActions}><Button type="button" onClick={closeAddForm}>Cancel</Button><Button type="submit" variant="primary">{adding ? 'Adding…' : 'Add rule'}</Button></div>
+      </fieldset>
+    </form>
+  </aside>}
+  </div>;
 }
