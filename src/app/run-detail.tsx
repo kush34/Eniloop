@@ -1,11 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Columns2, Ellipsis, Rows2 } from 'lucide-react';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { Button, Card, Page, StatusPill, type Tone } from '../components/ui';
 import { isPullRequestUrl, liveSeconds, runWorking, threadState } from '../lib/threads';
 import type { ExecutionRun as Run } from '../lib/execution-data';
 import { formatRunLogs, visibleRunEvents } from '../lib/run-logs';
 import { useDeveloperMode } from './developer-mode';
 import { useDemoMode } from './demo-mode';
+import { SieModelBadge } from '../components/sie-model-badge';
+import { modelLabel } from '../lib/model-options';
 import { parseUnifiedDiff, sideBySideLines, type DiffLine } from '../lib/unified-diff';
 import { CopyRunLogs } from './copy-run-logs';
 import type { PullRequestView } from '../lib/github';
@@ -64,47 +68,82 @@ export function groupSteps(events: RunEvent[], finishedAt?: Date): Step[] {
   return steps;
 }
 
-const Check = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>;
+const Check = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true"><path pathLength="1" d="M5 12l5 5 9-10"/></svg>;
 const Cross = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>;
 const Branch = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v8M18 16V9a3 3 0 0 0-3-3h-3"/></svg>;
 
-function StepBody({ step }: { step: Step }) {
+function StepMarker({ active, requestingModel, model, step }: { active: boolean; requestingModel: boolean; model: string | null; step: Step }) {
+  const wasActive = useRef(active);
+  const [completing, setCompleting] = useState(false);
+  useEffect(() => {
+    if (wasActive.current && !active && step.tone === 'ok' && step.kind !== 'stopped' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) setCompleting(true);
+    wasActive.current = active;
+  }, [active, step.kind, step.tone]);
+  if (requestingModel && model) return <span className="run-model-marker" aria-hidden="true"><SieModelBadge model={model}/></span>;
+  return <span aria-hidden="true" className={`run-marker run-marker-${active ? 'wait' : step.kind === 'stopped' ? 'stop' : step.tone}${completing ? ' run-marker-completing' : ''}`} onAnimationEnd={event => { if (event.target === event.currentTarget) setCompleting(false); }}>{active || step.tone === 'wait' ? <span className="ui-dot"/> : step.kind === 'stopped' ? <span className="run-stop-square"/> : step.tone === 'error' ? <Cross/> : step.tone === 'pr' ? <Branch/> : <Check/>}</span>;
+}
+
+function StepBody({ step, newEvents }: { step: Step; newEvents?: ReadonlySet<string> }) {
   const first = step.events[0];
-  if (first.kind === 'plan') return <div className="run-plan"><strong>Implementation plan</strong><p>{first.message}</p></div>;
+  if (first.kind === 'plan') return <div className="run-plan"><strong>Implementation plan</strong><div className="run-markdown"><Markdown remarkPlugins={[remarkGfm]}>{first.message}</Markdown></div></div>;
+  if (first.kind === 'agent') return <div className="run-markdown"><Markdown remarkPlugins={[remarkGfm]}>{first.message}</Markdown></div>;
   if (first.kind === 'diff') return <p className="run-step-note">Open Diff to view the changes.</p>;
   if (first.kind === 'pull_request') return isPullRequestUrl(first.message)
     ? <p className="run-step-note"><a href={first.message} target="_blank" rel="noreferrer">{first.message.replace('https://github.com/', '').replace('/pull/', '#')}</a></p>
     : <p className="run-step-note">{first.message}</p>;
-  return <>{step.events.map(event => <p key={event.id} className="run-step-note">{event.message}</p>)}</>;
+  return <>{step.events.map(event => <p key={event.id} className={`run-step-note${newEvents?.has(event.id) ? ' run-log-enter' : ''}`}>{event.message}</p>)}</>;
 }
 
-function StepLogs({ step, latest, onFollowingChange }: { step: Step; latest: boolean; onFollowingChange: (following: boolean) => void }) {
+function StepLogs({ step, latest, arriving, onFollowingChange }: { step: Step; latest: boolean; arriving: ReadonlySet<string>; onFollowingChange: (following: boolean) => void }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const following = useRef(latest);
+  const seen = useRef(new Set(step.events.map(event => event.id)));
+  const previousContent = useRef<string | null>(null);
+  const programmaticScroll = useRef(false);
+  const scrollTimer = useRef<number | undefined>(undefined);
+  const newEvents = new Set(step.events.filter(event => arriving.has(event.id) || !seen.current.has(event.id)).map(event => event.id));
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   const content = step.events.map(event => event.message).join('\n');
 
+  useEffect(() => { for (const event of step.events) seen.current.add(event.id); }, [step.events]);
+  useEffect(() => () => window.clearTimeout(scrollTimer.current), []);
   useLayoutEffect(() => {
     const element = scrollRef.current;
-    if (latest && following.current && element) element.scrollTop = element.scrollHeight;
+    if (latest && following.current && element) {
+      const smooth = previousContent.current !== null && previousContent.current !== content && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (smooth) {
+        programmaticScroll.current = true;
+        window.clearTimeout(scrollTimer.current);
+        element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
+        scrollTimer.current = window.setTimeout(() => { programmaticScroll.current = false; }, 500);
+      } else element.scrollTop = element.scrollHeight;
+    }
+    previousContent.current = content;
   }, [content, latest]);
 
   function seeLatest() {
     const element = scrollRef.current;
     following.current = true;
+    programmaticScroll.current = false;
     if (element) element.scrollTop = element.scrollHeight;
     setAwayFromBottom(false);
     onFollowingChange(true);
   }
 
   return <div className="run-step-content"><div className="run-step-log">
-    <div className="run-step-scroll" ref={scrollRef} tabIndex={0} onScroll={event => {
+    <div className="run-step-scroll" ref={scrollRef} tabIndex={0}
+      onPointerDown={() => { programmaticScroll.current = false; }}
+      onWheel={() => { programmaticScroll.current = false; }}
+      onTouchStart={() => { programmaticScroll.current = false; }}
+      onKeyDown={event => { if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) programmaticScroll.current = false; }}
+      onScroll={event => {
+      if (programmaticScroll.current) return;
       const element = event.currentTarget;
       const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight <= 4;
       following.current = atBottom;
       setAwayFromBottom(!atBottom);
       if (latest) onFollowingChange(atBottom);
-    }}><StepBody step={step}/></div>
+    }}><StepBody step={step} newEvents={latest ? newEvents : undefined}/></div>
     {latest && awayFromBottom && <button type="button" className="run-latest-logs" onClick={seeLatest}>See latest logs ↓</button>}
   </div><CopyRunLogs logs={content} disabled={false} label={`${step.title} step`}/></div>;
 }
@@ -220,6 +259,9 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
 }) {
   const [showDiff, setShowDiff] = useState(false);
   const developerMode = useDeveloperMode();
+  const seenRunEvents = useRef(new Set(run.events.map(event => event.id)));
+  const arrivingEvents = new Set(run.events.filter(event => !seenRunEvents.current.has(event.id)).map(event => event.id));
+  useEffect(() => { for (const event of run.events) seenRunEvents.current.add(event.id); }, [run.events]);
   const demoMode = useDemoMode();
   const [replaying, setReplaying] = useState(false);
   const visibleEvents = visibleRunEvents(run.events, developerMode);
@@ -249,6 +291,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const logs = formatRunLogs(visibleEvents);
   const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : live ? duration(liveSeconds(run, now)) : '—';
   const progressNotes = run.events.filter(event => progressKinds.has(event.kind)).length;
+  const usedModel = run.events.some(event => event.kind === 'agent' || /waiting for sie|asking sie for a final report|generating an implementation plan with sie|running the sie coding agent/i.test(event.message));
   const meta = [run.issue_number === null ? 'Task' : `Issue #${run.issue_number}`, run.model && modelName(run.model), `Started ${created.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, finished ? `Took ${took}` : live && `${runWorking(run.status) ? 'Running for' : 'Paused after'} ${took}`].filter(Boolean);
   function openRawLogs(download: boolean) {
     const url = URL.createObjectURL(new Blob([formatRunLogs(run.events)], { type: 'text/plain;charset=utf-8' }));
@@ -302,7 +345,8 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
               const expanded = !stopped && openKey === step.key;
               const active = run.status === 'inspecting' && step === latestStep && (progressKinds.has(step.kind) || step.kind === 'step');
               const panelId = `run-${run.id}-step-${step.key}`;
-              const marker = <span aria-hidden="true" className={`run-marker run-marker-${active ? 'wait' : step.kind === 'stopped' ? 'stop' : step.tone}`}>{active || step.tone === 'wait' ? <span className="ui-dot"/> : step.kind === 'stopped' ? <span className="run-stop-square"/> : step.tone === 'error' ? <Cross/> : step.tone === 'pr' ? <Branch/> : <Check/>}</span>;
+              const requestingModel = active && !!run.model && /waiting for sie|asking sie for a final report|generating an implementation plan with sie/i.test(step.events.at(-1)?.message ?? '');
+              const marker = <StepMarker active={active} requestingModel={requestingModel} model={run.model} step={step}/>;
               const when = <span className="run-step-time">{time(step.at)}{step.seconds !== null && ` · ${duration(step.seconds)}`}</span>;
               if (stopped) return <li key={step.key} className="run-step-compact">
                 {marker}
@@ -316,11 +360,12 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
                   {when}
                   <svg className="run-step-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
                 </button>
-                <div className="run-step-body" id={panelId} hidden={!expanded}>{expanded && <StepLogs step={step} latest={step.key === latestKey} onFollowingChange={following => setSelection(current => following ? (current?.openKey === step.key ? undefined : current) : (current?.openKey === step.key ? current : { openKey: step.key }))}/>}</div>
+                <div className="run-step-body" id={panelId} hidden={!expanded}>{expanded && <StepLogs step={step} latest={step.key === latestKey} arriving={arrivingEvents} onFollowingChange={following => setSelection(current => following ? (current?.openKey === step.key ? undefined : current) : (current?.openKey === step.key ? current : { openKey: step.key }))}/>}</div>
               </li>;
             })}</ol>
           </div>;
         })}</div> : <p className="run-step-note">Waiting for worker activity.</p>}
+        {!live && usedModel && run.model && <div className="run-model-attribution"><SieModelBadge model={run.model}/><span>Model <strong>{modelLabel(run.model)}</strong> via Superlinked SIE</span></div>}
       </section></>}
       </div>
       <div className="run-aside">

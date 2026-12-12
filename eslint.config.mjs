@@ -5,7 +5,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['.next/', '.vercel/', '.claude/worktrees/', 'coverage/', 'next-env.d.ts']),
+  globalIgnores(['.next/', '.next-dev/', '.vercel/', '.claude/worktrees/', 'coverage/', 'next-env.d.ts']),
   js.configs.recommended,
   {
     files: ['**/*.{js,cjs,mjs}'],

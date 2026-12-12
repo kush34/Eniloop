@@ -1,10 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PromptBox } from '../components/prompt-box';
 import { SieModelBadge } from '../components/sie-model-badge';
 import { StreamingResponse, type StreamingResponseStatus } from '../components/streaming-response';
 import type { ThreadMessage } from '../lib/thread-chat';
+import { notifyThreadReply } from './completion-notifications';
+import { useHomeCache } from './thread-navigation';
 
 type Shown = ThreadMessage & { status?: StreamingResponseStatus };
 
@@ -13,7 +15,8 @@ type Shown = ThreadMessage & { status?: StreamingResponseStatus };
  * Server history refreshes while idle, and a reply in progress stays visible.
  * `opening` is sent once after the server confirms there is no history yet.
  */
-export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions, onChanged, model }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[]; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void; model?: string }) {
+export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions, onChanged, model, notification, workingKey, children }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[]; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void; model?: string; notification?: { title: string; href: string; id: string }; workingKey: string; children?: ReactNode }) {
+  const { setThreadWorking } = useHomeCache();
   const [messages, setMessages] = useState<Shown[]>(initial);
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
@@ -21,7 +24,7 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
   const abort = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const attemptedOpening = useRef(false);
-  useEffect(() => () => abort.current?.abort(), []);
+  useEffect(() => () => { abort.current?.abort(); setThreadWorking(workingKey, false); }, [setThreadWorking, workingKey]);
   useEffect(() => {
     if (!busy) setMessages(current => initial.length >= current.length ? initial : current);
   }, [initial, busy]);
@@ -42,7 +45,7 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
     if (!question || busy) return;
     const key = `${Date.now()}-${++sequence.current}`;
     const userId = `local-u${key}`, replyId = `local-a${key}`;
-    setValue(''); setError(''); setBusy(true);
+    setValue(''); setError(''); setBusy(true); setThreadWorking(workingKey, true);
     setMessages(current => [...current, { id: userId, role: 'user', content: question }, { id: replyId, role: 'assistant', content: '', status: 'streaming' }]);
     requestAnimationFrame(() => end.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
     const update = (patch: Partial<Shown>) => setMessages(current => current.map(message => message.id === replyId ? { ...message, ...patch } : message));
@@ -60,6 +63,7 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
         update({ content: text });
       }
       update({ content: text, status: 'done' });
+      if (text && notification) notifyThreadReply(notification.title, notification.href, notification.id);
       onChanged(text ? { exchange: [{ id: userId, role: 'user', content: question }, { id: replyId, role: 'assistant', content: text }], previousCount: messages.length } : undefined);
     } catch (failure) {
       if (controller.signal.aborted && text) { update({ status: 'stopped' }); onChanged(); }
@@ -71,6 +75,7 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
       }
     } finally {
       setBusy(false);
+      setThreadWorking(workingKey, false);
       abort.current = null;
     }
   }
@@ -78,6 +83,8 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
   const lastQuestion = messages.findLast(message => message.role === 'user')?.content;
   const headingId = `ask-${endpoint.replace(/\W+/g, '-')}`;
   return <section className="thread-ask" aria-labelledby={headingId}>
+    <div className="thread-ask-scroll">
+    {children}
     <h2 id={headingId} className="thread-ask-title">{title}</h2>
     {!!messages.length && <div className="thread-ask-log" role="log" aria-live="polite">
       {messages.map((message, index) => message.role === 'user'
@@ -87,9 +94,10 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
             onRetry={index === messages.length - 1 && !busy && lastQuestion ? () => void ask(lastQuestion) : undefined}/>)}
       <div ref={end}/>
     </div>}
+    {error && <p className="notice" role="alert">{error}</p>}
+    </div>
     <div className="home-prompt"><PromptBox value={value} onValueChange={setValue} onSubmit={prompt => void ask(prompt)} status={busy ? 'streaming' : 'idle'} onStop={() => abort.current?.abort()}
       efforts={[{ id: 'ask', label: 'Ask' }]} hint={null} placeholder={messages.length ? 'Ask a follow-up…' : suggestions}
       inputProps={{ 'aria-label': title }}/></div>
-    {error && <p className="notice" role="alert">{error}</p>}
   </section>;
 }

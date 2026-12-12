@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { isPullRequestUrl, liveSeconds, matchesThread, threadAge, threadState } from './threads.ts';
+import { isPullRequestUrl, liveSeconds, matchesThread, threadAge, threadGroup, threadState } from './threads.ts';
 
 test('groups runs into attention, working and settled threads', () => {
   const state = (status: string, kinds: string[] = []) => threadState({ status, events: kinds.map(kind => ({ kind })) });
   assert.deepEqual(state('failed'), { label: 'Failed', tone: 'danger', group: 'attention' });
   assert.equal(state('queued').group, 'working');
   assert.equal(state('inspecting').label, 'Running');
-  assert.deepEqual(state('completed', ['plan', 'pull_request']), { label: 'PR opened', tone: 'success', group: 'settled' });
+  assert.deepEqual(state('completed', ['plan', 'pull_request']), { label: 'PR opened', tone: 'success', group: 'attention' });
   assert.equal(state('completed', ['plan']).label, 'Completed');
   assert.equal(state('stopped').group, 'settled');
 });
@@ -36,4 +36,14 @@ test('a live run keeps counting while it works but stops while it waits for appr
   assert.equal(liveSeconds({ status: 'awaiting_approval', created_at: created, events: [approval] }, at(10)), 120);
   assert.equal(liveSeconds({ status: 'awaiting_approval', created_at: created, events: [approval] }, at(60)), 120);
   assert.equal(liveSeconds({ status: 'awaiting_approval', created_at: created, events: [] }, at(5)), 0);
+});
+
+test('settled threads return to attention when new activity arrives', () => {
+  const completed = { group: 'attention' as const, version: 'reply-2' };
+  assert.equal(threadGroup(completed, undefined, 100), 'attention');
+  assert.equal(threadGroup(completed, { settled: true, version: 'reply-2' }, 100), 'settled');
+  assert.equal(threadGroup(completed, { settled: true, version: 'reply-1' }, 100), 'attention');
+  assert.equal(threadGroup({ group: 'working', version: 'reply-2' }, { settled: true, version: 'reply-2' }, 100), 'working');
+  assert.equal(threadGroup(completed, { until: 200, version: 'reply-1' }, 100), 'snoozed');
+  assert.equal(threadGroup(completed, { until: 200, version: 'reply-1' }, 201), 'attention');
 });

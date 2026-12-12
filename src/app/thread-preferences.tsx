@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { SettingsGroup, SettingsRow } from '../components/ui';
+import type { ThreadDisposition as Disposition } from '../lib/threads';
 
-type Disposition = { settled?: boolean; until?: number };
 type Presets = { evening: string; morning: string; hours: number };
 const defaults: Presets = { evening: '18:00', morning: '09:00', hours: 1 };
 const settingsKey = 'eniloo-snooze-presets';
@@ -32,14 +32,15 @@ function nextTime(value: string) {
   if (date.getTime() <= Date.now()) date.setDate(date.getDate() + 1);
   return date.getTime();
 }
-export function ThreadActions({ id, naturallySettled, compact = false }: { id: string; naturallySettled: boolean; compact?: boolean }) {
+export function ThreadActions({ id, naturallySettled, version, compact = false }: { id: string; naturallySettled: boolean; version?: string; compact?: boolean }) {
   const { values, now } = useDispositions();
   const presets = useStored<Presets>(settingsKey, defaults);
-  const disposition = values[id];
+  const saved = values[id];
+  const disposition = saved?.version && saved.version !== version && !saved.until ? undefined : saved;
   const [custom, setCustom] = useState('');
   const [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
-  function update(value: Disposition) { try { save(stateKey, { ...read<Record<string, Disposition>>(stateKey, {}), [id]: value }); setError(''); } catch { setError('Unable to save thread state in this browser.'); } }
+  function update(value: Disposition) { try { save(stateKey, { ...read<Record<string, Disposition>>(stateKey, {}), [id]: { ...value, version } }); setError(''); } catch { setError('Unable to save thread state in this browser.'); } }
   function snooze(until: number) { if (!Number.isFinite(until) || until <= Date.now()) { setError('Choose a future date and time.'); return; } update({ until }); dialog.current?.close(); }
   const snoozed = !!disposition?.until && disposition.until > now;
   if (compact) return <div className="thread-card-actions">

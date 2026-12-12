@@ -7,9 +7,10 @@ import { RulesView } from './rules-view';
 import { Loops } from './loops';
 import { WorkspaceView } from './workspace-view';
 import { isWorkspaceTab } from '../lib/workspace-tabs';
-import { ConnectorsLoading, ConnectorsView } from './connectors-view';
+import { ConnectorsView } from './connectors-view';
 import { TicketsView } from './tickets-view';
 import { Page, PageHeader } from '../components/ui';
+import { LoadingIndicator } from '../components/loading-indicator';
 export const dynamic = 'force-dynamic';
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Settings'];
 export default async function Home({ searchParams }: { searchParams: Promise<{ tab?: string; workflow?: string; version?: string; repo?: string; refresh?: string; category?: string; template?: string }> }) {
@@ -22,28 +23,18 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ t
     const csrfToken = (await getSession(cookieStore.get('eniloo')?.value).catch(() => null))?.csrf;
     return <SidebarProvider initialMode={initialMode}>
       <Suspense fallback={<Sidebar/>}><AppSidebar/></Suspense>
-      <WorkspaceView csrfToken={csrfToken}/>
+      <WorkspaceView csrfToken={csrfToken}
+        loops={<Suspense fallback={<LoadingIndicator label="Loading loops"/>}><Loops/></Suspense>}
+        loopsDetail={workflow ? <Suspense fallback={<LoadingIndicator label="Loading workflow"/>}><Loops id={workflow} version={version} template={template}/></Suspense> : undefined}
+        tickets={<Suspense fallback={<LoadingIndicator label="Loading tickets"/>}><TicketsView/></Suspense>}
+        ticketsDetail={repo ? <Suspense fallback={<LoadingIndicator label="Loading tickets"/>}><TicketsView selectedRepo={repo}/></Suspense> : undefined}
+        rules={<Suspense fallback={<LoadingIndicator label="Loading rules"/>}><RulesView/></Suspense>}
+        connectors={<Suspense fallback={<LoadingIndicator label="Loading connectors"/>}><ConnectorsView/></Suspense>}
+        connectorsDetail={category || refresh ? <Suspense fallback={<LoadingIndicator label="Loading connectors"/>}><ConnectorsView refresh={refresh === '1'} category={category}/></Suspense> : undefined}/>
     </SidebarProvider>;
   }
-  if (activeTab === 'Rules') return <SidebarProvider initialMode={initialMode}>
-    <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
-    <section className="content"><WorkspaceHeader activeTab={activeTab}/>
-      <RulesView/>
-    </section>
-  </SidebarProvider>;
-  if (activeTab === 'Loops') return <SidebarProvider initialMode={initialMode}><Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
-    <section className="content loops-content"><WorkspaceHeader activeTab={activeTab}/><Loops id={workflow} version={version} template={template}/></section>
-  </SidebarProvider>;
-  if (activeTab === 'Tickets') return <SidebarProvider initialMode={initialMode}>
-    <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
-    <section className="content"><WorkspaceHeader activeTab={activeTab}/>
-      <TicketsView selectedRepo={repo}/>
-    </section>
-  </SidebarProvider>;
-  const body = activeTab === 'Connectors' ? <Suspense fallback={<ConnectorsLoading category={category}/>}><ConnectorsView refresh={refresh === '1'} category={category}/></Suspense>
-      : <Page><PageHeader title={activeTab} description="Coming soon."/></Page>;
   return <SidebarProvider initialMode={initialMode}>
     <Suspense fallback={<Sidebar activeTab={activeTab}/>}><AppSidebar activeTab={activeTab}/></Suspense>
-    <section className="content"><WorkspaceHeader activeTab={activeTab}/>{body}</section>
+    <section className="content"><WorkspaceHeader activeTab={activeTab}/><Page><PageHeader title={activeTab} description="Coming soon."/></Page></section>
   </SidebarProvider>;
 }

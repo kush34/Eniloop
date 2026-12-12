@@ -2,7 +2,7 @@
 export type ThreadTone = 'muted' | 'success' | 'danger';
 export type ThreadGroup = 'attention' | 'working' | 'settled' | 'snoozed';
 export type ThreadState = { label: string; tone: ThreadTone; group: ThreadGroup };
-export type ThreadSummary = ThreadState & { id: string; issue: number | null; title: string; age: string; chat?: boolean };
+export type ThreadSummary = ThreadState & { id: string; issue: number | null; title: string; age: string; chat?: boolean; model?: string; version?: string; indicator?: 'completed' | 'input' | 'working' };
 
 export const threadHref = (thread: Pick<ThreadSummary, 'id' | 'chat'>) => thread.chat ? `/?tab=home&chat=${thread.id.replace(/^chat-/, '')}` : `/?tab=home&run=${thread.id}`;
 
@@ -13,8 +13,8 @@ export function threadState(run: { status: string; events: { kind: string }[] })
   if (run.status === 'failed') return { label: 'Failed', tone: 'danger', group: 'attention' };
   if (run.status === 'queued') return { label: 'Queued', tone: 'muted', group: 'working' };
   if (run.status === 'inspecting') return { label: 'Running', tone: 'muted', group: 'working' };
-  // Pull request review and merge state is not tracked yet, so a finished run is settled.
-  if (run.status === 'completed') return { label: run.events.some(event => event.kind === 'pull_request') ? 'PR opened' : 'Completed', tone: 'success', group: 'settled' };
+  // Completed runs stay visible until the user settles them.
+  if (run.status === 'completed') return { label: run.events.some(event => event.kind === 'pull_request') ? 'PR opened' : 'Completed', tone: 'success', group: 'attention' };
   return { label: run.status === 'stopped' ? 'Stopped' : run.status, tone: 'muted', group: 'settled' };
 }
 
@@ -36,4 +36,14 @@ export function threadAge(created: Date, now: number) {
 
 export function matchesThread(thread: ThreadSummary, query: string) {
   return `${thread.title} ${thread.issue === null ? '' : `#${thread.issue}`} ${thread.chat ? 'chat' : `run #${thread.id}`} ${thread.label}`.toLowerCase().includes(query.trim().toLowerCase());
+}
+
+export type ThreadDisposition = { settled?: boolean; until?: number; version?: string };
+export function threadGroup(thread: Pick<ThreadSummary, 'group' | 'version'>, disposition: ThreadDisposition | undefined, now: number): ThreadGroup {
+  if (disposition?.until && disposition.until > now) return 'snoozed';
+  if (thread.group === 'working') return 'working';
+  const current = !disposition?.version || disposition.version === thread.version;
+  if (current && disposition?.settled === true) return 'settled';
+  if (current && (disposition?.settled === false || (disposition?.until && disposition.until <= now))) return 'attention';
+  return thread.group;
 }

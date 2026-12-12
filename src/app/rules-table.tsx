@@ -18,6 +18,9 @@ export function RulesTable({ initialRules, repository, csrf }: {
 
   const [tab, setTab] = useState<'all' | 'enabled' | 'feedback'>('all');
   const [adding, setAdding] = useState(false);
+  const requestsInFlight = useRef(false);
+  requestsInFlight.current = adding || pending.length > 0;
+  useEffect(() => { if (!requestsInFlight.current) setRules(initialRules); }, [initialRules]);
   const [showAddForm, setShowAddForm] = useState(false);
   const addFormId = useId();
   const addButton = useRef<HTMLButtonElement>(null);
