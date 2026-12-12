@@ -18,13 +18,13 @@ test('processes model selection and an ambiguous issue request into one queued r
   const { emailHash } = await import('./whatsapp-identity.ts');
   const { processWhatsAppNotification } = await import('../worker/whatsapp/notifications.ts');
   const pool = new pg.Pool({ connectionString: database });
-  const originalFetch = globalThis.fetch, replies: string[] = [], notifications: string[][] = [];
+  const originalFetch = globalThis.fetch, replies: string[] = [], notifications: string[][] = [], menus: { action: { sections: { rows: { id: string }[] }[] } }[] = [];
   let failNextReply = false;
   const user = '987654321', phone = '15559998888';
   let verificationCode = '';
   globalThis.fetch = async (input, options) => {
     const url = String(input);
-    if (url.startsWith('https://graph.facebook.com/')) { const payload = JSON.parse(String(options?.body)); if (payload.type === 'text' && failNextReply) { failNextReply = false; return new Response('failed', { status: 503 }); } if (payload.type === 'text') replies.push(payload.text.body); else notifications.push(payload.template.components[0].parameters.map((parameter: { text: string }) => parameter.text)); return Response.json({ messages: [{ id: 'sent' }] }); }
+    if (url.startsWith('https://graph.facebook.com/')) { const payload = JSON.parse(String(options?.body)); if (payload.type === 'text' && failNextReply) { failNextReply = false; return new Response('failed', { status: 503 }); } if (payload.type === 'text') replies.push(payload.text.body); else if (payload.type === 'interactive') menus.push(payload.interactive); else notifications.push(payload.template.components[0].parameters.map((parameter: { text: string }) => parameter.text)); return Response.json({ messages: [{ id: 'sent' }] }); }
     if (url === 'https://sie.test/v1/models') return Response.json({ models: [{ name: 'model-a', outputs: ['tokens'], capabilities: { tools: true } }, { name: 'model-b', outputs: ['tokens'], capabilities: { tools: true } }] });
     if (url === 'https://api.github.com/user') return Response.json({ id: Number(user) });
     if (url === 'https://api.github.com/user/emails?per_page=100') return Response.json([{ email: 'user@example.com', verified: true }]);
@@ -48,10 +48,16 @@ test('processes model selection and an ambiguous issue request into one queued r
     await message('test-code', verificationCode);
     assert.match(replies.at(-1)!, /linked/);
     assert.equal((await pool.query("SELECT body FROM whatsapp_inbox WHERE message_id='test-code'")).rows[0].body, '');
+    await message('test-model-search', '/model model-');
+    const modelRows = menus.at(-1)!.action.sections[0].rows;
+    assert.equal(modelRows.length, 2);
+    await message('test-model-selection', modelRows[1].id);
+    assert.match(replies.at(-1)!, /model-b/);
     await message('test-model', '/model model-b');
     assert.match(replies.at(-1)!, /model-b/);
     await message('test-issues', '/issues');
-    assert.match(replies.at(-1)!, /owner\/one#123/);
+    const issueRows = menus.at(-1)!.action.sections[0].rows;
+    assert.deepEqual(issueRows.map(row => row.id), ['/select-issue owner/one#123', '/select-issue owner/two#123']);
     await message('test-issue', '#123 Fix login #noPR');
     assert.match(replies.at(-1)!, /2\. owner\/two/);
     await message('test-choice', '2');
@@ -88,6 +94,8 @@ test('processes model selection and an ambiguous issue request into one queued r
     await pool.query("UPDATE whatsapp_inbox SET available_at=now() WHERE message_id='test-retry'");
     assert.equal(await processWhatsAppInbox(() => {}), true);
     assert.equal(replies.at(-1), 'Model selected: model-a');
+    await message('test-selected-issue', issueRows[1].id);
+    assert.match(replies.at(-1)!, /Started run .*owner\/two#123/);
   } finally {
     globalThis.fetch = originalFetch;
     await pool.query('DELETE FROM whatsapp_inbox WHERE phone=$1', [phone]);
