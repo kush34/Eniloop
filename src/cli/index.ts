@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+import nextEnv from '@next/env';
+import { SIEClient } from '@superlinked/sie-sdk';
+import { createInterface } from 'node:readline/promises';
+import { runLocalAgent } from './agent.ts';
+import { topModels } from './models.ts';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const help = `Eniloop CLI
+
+Usage:
+  eniloop                    Start an interactive session
+  eniloop models             List models available from SIE
+  eniloop ask <prompt>       Ask the configured SIE model
+  eniloop agent [--mode auto|plan|supervised] <task>
+                             Run a local coding agent (default: supervised)
+  eniloop --help             Show this help
+
+Environment:
+  SIE_BASE_URL               SIE server URL (required)
+  SIE_CODE_MODEL             Model for ask (required)
+  SIE_API_KEY                SIE API key (optional)
+`;
+
+async function main(args: string[]) {
+  const [command, ...rest] = args;
+  if (command === '--help' || command === '-h') {
+    process.stdout.write(help);
+    return;
+  }
+  if (command && !['models', 'ask', 'agent'].includes(command)) throw new Error(`Unknown command: ${command}. Run eniloop --help.`);
+  if (command === 'models' && rest.length) throw new Error('Usage: eniloop models');
+  let mode = 'supervised';
+  if (command === 'agent' && rest[0] === '--mode') {
+    mode = rest[1];
+    rest.splice(0, 2);
+    if (!['auto', 'plan', 'supervised'].includes(mode)) throw new Error('Use --mode auto, plan, or supervised.');
+  }
+  const prompt = rest.join(' ').trim();
+  if (command === 'agent' && !prompt) throw new Error('Usage: eniloop agent [--mode auto|plan|supervised] <task>');
+  if (command === 'ask' && !prompt) throw new Error('Usage: eniloop ask <prompt>');
+  nextEnv.loadEnvConfig(process.cwd(), true);
+  const base = process.env.SIE_BASE_URL?.trim();
+  if (!base) throw new Error('Set SIE_BASE_URL to your SIE server.');
+  const model = process.env.SIE_CODE_MODEL?.trim();
+  if (command !== 'models' && !model) throw new Error('Set SIE_CODE_MODEL to a SIE generation model.');
+  const sie = new SIEClient(base, { apiKey: process.env.SIE_API_KEY, timeoutMs: 60000, waitForCapacity: false });
+  if (command === 'models') {
+    const models = await sie.listModels();
+    for (const item of topModels(models)) process.stdout.write(`${item.name}\n`);
+    return;
+  }
+  if (!model) throw new Error('Set SIE_CODE_MODEL to a SIE generation model.');
+  if (!command) {
+    const bun = createRequire(import.meta.url).resolve('bun/bin/bun.exe');
+    const child = spawn(bun, [fileURLToPath(new URL('./interactive-entry.ts', import.meta.url)), model], { stdio: 'inherit' });
+    const code = await new Promise<number>((resolve, reject) => { child.on('error', reject); child.on('exit', code => resolve(code ?? 1)); });
+    if (code) process.exitCode = code;
+    return;
+  }
+  if (command === 'agent') {
+    const promptUser = async (question: string) => {
+      if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('Interactive input is unavailable.');
+      const reader = createInterface({ input: process.stdin, output: process.stderr });
+      try { return await reader.question(`${question}\n> `); }
+      finally { reader.close(); }
+    };
+    const answer = await runLocalAgent({ client: sie, model, prompt, mode, promptUser, onCommand: command => { process.stderr.write(`$ ${command}\n`); } });
+    process.stdout.write(`${answer}\n`);
+    return;
+  }
+  const reply = await sie.chatCompletions({ model, messages: [{ role: 'user', content: prompt }] });
+  const answer = reply.choices?.[0]?.message?.content;
+  if (typeof answer !== 'string' || !answer) throw new Error('SIE returned an empty response.');
+  process.stdout.write(`${answer}\n`);
+}
+
+main(process.argv.slice(2)).catch(error => {
+  console.error(error instanceof Error ? error.message : 'CLI failed.');
+  process.exitCode = 1;
+});
