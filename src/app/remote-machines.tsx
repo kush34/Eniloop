@@ -14,7 +14,7 @@ import styles from './remote-machines.module.css';
 
 type Entry = { kind: string; role?: string; text: string };
 export type RemoteSession = { id: string; title: string; mode: string; activity: string; busy: boolean; updatedAt?: number; question?: string; questionId?: string; idleId?: string; runId?: string; confirm?: boolean; entries: Entry[] };
-export type RemoteMachine = { id: string; name: string; online: boolean; seen_at?: string; snapshot: { sessions?: RemoteSession[] } };
+export type RemoteMachine = { id: string; name: string; online: boolean; seen_at?: string; snapshot: { sessions?: RemoteSession[]; version?: string; update?: string; updateError?: { message: string; at: number } } };
 
 export function useRemoteMachines(enabled: boolean) {
   const [machines, setMachines] = useState<RemoteMachine[]>([]);
@@ -47,12 +47,39 @@ async function sendCommand(csrf: string, machine: string, command: Record<string
   if (!response.ok) throw new Error(data.error || 'Unable to send command.');
 }
 
+type Updating = { id: string; name: string; version: string; errorAt?: number; others: string[] };
+const updateTimeoutMs = 5 * 60 * 1000;
+
 export function RemoteMachines({ csrf }: { csrf?: string }) {
   const { machines, loaded, error } = useRemoteMachines(!!csrf);
   const online = machines.filter(machine => machine.online);
+  const [updating, setUpdating] = useState<Updating[]>([]);
+  const [sendError, setSendError] = useState('');
+  // A restarted CLI registers under a new id, so match it by name, skipping others that were already connected.
+  const settled = (item: Updating) => online.some(machine => machine.name === item.name && !item.others.includes(machine.id) && (
+    machine.snapshot.version === item.version
+    || (machine.snapshot.updateError && machine.snapshot.updateError.at !== item.errorAt)
+    || (machine.id === item.id && !machine.snapshot.update)));
+  const waiting = updating.filter(item => !settled(item));
+  if (waiting.length !== updating.length) setUpdating(waiting);
+
+  async function update(machine: RemoteMachine) {
+    if (!csrf || !machine.snapshot.update) return;
+    const item: Updating = { id: machine.id, name: machine.name, version: machine.snapshot.update, errorAt: machine.snapshot.updateError?.at, others: online.map(other => other.id).filter(id => id !== machine.id) };
+    setSendError(''); setUpdating(current => [...current.filter(other => other.id !== item.id), item]);
+    const forget = () => setUpdating(current => current.filter(other => other.id !== item.id));
+    try { await sendCommand(csrf, machine.id, { type: 'update' }); window.setTimeout(forget, updateTimeoutMs); }
+    catch (cause) { forget(); setSendError(cause instanceof Error ? cause.message : 'Unable to send command.'); }
+  }
+
   return <section className={styles.page} aria-label="Connected machines"><div className={styles.heading}><div><span className={styles.eyebrow}>REMOTE CONTROL</span><h1>Machines</h1><p>Computers available for your threads.</p></div><span className={styles.live}><span className={styles.dot} data-active/> {online.length} connected</span></div>
-    {error && <p className="notice" role="alert">{error}</p>}
-    {!csrf ? <div className={styles.empty}><Monitor size={24}/><h2>Sign in to see your machines</h2><a href="/api/auth/login">Sign in with GitHub</a></div> : !loaded ? <p className={styles.muted}>Loading machines…</p> : !online.length ? <div className={styles.empty}><Monitor size={24}/><h2>No connected machines</h2><p>Sign in to the CLI and enable /remote on a machine to see it here.</p></div> : <div className={styles.machineList}>{online.map(machine => <article className={styles.machineRow} key={machine.id}><span className={styles.machineIcon}><Monitor size={19}/></span><div><strong>{machine.name}</strong><p>{machine.snapshot.sessions?.length ?? 0} sessions</p></div><span className={styles.machineState}><span className={styles.dot} data-active/> Connected</span></article>)}</div>}
+    {(error || sendError) && <p className="notice" role="alert">{error || sendError}</p>}
+    {waiting.map(item => <p className={styles.updating} role="status" key={item.id}>Updating {item.name} to v{item.version}. It steps away for a moment and comes back on its own.</p>)}
+    {!csrf ? <div className={styles.empty}><Monitor size={24}/><h2>Sign in to see your machines</h2><a href="/api/auth/login">Sign in with GitHub</a></div> : !loaded ? <p className={styles.muted}>Loading machines…</p> : !online.length ? <div className={styles.empty}><Monitor size={24}/><h2>No connected machines</h2><p>Sign in to the CLI and enable /remote on a machine to see it here.</p></div> : <div className={styles.machineList}>{online.map(machine => {
+      const { sessions = [], version, update: latest, updateError } = machine.snapshot;
+      const pending = waiting.some(item => item.id === machine.id), busy = sessions.some(session => session.busy);
+      return <article className={styles.machineRow} key={machine.id}><span className={styles.machineIcon}><Monitor size={19}/></span><div><strong>{machine.name}</strong><p>{sessions.length} {sessions.length === 1 ? 'session' : 'sessions'}{version && ` · v${version}`}{latest && busy && ` · v${latest} is ready when the current task finishes`}</p>{updateError && !pending && <p className={styles.updateError}>Update didn’t finish. {updateError.message}</p>}</div>{latest && <Button variant="primary" size="sm" disabled={busy || pending} onClick={() => void update(machine)}>{pending ? 'Updating…' : `Update to v${latest}`}</Button>}<span className={styles.machineState}><span className={styles.dot} data-active/> Connected</span></article>;
+    })}</div>}
   </section>;
 }
 

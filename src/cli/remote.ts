@@ -61,6 +61,7 @@ export async function startRemote(snapshot: () => unknown, handle: (command: Rem
     if (closed) return;
     try {
       const data = await request({ action: 'poll', id, secret, snapshot: snapshot(), ack });
+      if (closed) return;
       failed = false;
       onMachines(Array.isArray(data.machines) ? data.machines as RemoteMachine[] : []);
       for (const item of data.commands as { id: string; payload: RemoteCommand }[]) {
@@ -71,5 +72,5 @@ export async function startRemote(snapshot: () => unknown, handle: (command: Rem
     if (!closed) timer = setTimeout(poll, 2000);
   };
   void poll();
-  return { stop: () => { closed = true; if (timer) clearTimeout(timer); void request({ action: 'disconnect', id, secret }).catch(() => {}); }, send: async (machineId: string, command: RemoteCommand) => { const credential = await credentialsForRemote(); await request({ action: 'command', id: machineId, command }, credential.accessToken); } }; 
+  return { stop: () => { closed = true; if (timer) clearTimeout(timer); return request({ action: 'disconnect', id, secret }).then(() => {}, () => {}); }, send: async (machineId: string, command: RemoteCommand) => { const credential = await credentialsForRemote(); await request({ action: 'command', id: machineId, command }, credential.accessToken); } };
 }

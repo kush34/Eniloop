@@ -10,6 +10,10 @@ cd "$dir"
 export XDG_CONFIG_HOME="$dir/config"
 eniloop="$dir/app/node_modules/.bin/eniloop"
 "$eniloop" --help
+"$eniloop" --version | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+'
+# A local install must refuse to replace itself.
+out=$("$eniloop" update 2>&1) && { echo "expected a non-zero exit"; exit 1; }
+grep -q 'global npm install' <<<"$out"
 # Starting a session loads the Bun entry point; without a terminal it must stop at the TTY check.
 out=$(SIE_BASE_URL=http://127.0.0.1:1 SIE_CODE_MODEL=smoke "$eniloop" 2>&1 </dev/null) && { echo "expected a non-zero exit"; exit 1; }
 echo "$out"

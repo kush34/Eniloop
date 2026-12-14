@@ -10,6 +10,7 @@ const commands = [
   { name: '/mode', description: 'Change permission mode' },
   { name: '/remote', description: 'Connect remote control' },
   { name: '/clear', description: 'Clear conversation context' },
+  { name: '/update', description: 'Update Eniloop and restart' },
   { name: '/help', description: 'Show help' },
   { name: '/exit', description: 'Exit Eniloop' },
   { name: '/quit', description: 'Exit Eniloop' },

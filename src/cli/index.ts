@@ -8,6 +8,7 @@ import { loadSettings, saveSettings, validRemoteUrl } from './settings.ts';
 import { modes, type Mode } from './modes.ts';
 import { topModels } from './models.ts';
 import { login, logout, status } from './auth.ts';
+import { assertCanUpdate, availableUpdate, cliVersion, installLatest, RESTART_FOR_UPDATE, shellEnv } from './update.ts';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +18,8 @@ const help = `Eniloop CLI
 Usage:
   eniloop                    Start an interactive session
   eniloop remote <command>   Control online CLI instances
+  eniloop update             Install the latest version
+  eniloop --version          Show the installed version
   eniloop login              Sign in with GitHub
   eniloop status             Show the signed-in GitHub account
   eniloop logout             Remove local sign-in credentials
@@ -37,10 +40,35 @@ Environment:
   SIE_API_KEY                SIE API key (optional)
 `;
 
+const exitCode = (child: ReturnType<typeof spawn>) => new Promise<number>((resolve, reject) => { child.on('error', reject); child.on('exit', code => resolve(code ?? 1)); });
+
+/** The UI has closed: install, then start again. A failed install restarts the current version and reports why. */
+async function updateAndRestart() {
+  process.stdout.write('Updating Eniloop…\n');
+  let failure = '';
+  try { await installLatest(); }
+  catch (error) { failure = `${error instanceof Error ? error.message : 'Update failed.'} Run eniloop update to see why.`; }
+  // A fresh launcher, so the new files are the ones that run.
+  return exitCode(spawn(process.execPath, [fileURLToPath(import.meta.url)], { stdio: 'inherit', env: { ...shellEnv, ENILOOP_RESUME: '1', ENILOOP_UPDATE_ERROR: failure } }));
+}
+
 async function main(args: string[]) {
   const [command, ...rest] = args;
   if (command === '--help' || command === '-h') {
     process.stdout.write(help);
+    return;
+  }
+  if (command === '--version' || command === '-v') {
+    process.stdout.write(`${cliVersion ?? 'dev (source checkout)'}\n`);
+    return;
+  }
+  if (command === 'update') {
+    if (rest.length) throw new Error('Usage: eniloop update');
+    await assertCanUpdate();
+    const latest = await availableUpdate();
+    if (!latest) { process.stdout.write(`Eniloop ${cliVersion} is up to date.\n`); return; }
+    await installLatest();
+    process.stdout.write(`Updated Eniloop to ${latest}. Running sessions use it after they restart; /update does that from inside one.\n`);
     return;
   }
   if (command && ['login', 'logout', 'status'].includes(command)) {
@@ -95,8 +123,9 @@ async function main(args: string[]) {
   if (!model) throw new Error('Set SIE_CODE_MODEL to a SIE generation model or save a model with eniloop settings set model <model>.');
   if (!command) {
     const bun = createRequire(import.meta.url).resolve('bun/bin/bun.exe');
-    const child = spawn(bun, [...(process.env.ENILOOP_CLI_WATCH === '1' ? ['--watch'] : []), fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './interactive-entry.ts' : './interactive-entry.js', import.meta.url)), model], { stdio: 'inherit' });
-    const code = await new Promise<number>((resolve, reject) => { child.on('error', reject); child.on('exit', code => resolve(code ?? 1)); });
+    const child = spawn(bun, [...(process.env.ENILOOP_CLI_WATCH === '1' ? ['--watch'] : []), fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './interactive-entry.ts' : './interactive-entry.js', import.meta.url)), model], { stdio: 'inherit', env: { ...process.env, ENILOOP_SHELL_ENV: JSON.stringify(shellEnv) } });
+    let code = await exitCode(child);
+    if (code === RESTART_FOR_UPDATE) code = await updateAndRestart();
     if (code) process.exitCode = code;
     return;
   }

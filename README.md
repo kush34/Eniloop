@@ -38,6 +38,8 @@ eniloop
 
 `--allow-scripts=bun` lets the bundled Bun runtime finish installing; npm 12 blocks install scripts by default, and the interactive screen needs it.
 
+Update a global install with `eniloop update`, or enter `/update` in an interactive session to install the latest version, restart and return to that session. When a machine is connected with `/remote` and a newer version is available, its row on the web app's **Machines** page offers **Update**, which does the same. You can update once no session is running, and a failed install restarts the current version and reports the error. The restarted CLI registers as a new machine, so links to its earlier remote threads show it as offline. Source checkouts update with `git pull`.
+
 From the repository, configure `SIE_BASE_URL`, `SIE_CODE_MODEL` and, when needed, `SIE_API_KEY`, then run:
 
 ```bash

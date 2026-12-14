@@ -15,6 +15,7 @@ import { startRemote, type RemoteMachine } from './remote.ts';
 import type { RemoteCommand } from './remote-commands.ts';
 import { canApplyRemoteCommand } from './remote-commands.ts';
 import { remoteSnapshot } from './remote-snapshot.ts';
+import { assertCanUpdate, availableUpdate, cliVersion } from './update.ts';
 
 import { modes, nextMode, type Mode } from './modes.ts';
 import { loadSettings, saveSettings } from './settings.ts';
@@ -32,8 +33,16 @@ export async function interactiveSession(client: SIEClient, initialModel: string
   const saveDefaults = (change: typeof settings) => { settings = { ...settings, ...change }; saveSettings(settings); };
   const sessions: Session[] = store.load().map(item => ({ ...item, idleId: randomUUID(), mode: item.mode && modes.includes(item.mode) ? item.mode : initialMode, entries: transcriptFromHistory(item.history), busy: false, activity: 'Ready', prompts: new PromptHistory() }));
   const createSession = (sessionId?: string): Session => { const session: Session = { ...newSession(), ...(sessionId ? { id: sessionId } : {}), idleId: randomUUID(), mode: defaultMode, entries: [], busy: false, activity: 'Ready', prompts: new PromptHistory() }; sessions.unshift(session); return session; };
-  let current = createSession();
-  let closing = false;
+  // After an update, return to the session that was open.
+  const resumed = !!process.env.ENILOOP_RESUME;
+  // The timestamp lets the web tell a new failure from the previous one.
+  const failedUpdate = (message: string) => ({ message, at: Date.now() });
+  let updateError = process.env.ENILOOP_UPDATE_ERROR ? failedUpdate(process.env.ENILOOP_UPDATE_ERROR) : undefined;
+  delete process.env.ENILOOP_RESUME; delete process.env.ENILOOP_UPDATE_ERROR;
+  let current = (resumed ? [...sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0] : undefined) ?? createSession();
+  let closing = false, updating = false, restart = false;
+  let newVersion: string | undefined;
+  const checkForUpdate = () => { void availableUpdate().then(version => { newVersion = version; }).catch(() => { /* Offline: try again later. */ }); };
   let remoteConnection: Awaited<ReturnType<typeof startRemote>> | undefined;
   let remoteMachines: RemoteMachine[] = [];
   let selectedRemote: { machineId: string; sessionId: string } | undefined;
@@ -135,11 +144,29 @@ export async function interactiveSession(client: SIEClient, initialModel: string
     if (!current.controller || current.controller.signal.aborted) return false;
     current.activity = 'Cancelling…'; current.pending = undefined; current.question = undefined; current.questionId = undefined; current.confirm = undefined; confirmSelector.update(); current.controller.abort(); updateStatus(); return true;
   };
+  const update = async () => {
+    if (updating) return;
+    if (sessions.some(session => session.busy)) { updateError = failedUpdate('A session is still running. Update after it finishes.'); say(updateError.message); return; }
+    updating = true; updateError = undefined; say('Checking for updates…');
+    try {
+      await assertCanUpdate();
+      newVersion = await availableUpdate();
+      if (closing) return;
+      if (!newVersion) { say(`Eniloop ${cliVersion} is up to date.`); return; }
+      restart = true; current.updatedAt = Date.now(); persist(); renderer.destroy();
+    } catch (error) { updateError = failedUpdate(error instanceof Error ? error.message : 'Unknown error'); say(`Update failed: ${updateError.message}`); }
+    finally { updating = false; }
+  };
   const setMode = (mode: Mode) => {
     current.mode = mode; defaultMode = mode; saveDefaults({ mode }); current.updatedAt = Date.now(); persist(); updateStatus();
     say(`Mode: ${mode}${current.busy ? ' (applies to upcoming actions; running commands and pending approvals remain in effect)' : ''}`);
   };
+  if (resumed) transcripts.switchTo(current);
   say('Eniloop · /help for commands'); updateStatus(); input.focus();
+  if (updateError) say(`Update failed: ${updateError.message}`);
+  else if (resumed) say(`Restarted with Eniloop ${cliVersion}.`);
+  checkForUpdate();
+  const updateTimer = setInterval(checkForUpdate, 60 * 60 * 1000);
   renderer.keyInput.on('keypress', key => {
     if (!selectedRemote && !selector && current.pending && current.confirm && !input.plainText && !key.ctrl && !key.meta && !key.shift && (key.name === 'left' || key.name === 'right')) {
       current.confirm = moveConfirmChoice(key, current.confirm); confirmSelector.update(current.confirm); return;
@@ -176,7 +203,8 @@ export async function interactiveSession(client: SIEClient, initialModel: string
       if (remoteConnection) { remoteConnection.stop(); remoteConnection = undefined; remoteMachines = []; selectedRemote = undefined; transcripts.switchTo(current); saveDefaults({ remoteEnabled: false }); updateStatus(); say('Remote mode disabled.'); return; }
       if (connectingRemote) return;
       connectingRemote = true;
-      void startRemote(() => remoteSnapshot(sessions), command => {
+      void startRemote(() => ({ ...remoteSnapshot(sessions), version: cliVersion, update: newVersion, updateError }), command => {
+        if (command.type === 'update') { switchSession(current); void update(); return; }
         if (command.type === 'new') { if (command.session && sessions.some(item => item.id === command.session)) return; switchSession(createSession(command.session)); persist(); if (command.text) submitMessage(command.text, true); return; }
         const session = sessions.find(item => item.id === command.session);
         if (!session) return;
@@ -185,12 +213,13 @@ export async function interactiveSession(client: SIEClient, initialModel: string
         if (command.type === 'cancel') cancelCurrent();
         else if (command.type === 'mode' && modes.includes(command.mode as Mode)) setMode(command.mode as Mode);
         else if (command.type === 'input' && command.text) submitMessage(command.text, true);
-      }, error => { if (!closing) say(`Remote connection: ${error}`); }, machines => { remoteMachines = machines; if (selectedRemote) renderRemote(); }).then(connection => { if (closing) connection.stop(); else { remoteConnection = connection; saveDefaults({ remoteEnabled: true }); say('Remote mode enabled. Sessions appear in /sessions.'); } }).catch(error => say(`Remote control failed: ${error instanceof Error ? error.message : 'Unknown error'}`)).finally(() => { connectingRemote = false; });
+      }, error => { if (!closing) say(`Remote connection: ${error}`); }, machines => { remoteMachines = machines; if (!closing && selectedRemote) renderRemote(); }).then(connection => { if (closing) connection.stop(); else { remoteConnection = connection; saveDefaults({ remoteEnabled: true }); say('Remote mode enabled. Sessions appear in /sessions.'); } }).catch(error => say(`Remote control failed: ${error instanceof Error ? error.message : 'Unknown error'}`)).finally(() => { connectingRemote = false; });
       return;
     }
     if (message === '/sessions') { openSessions(); return; }
+    if (message === '/update') { switchSession(current); void update(); return; }
     if (selectedRemote && (message === '/exit' || message === '/quit')) { close(); return; }
-    if (selectedRemote && message === '/help') { renderNotice('/sessions  Choose a session\n/new  Create a local session\n/cancel or Esc  Cancel the task\n/mode [supervised|auto|plan]  Change mode\n/remote  Disable remote mode\n/exit  Quit'); return; }
+    if (selectedRemote && message === '/help') { renderNotice('/sessions  Choose a session\n/new  Create a local session\n/cancel or Esc  Cancel the task\n/mode [supervised|auto|plan]  Change mode\n/remote  Disable remote mode\n/update  Update Eniloop and restart\n/exit  Quit'); return; }
     if (selectedRemote && message !== '/new' && message !== '/exit' && message !== '/quit' && message !== '/help') {
       const target = remoteSession()?.session;
       if (!target) { renderNotice('Remote session is unavailable. Use /sessions to switch.'); return; }
@@ -224,7 +253,8 @@ export async function interactiveSession(client: SIEClient, initialModel: string
       const resolve = current.pending; current.pending = undefined; current.question = undefined; current.questionId = undefined; current.confirm = undefined; confirmSelector.update(); resolve(value); return;
     }
     if (message === '/exit' || message === '/quit') { close(); return; }
-    if (message === '/help') { say('/new  Create a session\n/sessions  Choose a session (● running)\n/switch <id>  Switch sessions\n/cancel or Esc  Cancel the current task\n/model  Select a model\n/remote  Connect or disconnect remote control\n/mode [supervised|auto|plan]  Change mode\n/clear  Clear conversation\n/exit  Quit'); return; }
+    if (message === '/help') { say('/new  Create a session\n/sessions  Choose a session (● running)\n/switch <id>  Switch sessions\n/cancel or Esc  Cancel the current task\n/model  Select a model\n/remote  Connect or disconnect remote control\n/mode [supervised|auto|plan]  Change mode\n/clear  Clear conversation\n/update  Update Eniloop and restart\n/exit  Quit'); return; }
+    if (updating) { say('Checking for updates. Try again in a moment.'); return; }
     if (current.busy || (selectingModel && !fromRemote)) { say('This session is running. Use /new or /switch to work in another session.'); return; }
     current.prompts.add(message);
     if (message === '/clear') { current.history.length = 0; transcripts.clear(current); current.updatedAt = Date.now(); persist(); say('Conversation cleared.'); return; }
@@ -268,9 +298,11 @@ export async function interactiveSession(client: SIEClient, initialModel: string
   if (settings.remoteEnabled) submitMessage('/remote');
   await new Promise<void>(resolve => renderer.once(CliRenderEvents.DESTROY, () => {
     closing = true;
-    remoteConnection?.stop();
+    clearInterval(updateTimer);
     for (const session of sessions) session.controller?.abort();
     resolve();
   }));
   await renderer.closed;
+  await Promise.race([remoteConnection?.stop(), new Promise(resolve => setTimeout(resolve, 2000))]);
+  return restart;
 }
