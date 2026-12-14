@@ -11,6 +11,15 @@ CREATE TABLE runs (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE agent_run_controls (
+  run_id bigint PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  mode text NOT NULL CHECK (mode IN ('auto', 'plan', 'supervised')),
+  pending_call_id text,
+  pending_command text,
+  decision text CHECK (decision IN ('approve', 'reject')),
+  CHECK ((pending_call_id IS NULL) = (pending_command IS NULL)),
+  CHECK (decision IS NULL OR pending_call_id IS NOT NULL)
+);
 CREATE TABLE jobs (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   run_id bigint NOT NULL UNIQUE REFERENCES runs(id),
@@ -277,3 +286,21 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS whatsapp_run_notification ON runs;
 CREATE TRIGGER whatsapp_run_notification AFTER UPDATE OF status ON runs FOR EACH ROW EXECUTE FUNCTION whatsapp_queue_run_notification();
+
+-- Online CLI instances and their account-scoped remote control queues.
+CREATE TABLE remote_machines (
+  id uuid PRIMARY KEY,
+  owner text NOT NULL,
+  secret_hash text NOT NULL,
+  name text NOT NULL,
+  snapshot jsonb NOT NULL DEFAULT '{}'::jsonb,
+  seen_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX remote_machines_owner ON remote_machines (owner, seen_at);
+CREATE TABLE remote_commands (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  machine_id uuid NOT NULL REFERENCES remote_machines(id) ON DELETE CASCADE,
+  payload jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX remote_commands_machine ON remote_commands (machine_id, id);

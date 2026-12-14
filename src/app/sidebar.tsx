@@ -15,7 +15,7 @@ import type { HomeResponse } from '../lib/home-data';
 import type { ExecutionResponse } from '../lib/execution-data';
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 
-const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Connectors', 'Settings'];
+const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Connectors', 'Machines', 'Settings'];
 const modes = ['full', 'collapsed', 'hidden', 'hover'] as const;
 type Mode = typeof modes[number];
 type Theme = 'light' | 'dark' | 'system';
@@ -134,6 +134,7 @@ export function Icon({ name }: { name: string }) {
     Rules: <><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></>,
     Verification: <><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Z"/><path d="m8 12 3 3 5-6"/></>,
     Connectors: <path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-6 6v4M12 17a6 6 0 0 1-6-6"/>,
+    Machines: <><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></>,
     Settings: <><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></>,
     Toggle: <><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></>,
   };
@@ -160,7 +161,7 @@ function Navigation({ activeTab }: { activeTab: string }) {
     </dialog>
   </>;
 }
-const groups = [['Home', 'Loops', 'Executions', 'Tickets'], ['Rules', 'Connectors', 'Settings']];
+const groups = [['Home', 'Loops', 'Executions', 'Tickets'], ['Rules', 'Connectors', 'Machines', 'Settings']];
 
 export function Sidebar({ activeTab: serverTab, user, repository, attention = [], scope = '' }: { activeTab?: string; user?: string; repository?: string; attention?: string[]; scope?: string }) {
   const params = useSearchParams();

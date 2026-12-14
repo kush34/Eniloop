@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { isShallowWorkspaceDestination, isWorkspaceTab } from './workspace-tabs.ts';
 
 test('all main workspace sections support instant navigation', () => {
-  for (const tab of ['home', 'loops', 'executions', 'tickets', 'rules', 'connectors', 'settings']) {
+  for (const tab of ['home', 'loops', 'executions', 'tickets', 'rules', 'connectors', 'machines', 'settings']) {
     assert.equal(isWorkspaceTab(tab), true);
     assert.equal(isShallowWorkspaceDestination(`/?tab=${tab}`), true);
   }

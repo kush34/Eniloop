@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { BoxRenderable, CliRenderEvents, MarkdownRenderable, RGBA, ScrollBoxRenderable, SelectRenderable, SelectRenderableEvents, SyntaxStyle, TextRenderable, createCliRenderer } from '@opentui/core';
 import type { SIEClient } from '@superlinked/sie-sdk';
 import { AgentCancelledError, runLocalAgent } from './agent.ts';
@@ -10,8 +11,13 @@ import { createSessionSelector } from './session-selector.ts';
 import { handleEscape } from './escape-key.ts';
 import { createConfirmSelector, moveConfirmChoice, type ConfirmChoice } from './confirm-selector.ts';
 import { SessionTranscript, transcriptFromHistory, type TranscriptEntry } from './session-transcript.ts';
+import { startRemote, type RemoteMachine } from './remote.ts';
+import type { RemoteCommand } from './remote-commands.ts';
+import { canApplyRemoteCommand } from './remote-commands.ts';
+import { remoteSnapshot } from './remote-snapshot.ts';
 
 import { modes, nextMode, type Mode } from './modes.ts';
+import { loadSettings, saveSettings } from './settings.ts';
 import { findModelChoice, modelLabel, topModels, type ModelChoice } from './models.ts';
 const colors: Record<Mode, string> = { supervised: '#e5b567', auto: '#74c99a', plan: '#73c9e8' };
 
@@ -19,12 +25,21 @@ const colors: Record<Mode, string> = { supervised: '#e5b567', auto: '#74c99a', p
 export async function interactiveSession(client: SIEClient, initialModel: string, initialMode: Mode = 'supervised') {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Interactive mode requires a terminal.');
   const renderer = await createCliRenderer({ exitOnCtrlC: true, useMouse: true });
-  type Session = SavedSession & { mode: Mode; entries: TranscriptEntry[]; busy: boolean; activity: string; prompts: PromptHistory; pending?: (answer: string) => void; question?: string; confirm?: ConfirmChoice; controller?: AbortController };
+  type Session = SavedSession & { idleId: string; mode: Mode; entries: TranscriptEntry[]; busy: boolean; activity: string; prompts: PromptHistory; pending?: (answer: string) => void; question?: string; questionId?: string; runId?: string; confirm?: ConfirmChoice; controller?: AbortController };
   const store = new SessionStore();
-  const sessions: Session[] = store.load().map(item => ({ ...item, mode: item.mode && modes.includes(item.mode) ? item.mode : initialMode, entries: transcriptFromHistory(item.history), busy: false, activity: 'Ready', prompts: new PromptHistory() }));
-  const createSession = (): Session => { const session: Session = { ...newSession(), mode: initialMode, entries: [], busy: false, activity: 'Ready', prompts: new PromptHistory() }; sessions.unshift(session); return session; };
+  let settings = loadSettings();
+  let defaultMode = settings.mode ?? initialMode;
+  const saveDefaults = (change: typeof settings) => { settings = { ...settings, ...change }; saveSettings(settings); };
+  const sessions: Session[] = store.load().map(item => ({ ...item, idleId: randomUUID(), mode: item.mode && modes.includes(item.mode) ? item.mode : initialMode, entries: transcriptFromHistory(item.history), busy: false, activity: 'Ready', prompts: new PromptHistory() }));
+  const createSession = (sessionId?: string): Session => { const session: Session = { ...newSession(), ...(sessionId ? { id: sessionId } : {}), idleId: randomUUID(), mode: defaultMode, entries: [], busy: false, activity: 'Ready', prompts: new PromptHistory() }; sessions.unshift(session); return session; };
   let current = createSession();
   let closing = false;
+  let remoteConnection: Awaited<ReturnType<typeof startRemote>> | undefined;
+  let remoteMachines: RemoteMachine[] = [];
+  let selectedRemote: { machineId: string; sessionId: string } | undefined;
+  const remoteView: { entries: TranscriptEntry[] } = { entries: [] };
+  let remoteRendered = '';
+  let connectingRemote = false;
   let model = initialModel, selectingModel = false;
   const persist = () => store.save(sessions.map(({ id, title, history, updatedAt, mode }) => ({ id, title, history, updatedAt, mode })));
 
@@ -43,7 +58,8 @@ export async function interactiveSession(client: SIEClient, initialModel: string
   const confirmSelector = createConfirmSelector(renderer);
   layout.insertBefore(confirmSelector.panel, status);
   const commandMenu = createCommandMenu(renderer, layout, status, input);
-  const updateStatus = () => { status.content = `● ${current.mode.toUpperCase()}  ·  ${modelLabel(model)}  ·  ${current.title} (${current.id}) · ${current.activity}  ·  Shift+Tab to switch mode`; status.fg = colors[current.mode]; };
+  const remoteSession = () => { const machine = remoteMachines.find(item => item.id === selectedRemote?.machineId); const session = machine?.snapshot.sessions?.find(item => item.id === selectedRemote?.sessionId); return machine && session ? { machine, session } : undefined; };
+  const updateStatus = () => { const remote = remoteSession(); if (selectedRemote) { status.content = remote ? `● ${remote.session.mode.toUpperCase()} · ${remote.machine.name} · ${remote.session.title} · ${remote.session.activity}` : 'Remote session unavailable · /sessions to switch'; status.fg = remote ? colors[remote.session.mode] : colors.supervised; return; } status.content = `● ${current.mode.toUpperCase()}  ·  ${modelLabel(model)}  ·  ${current.title} (${current.id}) · ${current.activity}  ·  Shift+Tab to switch mode`; status.fg = colors[current.mode]; };
   let id = 0;
   const renderNotice = (text: string) => {
     transcript.add(new TextRenderable(renderer, { id: `message-${id++}`, width: '100%', content: text, wrapMode: 'word' }));
@@ -62,7 +78,7 @@ export async function interactiveSession(client: SIEClient, initialModel: string
     else block.add(new MarkdownRenderable(renderer, { width: '100%', content: text, syntaxStyle: style, conceal: true }));
     transcript.add(block);
   };
-  const transcripts = new SessionTranscript(current, () => {
+  const transcripts = new SessionTranscript<{ entries: TranscriptEntry[] }>(current, () => {
     for (const child of transcript.getChildren()) { transcript.remove(child); child.destroyRecursively(); }
   }, entry => { if (entry.kind === 'notice') renderNotice(entry.text); else renderMessage(entry.role, entry.text, entry.model); });
   const say = (text: string) => transcripts.append(current, { kind: 'notice', text });
@@ -83,37 +99,53 @@ export async function interactiveSession(client: SIEClient, initialModel: string
     menu.on(SelectRenderableEvents.ITEM_SELECTED, (index: number) => {
       const choice = choices[index];
       if (!choice) return;
-      model = choice.id; closeSelector(); updateStatus(); say(`Model: ${choice.name}`);
+      model = choice.id; saveDefaults({ model }); closeSelector(); updateStatus(); say(`Model: ${choice.name}`);
     });
     panel.add(menu); selector = panel; layout.insertBefore(panel, status); menu.focus();
   };
   const switchSession = (session: Session) => {
-    current = session; transcripts.switchTo(session); confirmSelector.update(current.pending ? current.confirm : undefined);
+    selectedRemote = undefined; current = session; transcripts.switchTo(session); confirmSelector.update(current.pending ? current.confirm : undefined);
     updateStatus();
   };
   const openSessions = () => {
-    const { panel, menu } = createSessionSelector(renderer, sessions, current.id, id => {
+    const remoteOptions = remoteMachines.flatMap(machine => (machine.snapshot.sessions ?? []).map(session => ({ id: `${machine.id}:${session.id}`, title: `${session.title} · ${machine.name}`, displayId: session.id, busy: session.busy, activity: session.activity })));
+    const { panel, menu } = createSessionSelector(renderer, [...sessions, ...remoteOptions], selectedRemote ? `${selectedRemote.machineId}:${selectedRemote.sessionId}` : current.id, id => {
       const session = sessions.find(item => item.id === id);
-      if (session) { closeSelector(); switchSession(session); }
+      if (session) { closeSelector(); switchSession(session); return; }
+      const [machineId, sessionId] = id.split(':');
+      if (remoteMachines.some(machine => machine.id === machineId && machine.snapshot.sessions?.some(item => item.id === sessionId))) {
+        closeSelector(); selectedRemote = { machineId, sessionId }; remoteRendered = ''; confirmSelector.update(); renderRemote();
+      }
     });
     selector = panel; layout.insertBefore(panel, status); menu.focus();
+  };
+  const renderRemote = () => {
+    const remote = remoteSession();
+    const entries = remote?.session.entries ?? [];
+    const revision = JSON.stringify(entries);
+    if (revision !== remoteRendered) { remoteRendered = revision; remoteView.entries = entries; transcripts.switchTo(remoteView); }
+    updateStatus();
+  };
+  const sendRemote = (command: RemoteCommand) => {
+    if (!selectedRemote || !remoteConnection) return;
+    void remoteConnection.send(selectedRemote.machineId, command).catch(error => renderNotice(`Remote command failed: ${error instanceof Error ? error.message : 'Unknown error'}`));
   };
   const close = () => { if (sessions.some(session => session.busy)) { say('A session is still running. Wait for it to finish before exiting.'); return; } renderer.destroy(); };
   const cancelCurrent = () => {
     if (!current.controller || current.controller.signal.aborted) return false;
-    current.activity = 'Cancelling…'; current.pending = undefined; current.question = undefined; current.confirm = undefined; confirmSelector.update(); current.controller.abort(); updateStatus(); return true;
+    current.activity = 'Cancelling…'; current.pending = undefined; current.question = undefined; current.questionId = undefined; current.confirm = undefined; confirmSelector.update(); current.controller.abort(); updateStatus(); return true;
   };
   const setMode = (mode: Mode) => {
-    current.mode = mode; current.updatedAt = Date.now(); persist(); updateStatus();
+    current.mode = mode; defaultMode = mode; saveDefaults({ mode }); current.updatedAt = Date.now(); persist(); updateStatus();
     say(`Mode: ${mode}${current.busy ? ' (applies to upcoming actions; running commands and pending approvals remain in effect)' : ''}`);
   };
   say('Eniloop · /help for commands'); updateStatus(); input.focus();
   renderer.keyInput.on('keypress', key => {
-    if (!selector && current.pending && current.confirm && !input.plainText && !key.ctrl && !key.meta && !key.shift && (key.name === 'left' || key.name === 'right')) {
+    if (!selectedRemote && !selector && current.pending && current.confirm && !input.plainText && !key.ctrl && !key.meta && !key.shift && (key.name === 'left' || key.name === 'right')) {
       current.confirm = moveConfirmChoice(key, current.confirm); confirmSelector.update(current.confirm); return;
     }
     if (commandMenu.isOpen() && (key.name === 'up' || key.name === 'down')) return;
-    if (!selector && !current.pending && !current.busy && (key.name === 'up' || key.name === 'down')) {
+    if (!selectedRemote && !selector && !current.pending && !current.busy && (key.name === 'up' || key.name === 'down')) {
       const row = input.scrollY + input.visualCursor.visualRow;
       const atBoundary = key.name === 'up' ? row === 0 : row >= input.editorView.getTotalVirtualLineCount() - 1;
       if (atBoundary && !key.shift && !key.ctrl && !key.meta) {
@@ -122,8 +154,8 @@ export async function interactiveSession(client: SIEClient, initialModel: string
         return;
       }
     }
-    if (key.name === 'escape') { handleEscape(key, selector ? closeSelector : undefined, cancelCurrent); return; }
-    if (key.name === 'tab' && key.shift) { key.preventDefault(); setMode(nextMode(current.mode)); }
+    if (key.name === 'escape') { if (selectedRemote && !selector) { const session = remoteSession()?.session; if (session?.runId) sendRemote({ type: 'cancel', session: session.id, expected: session.runId }); return; } handleEscape(key, selector ? closeSelector : undefined, cancelCurrent); return; }
+    if (key.name === 'tab' && key.shift) { key.preventDefault(); const session = remoteSession()?.session; if (selectedRemote && session) sendRemote({ type: 'mode', session: session.id, mode: nextMode(session.mode) }); else if (!selectedRemote) setMode(nextMode(current.mode)); }
     else if (key.name === 'pageup') { key.preventDefault(); transcript.scrollBy(-1, 'viewport'); }
     else if (key.name === 'pagedown') { key.preventDefault(); transcript.scrollBy(1, 'viewport'); }
   });
@@ -131,13 +163,44 @@ export async function interactiveSession(client: SIEClient, initialModel: string
     if (commandMenu.accept()) { if (input.plainText === '/sessions' || input.plainText === '/cancel') submitInput(); return; }
     const value = input.plainText;
     setPromptText(input, '');
+    submitMessage(value);
+  }
+  function submitMessage(value: string, fromRemote = false) {
     const message = value.trim();
-    if (!message && current.pending && current.confirm) {
+    if (!selectedRemote && !message && current.pending && current.confirm) {
       const answer = current.confirm, resolve = current.pending;
-      current.pending = undefined; current.question = undefined; current.confirm = undefined; confirmSelector.update(); say(`Selected: ${answer}`); resolve(answer); return;
+      current.pending = undefined; current.question = undefined; current.questionId = undefined; current.confirm = undefined; confirmSelector.update(); say(`Selected: ${answer}`); resolve(answer); return;
     }
     if (!message) return;
+    if (message === '/remote') {
+      if (remoteConnection) { remoteConnection.stop(); remoteConnection = undefined; remoteMachines = []; selectedRemote = undefined; transcripts.switchTo(current); saveDefaults({ remoteEnabled: false }); updateStatus(); say('Remote mode disabled.'); return; }
+      if (connectingRemote) return;
+      connectingRemote = true;
+      void startRemote(() => remoteSnapshot(sessions), command => {
+        if (command.type === 'new') { if (command.session && sessions.some(item => item.id === command.session)) return; switchSession(createSession(command.session)); persist(); if (command.text) submitMessage(command.text, true); return; }
+        const session = sessions.find(item => item.id === command.session);
+        if (!session) return;
+        if (!canApplyRemoteCommand(command, session)) { transcripts.append(session, { kind: 'notice', text: 'Remote command was not applied because the session changed.' }); return; }
+        switchSession(session);
+        if (command.type === 'cancel') cancelCurrent();
+        else if (command.type === 'mode' && modes.includes(command.mode as Mode)) setMode(command.mode as Mode);
+        else if (command.type === 'input' && command.text) submitMessage(command.text, true);
+      }, error => { if (!closing) say(`Remote connection: ${error}`); }, machines => { remoteMachines = machines; if (selectedRemote) renderRemote(); }).then(connection => { if (closing) connection.stop(); else { remoteConnection = connection; saveDefaults({ remoteEnabled: true }); say('Remote mode enabled. Sessions appear in /sessions.'); } }).catch(error => say(`Remote control failed: ${error instanceof Error ? error.message : 'Unknown error'}`)).finally(() => { connectingRemote = false; });
+      return;
+    }
     if (message === '/sessions') { openSessions(); return; }
+    if (selectedRemote && (message === '/exit' || message === '/quit')) { close(); return; }
+    if (selectedRemote && message === '/help') { renderNotice('/sessions  Choose a session\n/new  Create a local session\n/cancel or Esc  Cancel the task\n/mode [supervised|auto|plan]  Change mode\n/remote  Disable remote mode\n/exit  Quit'); return; }
+    if (selectedRemote && message !== '/new' && message !== '/exit' && message !== '/quit' && message !== '/help') {
+      const target = remoteSession()?.session;
+      if (!target) { renderNotice('Remote session is unavailable. Use /sessions to switch.'); return; }
+      if (message === '/cancel') { if (target.runId) sendRemote({ type: 'cancel', session: target.id, expected: target.runId }); else renderNotice('No active task to cancel.'); return; }
+      if (message.startsWith('/mode ')) { const mode = message.slice(6).trim(); if (modes.includes(mode as Mode)) sendRemote({ type: 'mode', session: target.id, mode }); else renderNotice('Use /mode supervised, /mode auto, or /mode plan.'); return; }
+      if (message.startsWith('/')) { renderNotice('Use /sessions to switch, /new to start a local session, or /cancel.'); return; }
+      const expected = target.questionId ?? (!target.busy ? target.idleId : undefined);
+      if (!expected) { renderNotice('This session is busy or cannot accept remote input.'); return; }
+      sendRemote({ type: 'input', session: target.id, text: value, expected }); return;
+    }
     if (message === '/new') { switchSession(createSession()); persist(); say(`New session ${current.id}.`); return; }
     if (message.startsWith('/switch ')) {
       const key = message.slice(8).trim();
@@ -158,11 +221,11 @@ export async function interactiveSession(client: SIEClient, initialModel: string
     }
     if (current.pending) {
       if (current.confirm && !/^(y|yes|n|no)$/i.test(message)) { say('Choose Yes or No with the arrow keys, or enter yes or no.'); return; }
-      const resolve = current.pending; current.pending = undefined; current.question = undefined; current.confirm = undefined; confirmSelector.update(); resolve(value); return;
+      const resolve = current.pending; current.pending = undefined; current.question = undefined; current.questionId = undefined; current.confirm = undefined; confirmSelector.update(); resolve(value); return;
     }
     if (message === '/exit' || message === '/quit') { close(); return; }
-    if (message === '/help') { say('/new  Create a session\n/sessions  Choose a session (● running)\n/switch <id>  Switch sessions\n/cancel or Esc  Cancel the current task\n/model  Select a model\n/mode [supervised|auto|plan]  Change mode\n/clear  Clear conversation\n/exit  Quit'); return; }
-    if (current.busy || selectingModel) { say('This session is running. Use /new or /switch to work in another session.'); return; }
+    if (message === '/help') { say('/new  Create a session\n/sessions  Choose a session (● running)\n/switch <id>  Switch sessions\n/cancel or Esc  Cancel the current task\n/model  Select a model\n/remote  Connect or disconnect remote control\n/mode [supervised|auto|plan]  Change mode\n/clear  Clear conversation\n/exit  Quit'); return; }
+    if (current.busy || (selectingModel && !fromRemote)) { say('This session is running. Use /new or /switch to work in another session.'); return; }
     current.prompts.add(message);
     if (message === '/clear') { current.history.length = 0; transcripts.clear(current); current.updatedAt = Date.now(); persist(); say('Conversation cleared.'); return; }
     if (message === '/model' || message.startsWith('/model ')) {
@@ -174,14 +237,14 @@ export async function interactiveSession(client: SIEClient, initialModel: string
         if (selected) {
           const choice = findModelChoice(choices, selected);
           if (!choice) { say('Choose one of the three models using /model <number or name>.'); return; }
-          model = choice.id; updateStatus(); say(`Model: ${choice.name}`);
+          model = choice.id; saveDefaults({ model }); updateStatus(); say(`Model: ${choice.name}`);
         } else openSelector(choices);
       }).catch(error => say(`Could not list models: ${error instanceof Error ? error.message : 'Unknown error'}`)).finally(() => { selectingModel = false; });
       return;
     }
     if (message.startsWith('/')) { say('Unknown command. Use /help.'); return; }
     const session = current, chosenModel = model;
-    session.busy = true; session.activity = 'Thinking…'; session.controller = new AbortController();
+    session.busy = true; session.updatedAt = Date.now(); session.runId = randomUUID(); session.activity = 'Thinking…'; session.controller = new AbortController(); persist();
     if (session.title === 'New session') {
       const fallback = message.replace(/\s+/g, ' ').slice(0, 60);
       session.title = fallback;
@@ -191,7 +254,7 @@ export async function interactiveSession(client: SIEClient, initialModel: string
     }
     sayMessage(session, 'user', message); updateStatus();
     const sessionSay = (text: string) => { if (!closing) transcripts.append(session, { kind: 'notice', text }); };
-    const promptUser = async (question: string, kind?: 'text' | 'confirm') => { session.question = question; sessionSay(question); return new Promise<string>(resolve => { session.pending = resolve; session.confirm = kind === 'confirm' ? 'yes' : undefined; if (session === current) confirmSelector.update(session.confirm); }); };
+    const promptUser = async (question: string, kind?: 'text' | 'confirm') => { session.question = question; session.questionId = randomUUID(); sessionSay(question); return new Promise<string>(resolve => { session.pending = resolve; session.confirm = kind === 'confirm' ? 'yes' : undefined; if (session === current) confirmSelector.update(session.confirm); }); };
     void runLocalAgent({ client, model: chosenModel, prompt: message, getMode: () => session.mode, history: session.history, promptUser, signal: session.controller.signal,
       onState: state => { session.activity = ({ thinking: 'Thinking…', running: 'Running command…', waiting: 'Waiting for input', done: 'Done' })[state]; if (!closing && session === current) updateStatus(); },
       onCommand: command => { if (session.mode !== 'supervised') sessionSay(`$ ${command}`); },
@@ -200,10 +263,12 @@ export async function interactiveSession(client: SIEClient, initialModel: string
       if (closing) return;
       session.updatedAt = Date.now(); persist();
       sayMessage(session, 'assistant', answer, chosenModel);
-    }).catch(error => { session.activity = error instanceof AgentCancelledError ? 'Cancelled' : 'Error'; sessionSay(error instanceof AgentCancelledError ? 'Task cancelled.' : `Error: ${error instanceof Error ? error.message : 'Agent failed.'}`); }).finally(() => { session.busy = false; session.pending = undefined; session.question = undefined; session.confirm = undefined; session.controller = undefined; if (!closing && session === current) { confirmSelector.update(); updateStatus(); } });
+    }).catch(error => { session.activity = error instanceof AgentCancelledError ? 'Cancelled' : 'Error'; sessionSay(error instanceof AgentCancelledError ? 'Task cancelled.' : `Error: ${error instanceof Error ? error.message : 'Agent failed.'}`); }).finally(() => { session.busy = false; session.idleId = randomUUID(); session.pending = undefined; session.question = undefined; session.questionId = undefined; session.runId = undefined; session.confirm = undefined; session.controller = undefined; if (!closing && session === current) { confirmSelector.update(); updateStatus(); } });
   }
+  if (settings.remoteEnabled) submitMessage('/remote');
   await new Promise<void>(resolve => renderer.once(CliRenderEvents.DESTROY, () => {
     closing = true;
+    remoteConnection?.stop();
     for (const session of sessions) session.controller?.abort();
     resolve();
   }));

@@ -1,0 +1,10 @@
+.prompt { flex: none; margin: 0 0 10px; padding: 14px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--secondary); }
+.heading { display: flex; align-items: center; gap: 8px; color: var(--foreground); font-size: 13px; }
+.question { max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0; color: var(--foreground); font: inherit; font-size: 13px; line-height: 1.5; }
+.choices { display: grid; gap: 2px; }
+.choice { display: flex; align-items: center; justify-content: flex-start; width: 100%; min-height: 34px; padding: 5px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--foreground); text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
+.choice[data-selected], .choice:hover { background: var(--secondary-active); border-color: var(--border); }
+.choice:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: -2px; }
+.choice:disabled { opacity: .55; cursor: default; }
+.marker { width: 19px; flex: none; color: var(--foreground); font-weight: 700; }
+.hint, .status { margin: 8px 0 0; color: var(--muted); font-size: 11px; }

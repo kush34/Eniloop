@@ -3,6 +3,9 @@ import nextEnv from '@next/env';
 import { SIEClient } from '@superlinked/sie-sdk';
 import { createInterface } from 'node:readline/promises';
 import { runLocalAgent } from './agent.ts';
+import { remoteCommand } from './remote.ts';
+import { loadSettings, saveSettings, validRemoteUrl } from './settings.ts';
+import { modes, type Mode } from './modes.ts';
 import { topModels } from './models.ts';
 import { login, logout, status } from './auth.ts';
 import { spawn } from 'node:child_process';
@@ -13,16 +16,21 @@ const help = `Eniloop CLI
 
 Usage:
   eniloop                    Start an interactive session
+  eniloop remote <command>   Control online CLI instances
   eniloop login              Sign in with GitHub
   eniloop status             Show the signed-in GitHub account
   eniloop logout             Remove local sign-in credentials
+  eniloop settings           Show saved CLI defaults
+  eniloop settings set <mode|model|remote-url> <value>  Save a default
+  eniloop settings reset     Clear saved defaults
   eniloop models             List models available from SIE
   eniloop ask <prompt>       Ask the configured SIE model
   eniloop agent [--mode auto|plan|supervised] <task>
-                             Run a local coding agent (default: supervised)
+                             Run a local coding agent (initial default: supervised)
   eniloop --help             Show this help
 
 Environment:
+  ENILOOP_URL                Eniloop web app origin (for remote control)
   GITHUB_CLIENT_ID           GitHub App client ID (for login)
   SIE_BASE_URL               SIE server URL (required)
   SIE_CODE_MODEL             Model for ask (required)
@@ -43,13 +51,32 @@ async function main(args: string[]) {
     else await status();
     return;
   }
+  if (command === 'remote') {
+    nextEnv.loadEnvConfig(process.cwd(), true);
+    await remoteCommand(rest); return;
+  }
+  if (command === 'settings') {
+    if (!rest.length) { process.stdout.write(`${JSON.stringify(loadSettings(), null, 2)}\n`); return; }
+    if (rest.length === 1 && rest[0] === 'reset') { saveSettings({}); process.stdout.write('CLI defaults cleared.\n'); return; }
+    if (rest.length === 3 && rest[0] === 'set') {
+      const [, key, value] = rest;
+      if (key === 'mode' && modes.includes(value as Mode)) saveSettings({ ...loadSettings(), mode: value as Mode });
+      else if (key === 'model' && value.trim()) saveSettings({ ...loadSettings(), model: value.trim() });
+      else if (key === 'remote-url' && validRemoteUrl(value)) saveSettings({ ...loadSettings(), remoteUrl: value });
+      else throw new Error('Use settings set mode <supervised|auto|plan>, settings set model <model>, or settings set remote-url <https-origin>.');
+      process.stdout.write(`Saved ${key}: ${value}\n`); return;
+    }
+    throw new Error('Usage: eniloop settings [set <mode|model|remote-url> <value>|reset]');
+  }
   if (command && !['models', 'ask', 'agent'].includes(command)) throw new Error(`Unknown command: ${command}. Run eniloop --help.`);
   if (command === 'models' && rest.length) throw new Error('Usage: eniloop models');
-  let mode = 'supervised';
+  const settings = loadSettings();
+  let mode = settings.mode ?? 'supervised';
   if (command === 'agent' && rest[0] === '--mode') {
-    mode = rest[1];
+    const selectedMode = rest[1];
     rest.splice(0, 2);
-    if (!['auto', 'plan', 'supervised'].includes(mode)) throw new Error('Use --mode auto, plan, or supervised.');
+    if (!modes.includes(selectedMode as Mode)) throw new Error('Use --mode auto, plan, or supervised.');
+    mode = selectedMode as Mode;
   }
   const prompt = rest.join(' ').trim();
   if (command === 'agent' && !prompt) throw new Error('Usage: eniloop agent [--mode auto|plan|supervised] <task>');
@@ -57,15 +84,15 @@ async function main(args: string[]) {
   nextEnv.loadEnvConfig(process.cwd(), true);
   const base = process.env.SIE_BASE_URL?.trim();
   if (!base) throw new Error('Set SIE_BASE_URL to your SIE server.');
-  const model = process.env.SIE_CODE_MODEL?.trim();
-  if (command !== 'models' && !model) throw new Error('Set SIE_CODE_MODEL to a SIE generation model.');
+  const model = settings.model ?? process.env.SIE_CODE_MODEL?.trim();
+  if (command !== 'models' && !model) throw new Error('Set SIE_CODE_MODEL to a SIE generation model or save a model with eniloop settings set model <model>.');
   const sie = new SIEClient(base, { apiKey: process.env.SIE_API_KEY, timeoutMs: 60000, waitForCapacity: false });
   if (command === 'models') {
     const models = await sie.listModels();
     for (const item of topModels(models)) process.stdout.write(`${item.name}\n`);
     return;
   }
-  if (!model) throw new Error('Set SIE_CODE_MODEL to a SIE generation model.');
+  if (!model) throw new Error('Set SIE_CODE_MODEL to a SIE generation model or save a model with eniloop settings set model <model>.');
   if (!command) {
     const bun = createRequire(import.meta.url).resolve('bun/bin/bun.exe');
     const child = spawn(bun, [...(process.env.ENILOOP_CLI_WATCH === '1' ? ['--watch'] : []), fileURLToPath(new URL('./interactive-entry.ts', import.meta.url)), model], { stdio: 'inherit' });

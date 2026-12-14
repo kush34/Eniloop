@@ -17,11 +17,16 @@ import { Composer } from './composer';
 import { StopRun } from './stop-run';
 import { RetryRun } from './retry-run';
 import { ThreadPanel } from './thread-panel';
+import { RemoteNewThread, RemoteThread, useRemoteMachines } from './remote-machines';
+import { mergeThreads, remoteThreadId, remoteThreads } from '../lib/remote-threads';
 import { homeHref, NewThreadLink, useHomeCache } from './thread-navigation';
 import { WorkflowProgress } from './workflow-progress';
 import { ThreadSteer } from './thread-steer';
 import { ThreadChat } from './thread-chat';
 import { ExecutionLink, useExecutionCache } from './execution-cache';
+import { AgentModePicker } from './agent-mode-picker';
+import { ApprovalPrompt } from './approval-prompt';
+import { isAgentModeShortcut, nextAgentMode, type AgentMode } from '../lib/agent-mode';
 
 const startErrors: Record<string, string> = {
   connection: 'Your repository connection changed. Check it in Connectors, then try again.',
@@ -79,12 +84,30 @@ function RunConversation({ run }: { run: HomeRun }) {
 
 function Thread({ run, csrf, queued, repository, messages, workingKey, onChanged, defaultModel, refresh }: { run: HomeRun; csrf: string; queued: boolean; repository: string; messages: ThreadMessage[]; workingKey: string; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void; defaultModel: string; refresh: () => void }) {
   const state = threadState(run);
-  return <div className="thread-chat">
+  const [pendingControl, setPendingControl] = useState(false);
+  const [controlError, setControlError] = useState('');
+  const [chosenMode, setChosenMode] = useState<AgentMode | null>(null);
+  const control = run.agent_control;
+  const active = activeStatuses.includes(run.status);
+  useEffect(() => { setChosenMode(null); }, [control?.mode]);
+  async function updateControl(change: { mode: AgentMode } | { callId: string; decision: 'approve' | 'reject' }) {
+    if (pendingControl) return false;
+    if ('mode' in change) setChosenMode(change.mode);
+    setPendingControl(true); setControlError('');
+    try {
+      const response = await fetch('/api/runs/agent-control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf, run: run.id, ...change }) });
+      if (!response.ok) throw new Error(await response.text());
+      refresh(); return true;
+    } catch (error) { setChosenMode(null); setControlError(error instanceof Error ? error.message : 'Unable to update the agent.'); return false; }
+    finally { setPendingControl(false); }
+  }
+  const shownMode = chosenMode ?? control?.mode;
+  return <div className="thread-chat" onKeyDown={event => { if (active && shownMode && !pendingControl && isAgentModeShortcut(event)) { event.preventDefault(); void updateControl({ mode: nextAgentMode(shownMode) }); } }}>
     <div className="thread-header">
       <div><h1>{run.title || 'Task'}</h1><p>Run #{run.id}{run.issue_number !== null && ` · Issue #${run.issue_number}`} · <span className={`thread-status tone-${state.tone}`}>{state.label}</span></p></div>
-      <div className="thread-actions"><ExecutionLink className="button secondary" href={`/?tab=executions&run=${run.id}`}>Inspect execution</ExecutionLink>{run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) && <Link href={`/feedback/${run.id}`}>Give feedback</Link>}<NewThreadIcon/></div>
+      <div className="thread-actions">{shownMode && <AgentModePicker mode={shownMode} disabled={!active || pendingControl} onChange={mode => void updateControl({ mode })}/>}<ExecutionLink className="button secondary" href={`/?tab=executions&run=${run.id}`}>Inspect execution</ExecutionLink>{run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) && <Link href={`/feedback/${run.id}`}>Give feedback</Link>}<NewThreadIcon/></div>
     </div>
-    <ThreadChat endpoint={`/api/runs/${run.id}/chat`} title="Ask about this run" suggestions={['Why did this run fail?', 'What changed in this run?', 'Summarize the agent’s progress']} csrf={csrf} initial={messages} workingKey={workingKey} onChanged={onChanged} notification={{ title: run.title || 'Task', href: `/?tab=home&run=${run.id}`, id: `run-${run.id}` }}>
+    <ThreadChat endpoint={`/api/runs/${run.id}/chat`} title="Ask about this run" suggestions={['Why did this run fail?', 'What changed in this run?', 'Summarize the agent’s progress']} csrf={csrf} initial={messages} workingKey={workingKey} onChanged={onChanged} notification={{ title: run.title || 'Task', href: `/?tab=home&run=${run.id}`, id: `run-${run.id}` }} aboveInput={<>{controlError && <p className="notice" role="alert">{controlError}</p>}{run.status === 'awaiting_approval' && control?.callId && control.command && !control.decision && <ApprovalPrompt key={control.callId} question={`${control.command}${shownMode === 'plan' ? '\n\nPlan mode skips this command, even if you continue.' : ''}`} disabled={pendingControl} onDecision={answer => updateControl({ callId: control.callId!, decision: answer === 'yes' ? 'approve' : 'reject' })}/>}</>}>
     {queued && run.status === 'queued' && <p className="success" role="status">Run #{run.id} queued. This thread updates as the worker reports progress.</p>}
     {state.group === 'working' && csrf && <StopRun key={run.id} id={run.id} csrf={csrf} onChanged={refresh}/>}
     {run.retry_finished_at && csrf && <RetryRun key={run.retry_finished_at} id={run.id} finishedAt={run.retry_finished_at} csrf={csrf} onChanged={refresh}/>}
@@ -103,8 +126,14 @@ async function requestHome(params: URLSearchParams, signal: AbortSignal): Promis
   return response.json();
 }
 
-export function HomeView() {
+export function HomeView({ csrfToken }: { csrfToken?: string }) {
   const params = useSearchParams();
+  const remoteMachineId = params.get('machine'), remoteSessionId = params.get('session');
+  const remoteThread = !!(remoteMachineId && remoteSessionId);
+  const { machines, loaded: machinesLoaded } = useRemoteMachines(!!csrfToken);
+  const machineThreads = remoteThreads(machines);
+  const remoteActiveId = remoteThread ? remoteThreadId(remoteMachineId!, remoteSessionId!) : undefined;
+  const remoteView = remoteThread && csrfToken ? <RemoteThread key={`${remoteMachineId}:${remoteSessionId}`} machine={machines.find(machine => machine.id === remoteMachineId)} sessionId={remoteSessionId!} csrf={csrfToken} loaded={machinesLoaded}/> : null;
   const chat = params.get('chat');
   const chatId = chat && validId.test(chat) ? chat : null;
   const runId = chatId ? null : params.get('run');
@@ -120,10 +149,10 @@ export function HomeView() {
 
   useEffect(() => { latest.current = cache; }, [cache]);
   useEffect(() => {
-    const href = chatId ? `${homeHref}&chat=${encodeURIComponent(chatId)}`
+    const href = remoteThread ? `${homeHref}&machine=${encodeURIComponent(remoteMachineId!)}&session=${encodeURIComponent(remoteSessionId!)}` : chatId ? `${homeHref}&chat=${encodeURIComponent(chatId)}`
       : runId && validId.test(runId) ? `${homeHref}&run=${encodeURIComponent(runId)}` : homeHref;
     setLastHref(href);
-  }, [chatId, runId, setLastHref]);
+  }, [chatId, runId, remoteThread, remoteMachineId, remoteSessionId, setLastHref]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -174,7 +203,7 @@ export function HomeView() {
     };
   }, [chatId, runId, key, revision, store]);
 
-  const needsComposer = !!workspace && !key;
+  const needsComposer = !!workspace && !key && !remoteThread;
   const workspaceScope = workspace?.scope;
   const csrf = workspace?.csrf;
   const [composerError, setComposerError] = useState(false);
@@ -195,13 +224,14 @@ export function HomeView() {
   const failed = result.key === key && result.error;
   const retry = <button className="secondary" type="button" onClick={refresh}>Retry</button>;
   if (!workspace || !list) {
-    if (failed) return <Layout panel={<ThreadPanel threads={[]} message="Threads are unavailable."/>}><Intro><p className="notice" role="alert">Unable to load your workspace. Check the server setup and your GitHub access, then try again.</p>{retry}</Intro></Layout>;
+    if (remoteView) return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "Web threads are unavailable."}/>}>{remoteView}</Layout>;
+    if (failed) return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "Threads are unavailable."}/>}><Intro><p className="notice" role="alert">Unable to load your workspace. Check the server setup and your GitHub access, then try again.</p>{retry}</Intro></Layout>;
     if (status === 'signed-out') return <Layout panel={<ThreadPanel threads={[]} message="Sign in to see your threads."/>}><Intro><p>Sign in to start a thread using a repository available to the GitHub App.</p><p><a className="button" href="/api/auth/login">Sign in with GitHub ↗</a></p></Intro></Layout>;
-    if (status === 'disconnected') return <Layout panel={<ThreadPanel threads={[]} message="No accessible repositories found."/>}><Intro><p>No accessible repositories found. Check GitHub App access in <Link href="/?tab=connectors">Connectors</Link> to start a thread.</p></Intro></Layout>;
+    if (status === 'disconnected') return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "No accessible repositories found."}/>}>{remoteView ?? <Intro description="Choose where to run your thread.">{csrfToken && <RemoteNewThread machines={machines} csrf={csrfToken}/>}<p>No accessible repositories found. Check GitHub App access in <Link href="/?tab=connectors">Connectors</Link> to start an E2B thread.</p></Intro>}</Layout>;
     return <HomeSkeleton/>;
   }
 
-  const panel = <ThreadPanel threads={list.threads} repository={workspace.repository.name} activeId={key} scope={workspace.scope} workingThreads={workingThreads}>
+  const panel = <ThreadPanel threads={mergeThreads(list.threads, machineThreads)} repository={workspace.repository.name} activeId={remoteActiveId ?? key} scope={workspace.scope} workingThreads={workingThreads}>
     {list.runs.some(run => activeStatuses.includes(run.status)) && <p className="thread-live"><span className="muted">Updates automatically</span></p>}
   </ThreadPanel>;
   const options = cache.composer?.data;
@@ -214,11 +244,12 @@ export function HomeView() {
   const composer = (issue?: string) => options ? <>
     <Composer models={options.models} defaultModel={workspace.defaultModel} csrf={workspace.csrf} repository={workspace.repository}
       repositories={workspace.repositories} issues={options.issues.map(item => ({ ...item, runs: counts[item.number] ?? 0 }))}
-      files={options.files} defaultIssue={issue}/>
+      files={options.files} defaultIssue={issue} machines={machines}/>
     {options.issueError ? <p className="notice" role="alert">Unable to load issues. Check repository access and try again.</p> : null}
   </> : composerError ? <><p className="notice" role="alert">Unable to load the composer.</p>{retry}</> : <LoadingIndicator label="Loading composer" compact/>;
 
   const renderContent = () => {
+    if (remoteView) return remoteView;
     if (detail?.kind === 'chat') {
       const { chat: current, messages } = detail;
       return <div className="thread-chat" key={key}>

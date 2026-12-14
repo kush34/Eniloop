@@ -441,3 +441,28 @@ test('includes repository AGENTS.md in the agent input', async () => {
   } };
   assert.equal(await runAgent(client, sandbox, {}), 'Done');
 });
+
+test('plan mode requests an answer without sandbox tools', async () => {
+  const client = { chatCompletions: async (request: ChatRequest) => {
+    assert.equal(request.tools, undefined);
+    assert.match(text(request.messages.at(-1)), /Plan mode is active/);
+    return stop('Plan: inspect and test.');
+  } };
+  assert.equal(await runAgent(client, idle, {}, undefined, undefined, undefined, [], '', { deadline: Infinity, getMode: async () => 'plan' }), 'Plan: inspect and test.');
+});
+
+test('a supervised command is checkpointed before execution and resumes only after approval', async () => {
+  const executed: string[] = [];
+  const sandbox: CommandSandbox = { commands: { run: async command => { executed.push(command); return { exitCode: 0, stdout: 'done' }; } } };
+  let checkpoint: AgentHandoff['checkpoint'] | undefined;
+  const client = { chatCompletions: async () => shell('{"command":"npm test","description":"Run tests"}') };
+  await assert.rejects(runAgent(client, sandbox, {}, undefined, undefined, undefined, [], '', { deadline: Infinity, authorizeCommand: async () => 'pause' }), error => {
+    assert.ok(error instanceof AgentHandoff);
+    checkpoint = error.checkpoint;
+    return true;
+  });
+  assert.deepEqual(executed, []);
+  const resumed = { chatCompletions: async () => stop('Finished') };
+  assert.equal(await runAgent(resumed, sandbox, {}, undefined, undefined, undefined, [], '', { deadline: Infinity, checkpoint, authorizeCommand: async () => 'run' }), 'Finished');
+  assert.deepEqual(executed, ['npm test']);
+});

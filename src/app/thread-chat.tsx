@@ -15,7 +15,7 @@ type Shown = ThreadMessage & { status?: StreamingResponseStatus };
  * Server history refreshes while idle, and a reply in progress stays visible.
  * `opening` is sent once after the server confirms there is no history yet.
  */
-export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions, onChanged, model, notification, workingKey, children }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[]; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void; model?: string; notification?: { title: string; href: string; id: string }; workingKey: string; children?: ReactNode }) {
+export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions, onChanged, model, notification, workingKey, aboveInput, children }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[]; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void; model?: string; notification?: { title: string; href: string; id: string }; workingKey: string; aboveInput?: ReactNode; children?: ReactNode }) {
   const { setThreadWorking } = useHomeCache();
   const [messages, setMessages] = useState<Shown[]>(initial);
   const [value, setValue] = useState('');
@@ -96,6 +96,7 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
     </div>}
     {error && <p className="notice" role="alert">{error}</p>}
     </div>
+    {aboveInput}
     <div className="home-prompt"><PromptBox value={value} onValueChange={setValue} onSubmit={prompt => void ask(prompt)} status={busy ? 'streaming' : 'idle'} onStop={() => abort.current?.abort()}
       efforts={[{ id: 'ask', label: 'Ask' }]} hint={null} placeholder={messages.length ? 'Ask a follow-up…' : suggestions}
       inputProps={{ 'aria-label': title }}/></div>

@@ -13,16 +13,25 @@ import { navigateWorkspace } from './workspace-navigation';
 import { usePullRequestPreference } from './pull-request-preference';
 import { parseAgentRequest } from '../lib/agent-request';
 import { modelLabel } from '../lib/model-options';
+import { startRemoteThread } from '../lib/remote-thread-start';
+import { MachinePicker } from './machine-picker';
+import { AgentModePicker } from './agent-mode-picker';
+import { isAgentModeShortcut, nextAgentMode, type AgentMode } from '../lib/agent-mode';
+import type { RemoteMachine } from './remote-machines';
 
-type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string };
+type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string; machines?: RemoteMachine[] };
 
-export function Composer({ models, defaultModel, csrf, repository, repositories, issues, files = [], defaultIssue = '' }: Props) {
+export function Composer({ models, defaultModel, csrf, repository, repositories, issues, files = [], defaultIssue = '', machines = [] }: Props) {
   const { refresh, reset } = useHomeCache();
   const { refresh: refreshExecutions, reset: resetExecutions } = useExecutionCache();
-  const request = useRef<{ prompt: string; model: string; publish: boolean; key: string } | null>(null);
+  const request = useRef<{ prompt: string; model: string; publish: boolean; agentMode: AgentMode; key: string } | null>(null);
   const [model, setModel] = useState(models.includes(defaultModel) ? defaultModel : models[0] ?? '');
   const [pending, setPending] = useState(false);
   const [mode, setMode] = useState('agent');
+  const [agentMode, setAgentMode] = useState<AgentMode>('auto');
+  const [destination, setDestination] = useState('e2b');
+  const remote = destination !== 'e2b';
+  const machine = machines.find(item => item.id === destination);
   const createPullRequest = usePullRequestPreference();
   const [error, setError] = useState('');
   const [switching, setSwitching] = useState<string | null>(null);
@@ -41,6 +50,17 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   const [value, setValue] = useState(defaultIssue ? `#${defaultIssue}` : '');
   async function submit(prompt: string) {
     if (pending) return;
+    if (remote) {
+      if (!machine?.online || !prompt.trim() || prompt.trim().startsWith('/') || prompt.length > 16000) return;
+      const search = window.location.search;
+      setPending(true); setError('');
+      try {
+        const session = await startRemoteThread(csrf, machine.id, prompt);
+        if (window.location.search === search) navigateWorkspace(`/?tab=home&machine=${encodeURIComponent(machine.id)}&session=${session}`);
+      } catch (failure) { setError(failure instanceof Error ? failure.message : 'Unable to start thread.'); }
+      finally { setPending(false); }
+      return;
+    }
     if (mode === 'chat') { if (prompt.trim()) await startChat(prompt.trim()); return; }
     const { number, instructions, noPr } = parseAgentRequest(prompt);
     const publishTask = createPullRequest && !noPr;
@@ -51,9 +71,9 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     const search = window.location.search;
     setPending(true); setError('');
     const data = new FormData();
-    if (request.current?.prompt !== prompt || request.current.model !== model || request.current.publish !== publishTask) {
+    if (request.current?.prompt !== prompt || request.current.model !== model || request.current.publish !== publishTask || request.current.agentMode !== agentMode) {
       const bytes = crypto.getRandomValues(new Uint8Array(32));
-      request.current = { prompt, model, publish: publishTask, key: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('') };
+      request.current = { prompt, model, publish: publishTask, agentMode, key: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('') };
     }
     data.set('csrf', csrf); data.set('repository', String(repository.id)); data.set('request_key', request.current.key);
     data.set('return_to', 'home');
@@ -61,7 +81,7 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     if (number) data.set('issue', number);
     else data.set('task', '1');
     data.set('response', 'json');
-    data.set('model', model);
+    data.set('model', model); data.set('agent_mode', agentMode);
     if (instructions) data.set('prompt', instructions);
     try {
       const response = await fetch('/api/runs', { method: 'POST', body: data });
@@ -89,25 +109,27 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   }
   const chatting = mode === 'chat';
   const parsed = parseAgentRequest(value);
-  const blocked = pending || !!switching || !model || !value.trim() || (!chatting && ((!parsed.number && !parsed.instructions) || (!!parsed.number && !issues.length)));
-  return <div className="home-prompt">
+  const blocked = pending || !!switching || !value.trim() || (remote ? !machine?.online || value.trim().startsWith('/') || value.length > 16000 : !model || (!chatting && ((!parsed.number && !parsed.instructions) || (!!parsed.number && !issues.length))));
+  return <div className="home-prompt" onKeyDown={event => { if (!remote && !chatting && !pending && !switching && isAgentModeShortcut(event)) { event.preventDefault(); setAgentMode(current => nextAgentMode(current)); } }}>
     <div className="composer-mode" role="group" aria-label="Mode">
-      <button type="button" aria-pressed={chatting} disabled={pending || !!switching} onClick={() => setMode('chat')}>Chat</button>
+      <button type="button" aria-pressed={chatting} disabled={pending || !!switching || remote} onClick={() => setMode('chat')}>Chat</button>
       <button type="button" aria-pressed={!chatting} disabled={pending || !!switching} onClick={() => setMode('agent')}>Agent</button>
     </div>
     <div className="composer-box">
       <label htmlFor="home-issue" className="sr-only">Describe a task or chat with the model</label>
-      <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={issues} files={files} repository={repository.name} disabled={pending || !!switching} describedBy="issue-help" placeholder="Describe a task, or include #123 to work on an issue"/>
-      <p id="issue-help" className="composer-hint">Describe a task or type <b className="hint-issue">#</b> to select an issue · <b className="hint-file">@</b> to mention a file</p>
+      <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={remote ? [] : issues} files={remote ? [] : files} repository={repository.name} disabled={pending || !!switching} describedBy="issue-help" placeholder={remote ? 'Describe a task for this machine' : 'Describe a task, or include #123 to work on an issue'}/>
+      <p id="issue-help" className="composer-hint">{remote ? 'Uses the workspace and model selected in the machine’s CLI.' : <>Describe a task or type <b className="hint-issue">#</b> to select an issue · <b className="hint-file">@</b> to mention a file{!chatting && ' · Shift+Tab to switch agent mode'}</>}</p>
       <div className="composer-bar">
     <div className="composer-selects">
-      <Picker label="Repository" value={String(repository.id)} disabled={pending || !!switching} onChange={switchRepository} options={repositories.map(repo => ({ value: String(repo.id), label: repo.name }))}/>
-      {models.length ? <ModelPicker className="home-model-picker" models={models.map(name => ({ id: name, name: modelLabel(name), provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={model} onChange={setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>}
+      <Picker label="Repository" value={String(repository.id)} disabled={pending || !!switching || remote} onChange={switchRepository} options={repositories.map(repo => ({ value: String(repo.id), label: repo.name }))}/>
+      {models.length ? <ModelPicker className="home-model-picker" models={models.map(name => ({ id: name, name: modelLabel(name), provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={model} onChange={setModel} disabled={pending || !!switching || remote}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>}
+      <MachinePicker machines={machines} value={destination} disabled={pending || !!switching} onChange={value => { setDestination(value); if (value !== 'e2b') setMode('agent'); }}/>
+      {!remote && !chatting && <AgentModePicker mode={agentMode} disabled={pending || !!switching} onChange={setAgentMode}/>}
     </div>
       <span className="composer-spacer"/><Button variant="primary" disabled={blocked} onClick={() => void submit(value)}>{pending ? 'Starting…' : chatting ? 'Start chat' : 'Start run'}</Button>
       </div>
     </div>
-    {!models.length && <p className="notice" role="alert">No tool-capable models available. Check the SIE connection.</p>}
+    {!models.length && !remote && <p className="notice" role="alert">No tool-capable models available. Check the SIE connection.</p>}
     {error && <p className="notice" role="alert">{error}</p>}
     {(pending || switching) && <p role="status">{switching ? 'Loading repository…' : 'Starting loop…'}</p>}
   </div>;

@@ -55,7 +55,7 @@ export async function login(clientId: string | undefined) {
   }
   throw new Error('GitHub authorization expired. Run eniloop login again.');
 }
-export async function status() {
+export async function credentialsForRemote() {
   let credentials: Credentials;
   try { credentials = JSON.parse(await readFile(credentialsPath(), 'utf8')) as Credentials; }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('Not signed in. Run eniloop login.', { cause: error }); throw error; }
@@ -67,7 +67,11 @@ export async function status() {
   }
   const profile = await user(credentials.accessToken);
   if (profile.id !== credentials.id) throw new Error('GitHub account changed. Run eniloop login again.');
-  process.stdout.write(`Signed in as ${profile.login}.\n`);
+  return credentials;
+}
+export async function status() {
+  const credentials = await credentialsForRemote();
+  process.stdout.write(`Signed in as ${credentials.login}.\n`);
 }
 export async function logout() {
   await rm(credentialsPath(), { force: true });

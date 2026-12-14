@@ -45,6 +45,7 @@ export interface IssueSnapshot {
   _eniloo_installation_id?: number | string;
   _eniloo_repository_id?: number | string;
   _eniloo_model?: string;
+  _eniloo_agent_mode?: 'auto' | 'plan' | 'supervised';
   _eniloo_direct_task?: boolean;
   _eniloo_publish_task?: boolean;
   _eniloo_no_pr?: boolean;
