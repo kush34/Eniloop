@@ -4,6 +4,7 @@ import { remoteSnapshot } from './remote-snapshot.ts';
 
 test('remote snapshots retain recent long replies while bounding payloads and approvals', () => {
   const base = { id: 'abcd1234', title: 'Task', mode: 'supervised' as const, activity: 'Done', busy: false, updatedAt: 123, idleId: 'idle' };
+  assert.equal(remoteSnapshot([{ ...base, parentId: 'parent01', entries: [] }]).sessions[0].parentId, 'parent01');
   const answer = 'x'.repeat(12000);
   assert.equal(remoteSnapshot([{ ...base, entries: [{ kind: 'message', role: 'assistant', text: answer }] }]).sessions[0].entries[0].text, answer);
   const snapshot = remoteSnapshot(Array.from({ length: 30 }, (_, id) => ({ ...base, id: String(id), question: 'q'.repeat(4001), questionId: 'pending', entries: Array.from({ length: 20 }, () => ({ kind: 'notice' as const, text: '\\'.repeat(32000) })) })));

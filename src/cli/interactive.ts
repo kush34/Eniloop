@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ThreadMessages } from './thread-messages.ts';
 import { BoxRenderable, CliRenderEvents, MarkdownRenderable, RGBA, ScrollBoxRenderable, SelectRenderable, SelectRenderableEvents, SyntaxStyle, TextRenderable, createCliRenderer } from '@opentui/core';
 import type { ModelClient } from './model-client.ts';
 import { AgentCancelledError, runLocalAgent } from './agent.ts';
@@ -28,6 +29,8 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   const renderer = await createCliRenderer({ exitOnCtrlC: true, useMouse: true });
   type Session = SavedSession & { idleId: string; mode: Mode; entries: TranscriptEntry[]; busy: boolean; activity: string; prompts: PromptHistory; pending?: (answer: string) => void; question?: string; questionId?: string; runId?: string; confirm?: ConfirmChoice; controller?: AbortController };
   const store = new SessionStore();
+  const threadMessages = new ThreadMessages();
+  const threadParents = new Map<string, Session>();
   let settings = loadSettings();
   let defaultMode = settings.mode ?? initialMode;
   const saveDefaults = (change: typeof settings) => { settings = { ...settings, ...change }; saveSettings(settings); };
@@ -50,7 +53,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   let remoteRendered = '';
   let connectingRemote = false;
   let model = initialModel, selectingModel = false;
-  const persist = () => store.save(sessions.map(({ id, title, history, updatedAt, mode }) => ({ id, title, history, updatedAt, mode })));
+  const persist = () => store.save(sessions.map(({ id, title, history, updatedAt, mode, parentId }) => ({ id, title, history, updatedAt, mode, parentId })));
 
   let selector: BoxRenderable | undefined;
   const style = SyntaxStyle.fromStyles({
@@ -275,7 +278,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
     if (message.startsWith('/')) { say('Unknown command. Use /help.'); return; }
     startSessionTask(current, message);
   }
-  function startSessionTask(session: Session, message: string, parent?: Session) {
+  function startSessionTask(session: Session, message: string, parent?: Session, followup = false) {
     const chosenModel = model;
     session.busy = true; session.updatedAt = Date.now(); session.runId = randomUUID(); session.activity = 'Thinking…'; session.controller = new AbortController(); persist();
     if (session.title === 'New session') {
@@ -302,11 +305,17 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       return 'auto';
     };
     void runLocalAgent({ client, model: chosenModel, prompt: message, getMode: effectiveMode,
-      spawnThread: parent ? undefined : async task => {
+      sendThread: async (sessionId, text) => {
+        const target = sessions.find(item => item.id === sessionId);
+        if (!target || !target.busy || (threadParents.get(target.id) !== session && threadParents.get(session.id) !== target)) throw new Error('Target must be a running parent or child thread.');
+        threadMessages.enqueue(target.id, `Message from thread ${session.id}:\n${text}`);
+        return 'Message queued.';
+      },
+      spawnThread: parent || followup ? undefined : async task => {
         if (children >= 3) throw new Error('Thread limit reached for this run.');
         if (session.controller?.signal.aborted) throw new Error('Parent task was cancelled.');
         children++;
-        const child = createSession(); child.mode = session.mode; persist();
+        const child = createSession(); child.mode = session.mode; child.parentId = session.id; threadParents.set(child.id, session); persist();
         startSessionTask(child, task, session);
         if (child.controller) childControllers.push(child.controller);
         return `Started thread ${child.id}.`;
@@ -318,7 +327,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       if (closing) return;
       session.updatedAt = Date.now(); persist();
       sayMessage(session, 'assistant', answer, chosenModel);
-    }).catch(error => { session.activity = error instanceof AgentCancelledError ? 'Cancelled' : 'Error'; sessionSay(error instanceof AgentCancelledError ? 'Task cancelled.' : `Error: ${error instanceof Error ? error.message : 'Agent failed.'}`); }).finally(() => { for (const controller of childControllers) controller.abort(); parentSignal?.removeEventListener('abort', cancelChild); session.busy = false; session.idleId = randomUUID(); session.pending = undefined; session.question = undefined; session.questionId = undefined; session.runId = undefined; session.confirm = undefined; session.controller = undefined; if (!closing && session === current) { confirmSelector.update(); updateStatus(); } });
+    }).catch(error => { session.activity = error instanceof AgentCancelledError ? 'Cancelled' : 'Error'; sessionSay(error instanceof AgentCancelledError ? 'Task cancelled.' : `Error: ${error instanceof Error ? error.message : 'Agent failed.'}`); }).finally(() => { for (const controller of childControllers) controller.abort(); parentSignal?.removeEventListener('abort', cancelChild); session.busy = false; session.idleId = randomUUID(); session.pending = undefined; session.question = undefined; session.questionId = undefined; session.runId = undefined; session.confirm = undefined; session.controller = undefined; const next = threadMessages.take(session.id); if (!closing && next && (!parent || (parent.busy && !parentSignal?.aborted))) startSessionTask(session, next, parent, true); if (!closing && session === current) { confirmSelector.update(); updateStatus(); } });
   }
   if (settings.remoteEnabled) submitMessage('/remote');
   await new Promise<void>(resolve => renderer.once(CliRenderEvents.DESTROY, () => {

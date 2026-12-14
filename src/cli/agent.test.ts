@@ -156,3 +156,10 @@ test('delegation is offered only when available and returns the child identifier
   await runLocalAgent({ client: client([final], childRequests), model: 'model', prompt: 'Child', mode: 'auto' });
   assert.ok(!childRequests[0].tools?.some(tool => tool.function.name === 'spawn_thread'));
 });
+
+
+test('includes the local machine context in the agent instructions', async () => {
+  const requests: ChatCompletionRequest[] = [];
+  await runLocalAgent({ client: client([final], requests), model: 'model', prompt: 'Inspect', mode: 'plan' });
+  assert.match(String(requests[0].messages[0].content), /local coding agent on machine .+\(.+, .+\)/);
+});

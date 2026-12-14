@@ -6,7 +6,7 @@ import { validRemoteUrl } from './settings.ts';
 import type { TranscriptEntry } from './session-transcript.ts';
 import type { Mode } from './modes.ts';
 
-export type RemoteSession = { id: string; title: string; mode: Mode; activity: string; busy: boolean; idleId?: string; questionId?: string; question?: string; runId?: string; entries: TranscriptEntry[] };
+export type RemoteSession = { parentId?: string; id: string; title: string; mode: Mode; activity: string; busy: boolean; idleId?: string; questionId?: string; question?: string; runId?: string; entries: TranscriptEntry[] };
 export type RemoteMachine = { id: string; name: string; online: boolean; snapshot: { sessions?: RemoteSession[] } };
 type Machine = RemoteMachine;
 
