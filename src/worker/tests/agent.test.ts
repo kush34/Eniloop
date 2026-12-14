@@ -431,3 +431,13 @@ test('a shell call without a description still runs', async () => {
   assert.equal(await runAgent(client, sandbox, {}, message => events.push(message)), 'Done');
   assert.ok(events.includes('Running a sandbox command.'));
 });
+
+
+test('includes repository AGENTS.md in the agent input', async () => {
+  const sandbox = { ...idle, files: { ...idle.files, read: async (path: string) => { assert.equal(path, `${WORKSPACE}/AGENTS.md`); return 'Repository guidance'; } } };
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => {
+    assert.match(text(messages[1]), /Repository guidance/);
+    return stop('Done');
+  } };
+  assert.equal(await runAgent(client, sandbox, {}), 'Done');
+});
