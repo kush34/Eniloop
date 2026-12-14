@@ -273,7 +273,10 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       return;
     }
     if (message.startsWith('/')) { say('Unknown command. Use /help.'); return; }
-    const session = current, chosenModel = model;
+    startSessionTask(current, message);
+  }
+  function startSessionTask(session: Session, message: string, parent?: Session) {
+    const chosenModel = model;
     session.busy = true; session.updatedAt = Date.now(); session.runId = randomUUID(); session.activity = 'Thinking…'; session.controller = new AbortController(); persist();
     if (session.title === 'New session') {
       const fallback = message.replace(/\s+/g, ' ').slice(0, 60);
@@ -285,7 +288,29 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
     sayMessage(session, 'user', message); updateStatus();
     const sessionSay = (text: string) => { if (!closing) transcripts.append(session, { kind: 'notice', text }); };
     const promptUser = async (question: string, kind?: 'text' | 'confirm') => { session.question = question; session.questionId = randomUUID(); sessionSay(question); return new Promise<string>(resolve => { session.pending = resolve; session.confirm = kind === 'confirm' ? 'yes' : undefined; if (session === current) confirmSelector.update(session.confirm); }); };
-    void runLocalAgent({ client, model: chosenModel, prompt: message, getMode: () => session.mode, history: session.history, promptUser, signal: session.controller.signal,
+    let children = 0;
+    const childControllers: AbortController[] = [];
+    const parentSignal = parent?.controller?.signal;
+    const cancelChild = () => session.controller?.abort();
+    parentSignal?.addEventListener('abort', cancelChild, { once: true });
+    if (parentSignal?.aborted) cancelChild();
+    const ceiling = parent?.mode;
+    const effectiveMode = () => {
+      if (!parent) return session.mode;
+      if (parent.mode === 'plan' || session.mode === 'plan') return 'plan';
+      if (ceiling === 'supervised' || parent.mode === 'supervised' || session.mode === 'supervised') return 'supervised';
+      return 'auto';
+    };
+    void runLocalAgent({ client, model: chosenModel, prompt: message, getMode: effectiveMode,
+      spawnThread: parent ? undefined : async task => {
+        if (children >= 3) throw new Error('Thread limit reached for this run.');
+        if (session.controller?.signal.aborted) throw new Error('Parent task was cancelled.');
+        children++;
+        const child = createSession(); child.mode = session.mode; persist();
+        startSessionTask(child, task, session);
+        if (child.controller) childControllers.push(child.controller);
+        return `Started thread ${child.id}.`;
+      }, history: session.history, promptUser, signal: session.controller.signal,
       onState: state => { session.activity = ({ thinking: 'Thinking…', running: 'Running command…', waiting: 'Waiting for input', done: 'Done' })[state]; if (!closing && session === current) updateStatus(); },
       onCommand: command => { if (session.mode !== 'supervised') sessionSay(`$ ${command}`); },
       onCommandResult: result => sessionSay(`Command finished with exit code ${result.exitCode}.`)
@@ -293,7 +318,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       if (closing) return;
       session.updatedAt = Date.now(); persist();
       sayMessage(session, 'assistant', answer, chosenModel);
-    }).catch(error => { session.activity = error instanceof AgentCancelledError ? 'Cancelled' : 'Error'; sessionSay(error instanceof AgentCancelledError ? 'Task cancelled.' : `Error: ${error instanceof Error ? error.message : 'Agent failed.'}`); }).finally(() => { session.busy = false; session.idleId = randomUUID(); session.pending = undefined; session.question = undefined; session.questionId = undefined; session.runId = undefined; session.confirm = undefined; session.controller = undefined; if (!closing && session === current) { confirmSelector.update(); updateStatus(); } });
+    }).catch(error => { session.activity = error instanceof AgentCancelledError ? 'Cancelled' : 'Error'; sessionSay(error instanceof AgentCancelledError ? 'Task cancelled.' : `Error: ${error instanceof Error ? error.message : 'Agent failed.'}`); }).finally(() => { for (const controller of childControllers) controller.abort(); parentSignal?.removeEventListener('abort', cancelChild); session.busy = false; session.idleId = randomUUID(); session.pending = undefined; session.question = undefined; session.questionId = undefined; session.runId = undefined; session.confirm = undefined; session.controller = undefined; if (!closing && session === current) { confirmSelector.update(); updateStatus(); } });
   }
   if (settings.remoteEnabled) submitMessage('/remote');
   await new Promise<void>(resolve => renderer.once(CliRenderEvents.DESTROY, () => {

@@ -144,3 +144,15 @@ test('loads repository and directory instructions before the user task', async (
     assert.match(String(requests[0].messages[1].content), /Root guidance[\s\S]*Nested guidance/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+test('delegation is offered only when available and returns the child identifier', async () => {
+  const requests: ChatCompletionRequest[] = [];
+  const tasks: string[] = [];
+  await runLocalAgent({ client: client([{ role: 'assistant', content: null, tool_calls: [call('spawn_thread', { task: 'Inspect' })] }, final], requests), model: 'model', prompt: 'Work', mode: 'auto', spawnThread: async task => { tasks.push(task); return 'Started thread abc.'; } });
+  assert.deepEqual(tasks, ['Inspect']);
+  assert.match(String(requests[1].messages.at(-1)?.content), /thread abc/);
+  const childRequests: ChatCompletionRequest[] = [];
+  await runLocalAgent({ client: client([final], childRequests), model: 'model', prompt: 'Child', mode: 'auto' });
+  assert.ok(!childRequests[0].tools?.some(tool => tool.function.name === 'spawn_thread'));
+});
