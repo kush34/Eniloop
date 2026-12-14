@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { installDependencies, SANDBOX_NETWORK } from '../sandbox/dependencies.ts';
+import { installDependencies, prepareDependencies, SANDBOX_NETWORK } from '../sandbox/dependencies.ts';
 
 const budget = (timeout: number) => timeout;
 function sandbox(files: Record<string, string>, fail?: string) {
-  const commands: string[] = [];
-  return { commands, sandbox: {
+  const commands: string[] = [], writes: { path: string; data: string | Buffer }[] = [];
+  return { commands, writes, sandbox: {
     commands: { run: async (command: string) => {
       commands.push(command);
       if (fail && command.startsWith('npm')) throw Object.assign(new Error('exit 1'), { stderr: fail });
       return { stdout: '', stderr: '', exitCode: 0 };
     } },
-    files: { write: async () => {}, read: async (path: string) => { if (!(path in files)) throw new Error('missing'); return files[path]; } }
+    files: { write: async (path: string, data: string | Buffer) => { writes.push({ path, data }); }, read: async (path: string) => { if (!(path in files)) throw new Error('missing'); return files[path]; } }
   } };
 }
 
@@ -44,4 +44,11 @@ test('npm ci runs in the workspace and node_modules stays out of the diff', asyn
 test('a failed install is reported with the npm error instead of throwing', async () => {
   const fake = sandbox({ '/ws/package-lock.json': '{}' }, 'npm error code ENOTFOUND');
   assert.match(await installDependencies(fake.sandbox, '/ws', budget), /could not be installed: npm error code ENOTFOUND/);
+});
+
+test('supervised setup skips automatic installs and their lifecycle scripts', async () => {
+  const fake = sandbox({ '/ws/package-lock.json': '{}' });
+  assert.match(await prepareDependencies(fake.sandbox, '/ws', budget, async () => false), /skipped/);
+  assert.deepEqual(fake.commands, []);
+  assert.deepEqual(fake.writes, [{ path: '/ws/.git/info/exclude', data: '\nnode_modules\n' }]);
 });

@@ -4,7 +4,7 @@ import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
 import { chooseReplayCommits, isReplayOutOfDate, loadCommitInputs, type ReplayResult } from '../worker/feedback/replay.ts';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
-export async function enqueueRun(userId: string, repo: Repository, issue: { number: number | null; _eniloo_installation_id?: number }, sha: string, requestKey: string, model?: string, workflow?: SavedWorkflow, automatic = false, verifiedRepository = false) {
+export async function enqueueRun(userId: string, repo: Repository, issue: { number: number | null; _eniloo_installation_id?: number; _eniloo_agent_mode?: string }, sha: string, requestKey: string, model?: string, workflow?: SavedWorkflow, automatic = false, verifiedRepository = false) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -15,9 +15,11 @@ export async function enqueueRun(userId: string, repo: Repository, issue: { numb
       WHERE runs.requester=EXCLUDED.requester AND runs.repository=EXCLUDED.repository AND runs.issue_number IS NOT DISTINCT FROM EXCLUDED.issue_number
       AND (runs.issue_snapshot->'_eniloo_workflow'->'id') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_workflow'->'id')
       AND ($7::boolean OR (runs.issue_snapshot->'_eniloo_workflow'->'version') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_workflow'->'version'))
+      AND (runs.issue_snapshot->>'_eniloo_agent_mode') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->>'_eniloo_agent_mode')
       AND (runs.issue_snapshot->'_eniloo_feedback'->'run') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_feedback'->'run') RETURNING id`,
     [requestKey, userId, repo.name, issue.number, JSON.stringify({ ...issue, ...(model ? { _eniloo_model: model } : {}), _eniloo_repository_id: repo.id, ...(workflow ? { _eniloo_workflow: workflow } : {}) }), sha, automatic]);
     if (!run.rowCount) throw new Error('Run request has already been used.');
+    if (issue._eniloo_agent_mode && ['auto', 'plan', 'supervised'].includes(String(issue._eniloo_agent_mode))) await client.query('INSERT INTO agent_run_controls (run_id, mode) VALUES ($1,$2) ON CONFLICT (run_id) DO NOTHING', [run.rows[0].id, issue._eniloo_agent_mode]);
     if (workflow) {
       await client.query('INSERT INTO jobs (run_id, max_attempts) VALUES ($1,$2) ON CONFLICT (run_id) DO NOTHING', [run.rows[0].id, workflow.retries + 1]);
     } else {
@@ -110,6 +112,7 @@ async function readRuns(userId: string, repository: string, review?: { id: strin
     r.issue_snapshot->'_eniloo_feedback'->>'submitted_by' AS feedback_submitted_by,
     r.issue_snapshot->'_eniloo_feedback'->'review'->'excerpts' AS feedback_excerpts,
     CASE WHEN r.status='awaiting_approval' THEN (SELECT workflow_checkpoint->>'approval' FROM jobs WHERE run_id=r.id) END AS approval_step,
+    CASE WHEN r.requester=$1 THEN (SELECT json_build_object('mode',c.mode,'callId',c.pending_call_id,'command',c.pending_command,'decision',c.decision) FROM agent_run_controls c WHERE c.run_id=r.id) END AS agent_control,
     CASE WHEN r.status IN ('failed','stopped') AND r.requester=$1
       THEN (SELECT EXTRACT(EPOCH FROM finished_at)::text FROM jobs WHERE run_id=r.id) END AS retry_finished_at,
     COALESCE((SELECT json_agg(json_build_object('id', e.id::text, 'attempt', e.attempt, 'kind', e.kind, 'message', e.message, 'created_at', e.created_at) ORDER BY e.id)
@@ -119,7 +122,7 @@ async function readRuns(userId: string, repository: string, review?: { id: strin
       (r.id=$3 AND r.issue_snapshot->>'_eniloo_repository_id'=$4
         AND (r.issue_snapshot->'_eniloo_feedback' IS NOT NULL OR EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='approval')))
     ) ORDER BY r.id DESC`, [userId, repository, review?.id ?? null, review ? String(review.repositoryId) : null, thread?.id ?? null, thread ? String(thread.repositoryId) : null]);
-  return result.rows as { id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; prompt: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; feedback_url: string | null; feedback_commit: string | null; feedback_author: string | null; feedback_submitted_by: string | null; feedback_excerpts: unknown; approval_step: string | null; retry_finished_at: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
+  return result.rows as { id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; prompt: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; feedback_url: string | null; feedback_commit: string | null; feedback_author: string | null; feedback_submitted_by: string | null; feedback_excerpts: unknown; approval_step: string | null; agent_control: { mode: 'auto' | 'plan' | 'supervised'; callId: string | null; command: string | null; decision: string | null } | null; retry_finished_at: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
 }
 
 // Call only after verifying the viewer can access the selected GitHub repository.

@@ -1,0 +1,75 @@
+import { hostname } from 'node:os';
+import { credentialsForRemote } from './auth.ts';
+import type { RemoteCommand } from './remote-commands.ts';
+import { loadSettings, validRemoteUrl } from './settings.ts';
+import type { TranscriptEntry } from './session-transcript.ts';
+import type { Mode } from './modes.ts';
+
+export type RemoteSession = { id: string; title: string; mode: Mode; activity: string; busy: boolean; idleId?: string; questionId?: string; question?: string; runId?: string; entries: TranscriptEntry[] };
+export type RemoteMachine = { id: string; name: string; online: boolean; snapshot: { sessions?: RemoteSession[] } };
+type Machine = RemoteMachine;
+
+function server() {
+  const value = loadSettings().remoteUrl ?? process.env.ENILOOP_URL?.trim() ?? process.env.BASE_URL?.trim();
+  if (!value) throw new Error('Set ENILOOP_URL or save the app URL with eniloop settings set remote-url <url>.');
+  if (!validRemoteUrl(value)) throw new Error('The remote URL must be an HTTPS origin or localhost HTTP origin.');
+  return `${value}/api/remote`;
+}
+async function request(body?: unknown, token?: string) {
+  const response = await fetch(server(), { method: body ? 'POST' : 'GET', headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(15000), redirect: 'error' });
+  const data = await response.json() as Record<string, unknown>;
+  if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Remote request failed.');
+  return data;
+}
+export async function remoteCommand(args: string[]) {
+  const token = (await credentialsForRemote()).accessToken;
+  if (args.length === 1 && args[0] === 'machines') {
+    const data = await request(undefined, token);
+    for (const machine of data.machines as Machine[]) process.stdout.write(`${machine.id}  ${machine.online ? 'online ' : 'offline'}  ${machine.name}\n${JSON.stringify(machine.snapshot, null, 2)}\n`);
+    return;
+  }
+  const [action, id, session, ...rest] = args;
+  let command: RemoteCommand;
+  if (action === 'new' && id && !session) command = { type: 'new' };
+  else if (action === 'send' && id && session && rest.join(' ').trim()) command = { type: 'input', session, text: rest.join(' ') };
+  else if (action === 'cancel' && id && session && !rest.length) command = { type: 'cancel', session };
+  else if (action === 'mode' && id && session && rest.length === 1 && ['auto', 'plan', 'supervised'].includes(rest[0])) command = { type: 'mode', session, mode: rest[0] };
+  else throw new Error('Use remote machines | new <machine> | send <machine> <session> <text> | cancel <machine> <session> | mode <machine> <session> <mode>.');
+  if (command.type === 'input' || command.type === 'cancel') {
+    const data = await request(undefined, token);
+    const target = (data.machines as Machine[]).find(machine => machine.id === id && machine.online)?.snapshot.sessions?.find(item => item.id === session);
+    if (!target) throw new Error('Online session not found.');
+    if (command.type === 'input') {
+      if (target.busy && !target.questionId) throw new Error('Session is busy and is not awaiting input.');
+      command.expected = target.questionId ?? target.idleId;
+      if (!command.expected) throw new Error('Session is not ready for remote input.');
+    } else {
+      if (!target.runId) throw new Error('Session has no active task.');
+      command.expected = target.runId;
+    }
+  }
+  await request({ action: 'command', id, command }, token);
+  process.stdout.write('Command queued. Use remote machines to inspect progress.\n');
+}
+
+export async function startRemote(snapshot: () => unknown, handle: (command: RemoteCommand) => void, onError: (message: string) => void, onMachines: (machines: RemoteMachine[]) => void = () => {}) {
+  const token = (await credentialsForRemote()).accessToken;
+  const registration = await request({ action: 'register', name: hostname() }, token);
+  const id = String(registration.id), secret = String(registration.secret);
+  let closed = false, failed = false, ack: string | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+  const poll = async () => {
+    if (closed) return;
+    try {
+      const data = await request({ action: 'poll', id, secret, snapshot: snapshot(), ack });
+      failed = false;
+      onMachines(Array.isArray(data.machines) ? data.machines as RemoteMachine[] : []);
+      for (const item of data.commands as { id: string; payload: RemoteCommand }[]) {
+        if (ack && BigInt(item.id) <= BigInt(ack)) continue;
+        handle(item.payload); ack = item.id;
+      }
+    } catch (error) { onMachines([]); if (!failed) onError(error instanceof Error ? error.message : 'Remote connection failed.'); failed = true; }
+    if (!closed) timer = setTimeout(poll, 2000);
+  };
+  void poll();
+  return { stop: () => { closed = true; if (timer) clearTimeout(timer); void request({ action: 'disconnect', id, secret }).catch(() => {}); }, send: async (machineId: string, command: RemoteCommand) => { const credential = await credentialsForRemote(); await request({ action: 'command', id: machineId, command }, credential.accessToken); } }; 
+}

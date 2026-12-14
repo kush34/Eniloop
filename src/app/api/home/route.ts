@@ -31,7 +31,7 @@ async function threadList(userId: string, repository: Repository): Promise<HomeL
     } })),
   ];
   return {
-    threads: items.sort((a, b) => b.at - a.at).map(item => item.summary),
+    threads: items.sort((a, b) => b.at - a.at).map(item => ({ ...item.summary, updatedAt: item.at })),
     runs: runs.map(run => ({ id: run.id, status: run.status, title: run.title || 'Task' })),
     attention: runs.filter(run => run.own && ['failed', 'awaiting_approval'].includes(run.status)).map(run => run.id),
   };
@@ -47,8 +47,8 @@ async function threadDetail(userId: string, repository: Repository, id: string, 
   }
   const run = await getThreadRun(userId, repository, id);
   if (!run) return null;
-  const { title, issue_number, issue_body, prompt, status, workflow, model, events, retry_finished_at } = run;
-  return { kind: 'run', run: { id, title, issue_number, issue_body, prompt, status, workflow, model, events, retry_finished_at }, messages: await threadMessages({ run: id }).catch(error => {
+  const { title, issue_number, issue_body, prompt, status, workflow, model, agent_control, events, retry_finished_at } = run;
+  return { kind: 'run', run: { id, title, issue_number, issue_body, prompt, status, workflow, model, agent_control, events, retry_finished_at }, messages: await threadMessages({ run: id }).catch(error => {
     if (error?.code === '42P01') return [];
     throw error;
   }) };

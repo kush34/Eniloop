@@ -107,7 +107,7 @@ export async function runAgent(
   step?: Pick<Step, 'name' | 'config'>,
   upstream: StepOutput[] = [],
   rules = '',
-  continuation?: { deadline: number; checkpoint?: AgentCheckpoint; beforeCommand?: () => Promise<void> },
+  continuation?: { deadline: number; checkpoint?: AgentCheckpoint; beforeCommand?: () => Promise<void>; getMode?: () => Promise<'auto' | 'plan' | 'supervised'>; authorizeCommand?: (callId: string, command: string) => Promise<'run' | 'skip' | 'pause'> },
   environment?: string,
   onDiagnostic: (message: string) => unknown = async () => {},
   onRecord: (message: string) => unknown = async () => {}
@@ -136,6 +136,7 @@ export async function runAgent(
   let turn = (checkpoint?.turn ?? 0) - 1;
   let acceptedTokenCeiling = MAX_COMPLETION_TOKENS;
   let resumable = checkpoint;
+  let latestCheckpoint: AgentCheckpoint | undefined;
   // Context trimming is replayed on every request because the SDK rebuilds the full history each turn.
   const shortened = new Set<string>();
   let droppedPairs = 0;
@@ -156,14 +157,15 @@ export async function runAgent(
     resumable = undefined;
     let messages = fit(body.messages);
     const wrapUp = turn >= MAX_AGENT_TURNS;
-    const tools = wrapUp ? undefined : body.tools?.map(spec => spec.function ? { ...spec, function: Object.fromEntries(Object.entries(spec.function).filter(([key]) => key !== 'strict')) } : spec);
+    const currentMode = await continuation?.getMode?.();
+    const tools = wrapUp || currentMode === 'plan' ? undefined : body.tools?.map(spec => spec.function ? { ...spec, function: Object.fromEntries(Object.entries(spec.function).filter(([key]) => key !== 'strict')) } : spec);
     let maxCompletionTokens = Math.min(resumed?.maxCompletionTokens ?? 32000, acceptedTokenCeiling);
     let response = resumed?.reply;
     const pause = (reply?: ChatReply) => new AgentHandoff({ model: modelName, turn, messages, maxCompletionTokens, reply });
     if (!response) await onProgress(wrapUp ? `Turn limit reached · asking SIE for a final report (turn ${turn + 1})` : `Waiting for SIE · turn ${turn + 1}`);
     while (!response) {
       try {
-        const request = { model: modelName, messages: wrapUp ? [...messages, { role: 'user', content: TURN_LIMIT_NOTICE }] : messages, ...(tools ? { tools, parallel_tool_calls: false } : {}), max_completion_tokens: maxCompletionTokens } as ChatRequest;
+        const request = { model: modelName, messages: currentMode === 'plan' ? [...messages, { role: 'user', content: 'Plan mode is active. Give a plan only. Do not claim that you changed files or ran checks.' }] : wrapUp ? [...messages, { role: 'user', content: TURN_LIMIT_NOTICE }] : messages, ...(tools ? { tools, parallel_tool_calls: false } : {}), max_completion_tokens: maxCompletionTokens } as ChatRequest;
         const remaining = continuation ? continuation.deadline - Date.now() : Infinity;
         if (remaining < 10000) throw pause();
         const reply = Number.isFinite(remaining)
@@ -242,12 +244,16 @@ export async function runAgent(
       await onDiagnostic(`Invalid shell arguments: ${reasons.join('; ')}.`);
       throw new Error('SIE agent returned invalid shell arguments.');
     }
+    latestCheckpoint = { model: modelName, turn, messages, maxCompletionTokens, reply: response };
     return response;
   }
 
   async function runShell(input: { command: string; description?: string }, callId: string): Promise<string> {
     const { command } = input;
     const action = input.description?.replaceAll('\0', '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    const decision = await continuation?.authorizeCommand?.(callId, command) ?? 'run';
+    if (decision === 'pause') { if (!latestCheckpoint) throw new Error('Unable to save the pending command.'); throw new AgentHandoff(latestCheckpoint); }
+    if (decision === 'skip') return 'Command was not run. Continue in the current mode.';
     await onProgress(action ? `Sandbox · ${action}` : 'Running a sandbox command.');
     await continuation?.beforeCommand?.();
     const started = Date.now();

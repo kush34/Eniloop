@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 function cli(args, env = {}) {
@@ -41,4 +44,19 @@ test('CLI sends a prompt to SIE and displays its reply', async t => {
   const result = await cli(['ask', 'hello', 'SIE'], { SIE_BASE_URL: `http://127.0.0.1:${port}`, SIE_CODE_MODEL: 'test-model', SIE_API_KEY: 'test-key' });
   assert.equal(result.code, 0, result.stderr);
   assert.equal(result.stdout, 'Hello back\n');
+});
+
+
+test('CLI settings can be saved, inspected and reset without SIE', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'eniloop-cli-settings-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const env = { XDG_CONFIG_HOME: directory };
+  assert.equal((await cli(['settings', 'set', 'mode', 'plan'], env)).code, 0);
+  assert.equal((await cli(['settings', 'set', 'model', 'example'], env)).code, 0);
+  assert.equal((await cli(['settings', 'set', 'remote-url', 'https://example.com'], env)).code, 0);
+  assert.equal((await cli(['settings', 'set', 'remote-url', 'http://example.com'], env)).code, 1);
+  assert.deepEqual(JSON.parse((await cli(['settings'], env)).stdout), { mode: 'plan', model: 'example', remoteUrl: 'https://example.com' });
+  assert.equal((await cli(['settings', 'set', 'mode', 'invalid'], env)).code, 1);
+  assert.equal((await cli(['settings', 'reset'], env)).code, 0);
+  assert.deepEqual(JSON.parse((await cli(['settings'], env)).stdout), {});
 });

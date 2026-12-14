@@ -1,0 +1,92 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { NextResponse, type NextRequest } from 'next/server';
+import { config, equal, getSession } from '../../../lib/github';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const digest = (secret: string) => createHash('sha256').update(secret).digest('hex');
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const headers = { 'Cache-Control': 'private, no-store' };
+const reply = (value: unknown, status = 200) => NextResponse.json(value, { status, headers });
+
+async function owner(request: NextRequest, csrf?: unknown) {
+  const authorization = request.headers.get('authorization');
+  if (authorization?.startsWith('Bearer ')) {
+    const token = authorization.slice(7);
+    if (!token || token.length > 4096) return null;
+    try {
+      const { clientId, clientSecret } = config();
+      const response = await fetch(`https://api.github.com/applications/${encodeURIComponent(clientId)}/token`, {
+        method: 'POST', headers: { Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json', 'User-Agent': 'Eniloop' },
+        body: JSON.stringify({ access_token: token }), signal: AbortSignal.timeout(15000), redirect: 'error', cache: 'no-store',
+      });
+      if (!response.ok) return null;
+      const result = await response.json() as { user?: { id?: unknown } };
+      const id = result.user?.id;
+      return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? String(id) : null;
+    } catch { return null; }
+  }
+  const session = await getSession(request.cookies.get('eniloo')?.value);
+  if (!session?.token || !session.userId || !session.csrf) return null;
+  if (request.method !== 'GET' && (request.headers.get('origin') !== config().origin || !equal(csrf, session.csrf))) return null;
+  return session.userId;
+}
+
+export async function GET(request: NextRequest) {
+  try {
+    const user = await owner(request);
+    if (!user) return reply({ error: 'Unauthorized' }, 401);
+    await pool.query("DELETE FROM remote_machines WHERE owner=$1 AND seen_at < now() - interval '1 day'", [user]);
+    const rows = await pool.query(`SELECT id, name, snapshot, seen_at, seen_at > now() - interval '20 seconds' AS online
+      FROM remote_machines WHERE owner=$1 ORDER BY seen_at DESC LIMIT 100`, [user]);
+    return reply({ machines: rows.rows });
+  } catch { return reply({ error: 'Unable to load remote machines.' }, 500); }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    if (Number(request.headers.get('content-length') || 0) > 1024 * 1024) return reply({ error: 'Request too large.' }, 413);
+    const raw = await request.text();
+    if (Buffer.byteLength(raw) > 1024 * 1024) return reply({ error: 'Request too large.' }, 413);
+    const body: Record<string, unknown> = JSON.parse(raw);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return reply({ error: 'Invalid request.' }, 400);
+    if (body.action === 'poll' || body.action === 'disconnect') {
+      if (typeof body.id !== 'string' || !uuid.test(body.id) || typeof body.secret !== 'string' || !/^[a-f0-9]{64}$/.test(body.secret)) return reply({ error: 'Invalid machine.' }, 400);
+      const machine = await pool.query('SELECT id, owner FROM remote_machines WHERE id=$1 AND secret_hash=$2', [body.id, digest(body.secret)]);
+      if (!machine.rowCount) return reply({ error: 'Machine not found.' }, 404);
+      if (body.action === 'disconnect') { await pool.query('DELETE FROM remote_machines WHERE id=$1 AND secret_hash=$2', [body.id, digest(body.secret)]); return reply({ ok: true }); }
+      if (!body.snapshot || typeof body.snapshot !== 'object' || Array.isArray(body.snapshot)) return reply({ error: 'Invalid snapshot.' }, 400);
+      if (body.ack !== undefined && (typeof body.ack !== 'string' || !/^\d{1,18}$/.test(body.ack))) return reply({ error: 'Invalid acknowledgment.' }, 400);
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('UPDATE remote_machines SET seen_at=now(), snapshot=$2 WHERE id=$1', [body.id, JSON.stringify(body.snapshot)]);
+        if (body.ack) await client.query('DELETE FROM remote_commands WHERE machine_id=$1 AND id <= $2', [body.id, body.ack]);
+        const commands = await client.query("SELECT id::text, payload FROM remote_commands WHERE machine_id=$1 AND created_at > now() - interval '30 seconds' ORDER BY id LIMIT 100", [body.id]);
+        await client.query('DELETE FROM remote_commands WHERE machine_id=$1 AND created_at <= now() - interval \'30 seconds\'', [body.id]);
+        const peers = await client.query("SELECT id, name, snapshot, true AS online FROM remote_machines WHERE owner=$1 AND id<>$2 AND seen_at > now() - interval '20 seconds' ORDER BY seen_at DESC LIMIT 100", [machine.rows[0].owner, body.id]);
+        await client.query('COMMIT');
+        return reply({ commands: commands.rows, machines: peers.rows });
+      } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+    }
+    const user = await owner(request, body.csrf);
+    if (!user) return reply({ error: 'Unauthorized' }, 401);
+    if (body.action === 'register') {
+      if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 200) return reply({ error: 'Invalid name.' }, 400);
+      const id = randomUUID(), secret = randomBytes(32).toString('hex');
+      await pool.query('INSERT INTO remote_machines (id, owner, secret_hash, name) VALUES ($1,$2,$3,$4)', [id, user, digest(secret), body.name.trim()]);
+      return reply({ id, secret });
+    }
+    if (body.action === 'command') {
+      if (typeof body.id !== 'string' || !uuid.test(body.id) || !body.command || typeof body.command !== 'object' || Array.isArray(body.command)) return reply({ error: 'Invalid command.' }, 400);
+      const command = body.command as Record<string, unknown>;
+      if (command.type === 'new' && ((command.session !== undefined && (typeof command.session !== 'string' || !/^[a-f0-9]{8}$/.test(command.session))) || (command.text !== undefined && (typeof command.session !== 'string' || typeof command.text !== 'string' || !command.text.trim() || command.text.trim().startsWith('/') || command.text.length > 16000)))) return reply({ error: 'Invalid command.' }, 400);
+      if (!['new', 'input', 'cancel', 'mode'].includes(String(command.type)) || (command.type !== 'new' && (typeof command.session !== 'string' || !/^[a-f0-9]{8}$/.test(command.session))) || (command.type === 'input' && (typeof command.text !== 'string' || !command.text.trim() || command.text.length > 16000)) || (['input', 'cancel'].includes(String(command.type)) && (typeof command.expected !== 'string' || !uuid.test(command.expected))) || (command.type === 'mode' && !['supervised', 'plan', 'auto'].includes(String(command.mode)))) return reply({ error: 'Invalid command.' }, 400);
+      const result = await pool.query(`INSERT INTO remote_commands (machine_id, payload)
+        SELECT id, $3 FROM remote_machines WHERE id=$1 AND owner=$2 AND seen_at > now() - interval '20 seconds' RETURNING id::text`, [body.id, user, JSON.stringify(command)]);
+      if (!result.rowCount) return reply({ error: 'Machine is offline or unavailable.' }, 404);
+      return reply({ id: result.rows[0].id });
+    }
+    return reply({ error: 'Unknown action.' }, 400);
+  } catch { return reply({ error: 'Remote control request failed.' }, 500); }
+}

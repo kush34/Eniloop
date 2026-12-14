@@ -77,7 +77,9 @@ export async function POST(request: NextRequest) {
       const submittedBy = session.user || session.userId;
       feedback = { run: source.id, notes: text, source_url: review?.url ?? 'unknown', commit: ownPull ? review!.commit : 'unknown', author: typeof author === 'string' && author.trim() ? author.trim() : review ? '' : submittedBy, submitted_by: submittedBy, review };
     }
-    const snapshot = { ...issue, ...(!workflowRequested && !sourceRequested && form.get('publish_task') === '0' && { _eniloo_no_pr: true }), ...(prompt && { _eniloo_prompt: prompt }), ...(feedback && { _eniloo_feedback: feedback }) };
+    const agentMode = form.get('agent_mode');
+    if (agentMode !== null && (typeof agentMode !== 'string' || !['auto', 'plan', 'supervised'].includes(agentMode))) return fail('failed', 'Invalid agent mode.', 400);
+    const snapshot = { ...issue, ...(!workflowRequested && agentMode && { _eniloo_agent_mode: agentMode }), ...(!workflowRequested && !sourceRequested && form.get('publish_task') === '0' && { _eniloo_no_pr: true }), ...(prompt && { _eniloo_prompt: prompt }), ...(feedback && { _eniloo_feedback: feedback }) };
     const id = await enqueueRun(session.userId, repo, snapshot, sha, requestKey, model, workflow);
     scheduleQueuedRun(id, after);
     const done = encodeURIComponent(id);

@@ -9,6 +9,7 @@ import { writeSandboxContext } from '../sandbox/sandbox-context.ts';
 import { checkout, WORKSPACE } from '../sandbox/checkout.ts';
 import { AgentHandoff, runAgent, type ChatClient, type ChatRequest } from '../agent/agent.ts';
 import { checkModels } from '../agent/check-models.ts';
+import { agentMode, commandDecision } from './agent-controls.ts';
 import { enableAutoMerge, publish } from '../github/publish.ts';
 import { runWorkflow, workspaceTree, type RunState } from '../workflows/run-workflow.ts';
 import { connectedInstallationToken } from '../github/github-app.ts';
@@ -247,6 +248,7 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
       const generated = await withinDeadline(deadline && Math.min(deadline, Date.now() + 120000), 'Planning exceeded its time budget.',
         () => generatePlan(job.issue_snapshot, inspected, sie, model));
       await event(pool, job, 'plan', generated);
+      if (job.issue_snapshot._eniloo_agent_mode && await agentMode(pool, job.run_id) === 'plan') { await event(pool, job, 'agent', generated); await finish(pool, job, 'completed'); return; }
     }
     if (!workspace && remaining() < 170000) return { phase: 'checkout' };
     if (!process.env.E2B_API_KEY) throw new Error('E2B_API_KEY is required to run the coding agent.');
@@ -264,7 +266,7 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
     if (!workspace) {
       const activeSandbox = sandbox;
       const dependencies = await withinDeadline(deadline, 'Checkout exceeded its time budget.',
-        () => checkout(activeSandbox, job.repository, job.base_sha, token, deadline));
+        () => checkout(activeSandbox, job.repository, job.base_sha, token, deadline, job.issue_snapshot._eniloo_agent_mode ? async () => await agentMode(pool, job.run_id) === 'auto' : undefined));
       environment = dependencies;
       if (typeof dependencies === 'string') await event(pool, job, 'progress', dependencies);
       const plans = await pool.query<{ message: string }>("SELECT message FROM run_events WHERE run_id=$1 AND attempt=(SELECT attempts FROM jobs WHERE id=$2) AND kind='plan' ORDER BY id DESC LIMIT 1", [job.run_id, job.id]);
@@ -287,7 +289,7 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
     const summary = workspace?.summary ?? await runAgent(
       sie, sandbox, job.issue_snapshot, message => event(pool, job, 'agent_progress', message),
       job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim(), undefined, undefined, rules,
-      deadline || workspace?.checkpoint ? { deadline: deadline ?? Infinity, checkpoint: workspace?.checkpoint, beforeCommand: beforeMutation } : undefined,
+      deadline || workspace?.checkpoint || job.issue_snapshot._eniloo_agent_mode ? { deadline: deadline ?? Infinity, checkpoint: workspace?.checkpoint, beforeCommand: beforeMutation, ...(job.issue_snapshot._eniloo_agent_mode ? { getMode: () => agentMode(pool, job.run_id), authorizeCommand: (callId: string, command: string) => commandDecision(pool, job, callId, command) } : {}) } : undefined,
       environment, message => event(pool, job, 'agent_diagnostic', message), message => event(pool, job, 'agent_trace', message)
     );
     if (deadline && !workspace?.summary && remaining() < 120000) {
@@ -296,6 +298,11 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
     }
     await beforeMutation();
     await event(pool, job, 'agent', summary);
+    if (job.issue_snapshot._eniloo_agent_mode && await agentMode(pool, job.run_id) === 'plan') {
+      const patch = await collectPatch(sandbox, WORKSPACE, job.base_sha, 30000);
+      if (patch.trim()) { await event(pool, job, 'diff', patch); await event(pool, job, 'progress', 'Changes made before plan mode are available in the execution activity; no pull request was created.'); }
+      await finish(pool, job, 'completed'); return;
+    }
     const diff = await collectPatch(sandbox, WORKSPACE, job.base_sha, 30000);
     if (!diff.trim()) {
       if (!job.issue_snapshot._eniloo_comment_url && !job.issue_snapshot._eniloo_direct_task) throw new Error('The agent produced no changes.');
@@ -375,8 +382,11 @@ export async function saveAgentHandoff(pool: Db, job: LeaseJob, continuation: Ag
   const result = await pool.query(`WITH released AS (
     UPDATE jobs SET workflow_checkpoint=$3::jsonb, lease_until=NULL, lease_token=NULL
     WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL RETURNING run_id, attempts
+  ), status AS (
+    UPDATE runs SET status=CASE WHEN EXISTS (SELECT 1 FROM agent_run_controls c WHERE c.run_id=runs.id AND c.pending_call_id IS NOT NULL AND c.decision IS NULL) THEN 'awaiting_approval' ELSE 'inspecting' END, updated_at=now()
+    FROM released WHERE runs.id=released.run_id RETURNING runs.id, runs.status
   ) INSERT INTO run_events (run_id, attempt, kind, message)
-    SELECT run_id, attempts, 'agent_progress', 'Saved progress. Waiting for the next worker.' FROM released`, [job.id, job.lease_token, checkpoint]);
+    SELECT released.run_id, released.attempts, 'agent_progress', CASE WHEN status.status='awaiting_approval' THEN 'Waiting for sandbox command approval.' ELSE 'Saved progress. Waiting for the next worker.' END FROM released JOIN status ON status.id=released.run_id`, [job.id, job.lease_token, checkpoint]);
   return !!result.rowCount;
 }
 
@@ -387,6 +397,10 @@ export async function runJob(pool: Pool, job: Job, deadline = workerDeadline(), 
     if (sandboxState.sandbox && !sandboxState.sharedSandbox) await sandboxState.sandbox.kill().catch(() => {});
   });
   try {
+    if (job.issue_snapshot._eniloo_agent_mode && !continuationFor(job)) {
+      await pool.query(`UPDATE agent_run_controls SET pending_call_id=NULL,pending_command=NULL,decision=NULL WHERE run_id=$1
+        AND EXISTS (SELECT 1 FROM jobs WHERE id=$2 AND lease_token=$3 AND lease_until > now() AND finished_at IS NULL)`, [job.run_id, job.id, job.lease_token]);
+    }
     await pool.query("UPDATE runs SET status='inspecting', updated_at=now() WHERE id=$1 AND status='queued' AND EXISTS (SELECT 1 FROM jobs WHERE id=$2 AND lease_token=$3 AND lease_until > now())", [job.run_id, job.id, job.lease_token]);
     await event(pool, job, 'progress', continuationFor(job) ? 'Continuing the same run in a new worker.' : 'Inspection started.');
     const handoff = await inspect(pool, job, sandboxState, deadline, queueBacked);

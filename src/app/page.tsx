@@ -12,7 +12,7 @@ import { TicketsView } from './tickets-view';
 import { Page, PageHeader } from '../components/ui';
 import { LoadingIndicator } from '../components/loading-indicator';
 export const dynamic = 'force-dynamic';
-const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Settings'];
+const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Machines', 'Settings'];
 export default async function Home({ searchParams }: { searchParams: Promise<{ tab?: string; workflow?: string; version?: string; repo?: string; refresh?: string; category?: string; template?: string }> }) {
   const { tab, workflow, version, repo, refresh, category, template } = await searchParams;
   const cookieStore = await cookies();

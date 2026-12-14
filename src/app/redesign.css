@@ -310,7 +310,7 @@ header .crumb-current { color: var(--text); }
 .hint-issue { color: var(--accent-text); font-weight: 400; }
 .hint-file { color: var(--info); font-weight: 400; }
 .composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: 10px var(--space-3); }
-.composer-selects { display: flex; flex: 0 1 auto; flex-wrap: nowrap; gap: var(--space-2); width: auto; max-width: 100%; min-width: 0; margin-top: 0; }
+.composer-selects { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: var(--space-2); width: auto; max-width: 100%; min-width: 0; margin-top: 0; }
 .composer-spacer { flex: 1; }
 .composer-suggest { position: absolute; left: 12px; top: calc(100% - 6px); z-index: 6; width: min(420px, calc(100% - 24px)); margin: 0; padding: 4px; list-style: none; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-2); box-shadow: var(--shadow-popover); font-size: var(--text-base); }
 .composer-suggest li { padding: 7px 10px; border-radius: var(--radius-sm); cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -381,7 +381,7 @@ button.composer-select-trigger:hover { background: var(--surface-2); }
 .composer-selects .home-model-picker { max-width: 240px; }
 .composer-selects .home-model-picker > button { width: auto; max-width: 100%; }
 .composer-bar { flex-wrap: nowrap; }
-@media (max-width: 700px) { .composer-bar { flex-wrap: wrap; } }
+@media (max-width: 700px) { .composer-bar, .composer-selects { flex-wrap: wrap; } }
 .composer-field > .issue-card { top: calc(100% - 4px); left: 16px; }
 .workflow-viewport .react-flow, .workflow-viewport { --xy-background-color: transparent; background-color: transparent; }
 .workflow-viewport { background-color: var(--bg); }

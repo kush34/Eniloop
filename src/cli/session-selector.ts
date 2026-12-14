@@ -1,6 +1,6 @@
 import { BoxRenderable, SelectRenderable, SelectRenderableEvents, TextRenderable, type CliRenderer } from '@opentui/core';
 
-export type SessionOption = { id: string; title: string; busy: boolean; activity: string };
+export type SessionOption = { id: string; title: string; busy: boolean; activity: string; displayId?: string };
 
 export function createSessionSelector(renderer: CliRenderer, sessions: SessionOption[], currentId: string, select: (id: string) => void) {
   const height = Math.max(1, Math.min(sessions.length, 7, renderer.height - 6));
@@ -8,7 +8,7 @@ export function createSessionSelector(renderer: CliRenderer, sessions: SessionOp
   panel.add(new TextRenderable(renderer, { width: '100%', height: 1, content: 'Choose a session · ↑/↓ select · Enter open · Esc cancel' }));
   const menu = new SelectRenderable(renderer, {
     width: '100%', height,
-    options: sessions.map(session => ({ name: `${session.busy ? '●' : '○'} ${session.title} · ${session.id}${session.id === currentId ? ' (current)' : ''} · ${session.activity}`, description: '', value: session.id })),
+    options: sessions.map(session => ({ name: `${session.busy ? '●' : '○'} ${session.title} · ${session.displayId ?? session.id}${session.id === currentId ? ' (current)' : ''} · ${session.activity}`, description: '', value: session.id })),
     selectedIndex: Math.max(0, sessions.findIndex(session => session.id === currentId)), showDescription: false,
     selectedBackgroundColor: '#314155', selectedTextColor: '#ffffff',
   });

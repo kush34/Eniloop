@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import pg from 'pg';
+import { NextRequest } from 'next/server';
+
+test('only the run owner can change modes or decide the exact pending command', async t => {
+  process.env.GITHUB_CLIENT_ID = 'test-client'; process.env.GITHUB_CLIENT_SECRET = 'test-secret';
+  process.env.GITHUB_APP_SLUG = 'test-app'; process.env.BASE_URL = 'http://localhost:3000';
+  process.env.CREDENTIAL_ENCRYPTION_KEY = 'a'.repeat(64);
+  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  const { putSession, deleteSession } = await import('../../../../lib/github.ts');
+  const { POST } = await import('./route.ts');
+  const owner = `owner-${randomUUID()}`, other = `other-${randomUUID()}`;
+  await putSession(owner, { expires: Date.now() + 600000, token: 'token', userId: owner, csrf: 'csrf' });
+  await putSession(other, { expires: Date.now() + 600000, token: 'token', userId: other, csrf: 'csrf' });
+  const result = await pool.query<{ id: string }>("INSERT INTO runs (request_key,requester,repository,issue_snapshot,base_sha,status) VALUES ($1,$2,'owner/repo','{}',$3,'awaiting_approval') RETURNING id::text", [randomUUID(), owner, 'a'.repeat(40)]);
+  const run = result.rows[0].id;
+  await pool.query('INSERT INTO jobs (run_id) VALUES ($1)', [run]);
+  await pool.query("INSERT INTO agent_run_controls (run_id,mode,pending_call_id,pending_command) VALUES ($1,'supervised','call-1','npm test')", [run]);
+  t.after(async () => { await pool.query('DELETE FROM run_events WHERE run_id=$1', [run]); await pool.query('DELETE FROM jobs WHERE run_id=$1', [run]); await pool.query('DELETE FROM runs WHERE id=$1', [run]); await deleteSession(owner); await deleteSession(other); await pool.end(); });
+  const post = (cookie: string, body: object, origin = 'http://localhost:3000') => POST(new NextRequest('http://localhost:3000/api/runs/agent-control', { method: 'POST', headers: { cookie: `eniloo=${cookie}`, origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf: 'csrf', run, ...body }) }));
+  assert.equal((await post(owner, { mode: 'auto' }, 'https://attacker.invalid')).status, 403);
+  assert.equal((await post(other, { mode: 'auto' })).status, 409);
+  assert.equal((await post(owner, { mode: 'auto' })).status, 200);
+  assert.equal((await pool.query('SELECT decision FROM agent_run_controls WHERE run_id=$1', [run])).rows[0].decision, null);
+  assert.equal((await post(owner, { callId: 'wrong', decision: 'approve' })).status, 409);
+  assert.equal((await post(other, { callId: 'call-1', decision: 'approve' })).status, 409);
+  assert.equal((await post(owner, { callId: 'call-1', decision: 'approve' })).status, 200);
+  assert.equal((await pool.query('SELECT status FROM runs WHERE id=$1', [run])).rows[0].status, 'queued');
+  assert.equal((await post(owner, { callId: 'call-1', decision: 'approve' })).status, 409);
+});

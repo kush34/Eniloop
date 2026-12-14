@@ -8,6 +8,7 @@ const commands = [
   { name: '/cancel', description: 'Cancel current task' },
   { name: '/model', description: 'Choose a model' },
   { name: '/mode', description: 'Change permission mode' },
+  { name: '/remote', description: 'Connect remote control' },
   { name: '/clear', description: 'Clear conversation context' },
   { name: '/help', description: 'Show help' },
   { name: '/exit', description: 'Exit Eniloop' },

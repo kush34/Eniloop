@@ -1,0 +1,94 @@
+'use client';
+
+import { useEffect, useState, type FormEvent } from 'react';
+import { Monitor, Send, Square, Terminal } from 'lucide-react';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { navigateWorkspace } from './workspace-navigation';
+import { Button } from '../components/ui';
+import { startRemoteThread } from '../lib/remote-thread-start';
+import { MachinePicker } from './machine-picker';
+import { ApprovalPrompt } from './approval-prompt';
+import { remoteApprovalCommand } from '../lib/approval-choice';
+import styles from './remote-machines.module.css';
+
+type Entry = { kind: string; role?: string; text: string };
+export type RemoteSession = { id: string; title: string; mode: string; activity: string; busy: boolean; updatedAt?: number; question?: string; questionId?: string; idleId?: string; runId?: string; confirm?: boolean; entries: Entry[] };
+export type RemoteMachine = { id: string; name: string; online: boolean; seen_at?: string; snapshot: { sessions?: RemoteSession[] } };
+
+export function useRemoteMachines(enabled: boolean) {
+  const [machines, setMachines] = useState<RemoteMachine[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true, running = false;
+    async function refresh() {
+      if (running) return;
+      running = true;
+      try {
+        const response = await fetch('/api/remote', { cache: 'no-store' });
+        if (!response.ok) throw new Error('Unable to load connected machines.');
+        const data = await response.json() as { machines: RemoteMachine[] };
+        if (alive) { setMachines(data.machines); setLoaded(true); setError(''); }
+      } catch (cause) { if (alive) setError(cause instanceof Error ? cause.message : 'Connection failed.'); }
+      finally { running = false; }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 3000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [enabled]);
+  return { machines, loaded, error };
+}
+
+async function sendCommand(csrf: string, machine: string, command: Record<string, string>) {
+  const response = await fetch('/api/remote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'command', id: machine, csrf, command }) });
+  const data = await response.json() as { error?: string };
+  if (!response.ok) throw new Error(data.error || 'Unable to send command.');
+}
+
+export function RemoteMachines({ csrf }: { csrf?: string }) {
+  const { machines, loaded, error } = useRemoteMachines(!!csrf);
+  const online = machines.filter(machine => machine.online);
+  return <section className={styles.page} aria-label="Connected machines"><div className={styles.heading}><div><span className={styles.eyebrow}>REMOTE CONTROL</span><h1>Machines</h1><p>Computers available for your threads.</p></div><span className={styles.live}><span className={styles.dot} data-active/> {online.length} connected</span></div>
+    {error && <p className="notice" role="alert">{error}</p>}
+    {!csrf ? <div className={styles.empty}><Monitor size={24}/><h2>Sign in to see your machines</h2><a href="/api/auth/login">Sign in with GitHub</a></div> : !loaded ? <p className={styles.muted}>Loading machines…</p> : !online.length ? <div className={styles.empty}><Monitor size={24}/><h2>No connected machines</h2><p>Sign in to the CLI and enable /remote on a machine to see it here.</p></div> : <div className={styles.machineList}>{online.map(machine => <article className={styles.machineRow} key={machine.id}><span className={styles.machineIcon}><Monitor size={19}/></span><div><strong>{machine.name}</strong><p>{machine.snapshot.sessions?.length ?? 0} sessions</p></div><span className={styles.machineState}><span className={styles.dot} data-active/> Connected</span></article>)}</div>}
+  </section>;
+}
+
+export function RemoteNewThread({ machines, csrf }: { machines: RemoteMachine[]; csrf: string }) {
+  const [text, setText] = useState(''), [destination, setDestination] = useState('e2b'), [error, setError] = useState(''), [pending, setPending] = useState(false);
+  const machine = machines.find(item => item.id === destination);
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!machine?.online || !text.trim() || text.trim().startsWith('/') || text.length > 16000 || pending) return;
+    const search = window.location.search;
+    setPending(true); setError('');
+    void startRemoteThread(csrf, machine.id, text).then(session => { if (window.location.search === search) navigateWorkspace(`/?tab=home&machine=${encodeURIComponent(machine.id)}&session=${session}`); }).catch(cause => setError(cause instanceof Error ? cause.message : 'Unable to start thread.')).finally(() => setPending(false));
+  }
+  return <form className="home-prompt" onSubmit={submit}><div className="composer-box"><label className="sr-only" htmlFor="remote-new-task">Task</label><textarea className={styles.newTask} id="remote-new-task" value={text} onChange={event => setText(event.target.value)} maxLength={16000} rows={4} placeholder="Describe a task"/><p className="composer-hint">{destination === 'e2b' ? 'Connect a repository to run on E2B.' : 'Uses the workspace and model selected in the machine’s CLI.'}</p><div className="composer-bar"><div className="composer-selects"><MachinePicker machines={machines} value={destination} disabled={pending} onChange={setDestination}/></div><span className="composer-spacer"/><Button type="submit" variant="primary" disabled={!machine?.online || pending || !text.trim() || text.trim().startsWith('/')}>{pending ? 'Starting…' : 'Start run'}</Button></div></div>{error && <p className="notice" role="alert">{error}</p>}</form>;
+}
+
+export function RemoteThread({ machine, sessionId, csrf, loaded }: { machine?: RemoteMachine; sessionId: string; csrf: string; loaded: boolean }) {
+  const session = machine?.snapshot.sessions?.find(item => item.id === sessionId);
+  const [text, setText] = useState(''), [error, setError] = useState(''), [pending, setPending] = useState(false);
+  async function send(command: Record<string, string>) {
+    if (!machine) return false;
+    setPending(true); setError('');
+    try { await sendCommand(csrf, machine.id, command); return true; }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to send command.'); return false; }
+    finally { setPending(false); }
+  }
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!session || session.confirm || !text.trim()) return;
+    const sentText = text;
+    void send({ type: 'input', session: session.id, text: sentText, expected: session.questionId ?? session.idleId ?? '' }).then(sent => { if (sent) setText(current => current === sentText ? '' : current); });
+  }
+  if (!machine || !session) return <div className="thread-chat"><div className={styles.empty}><Terminal size={24}/><h2>{loaded ? 'Waiting for the session' : 'Loading session…'}</h2><p>{loaded ? 'The machine may be starting the thread or may be offline.' : 'Connecting to the machine.'}</p></div></div>;
+  return <div className={`thread-chat ${styles.thread}`}><div className={styles.threadHeader}><div><h1>{session.title}</h1><p><Monitor size={14}/> {machine.name} <span>·</span> {machine.online ? session.activity : 'Offline'}</p></div><div className={styles.actions}><label><span className="sr-only">Permission mode</span><select value={session.mode} disabled={!machine.online || pending} onChange={event => void send({ type: 'mode', session: session.id, mode: event.target.value })}><option value="supervised">Supervised</option><option value="plan">Plan</option><option value="auto">Auto</option></select></label>{session.busy && <button type="button" disabled={!machine.online || pending} onClick={() => void send({ type: 'cancel', session: session.id, expected: session.runId ?? '' })}><Square size={13}/> Stop</button>}</div></div>
+    <div className={styles.messages} aria-live="polite">{session.entries.filter(entry => !(session.confirm && entry.kind === 'notice' && entry.text === session.question)).map((entry, index) => <article className={styles.message} data-role={entry.role ?? 'activity'} key={index}><span>{entry.role === 'user' ? 'YOU' : entry.role === 'assistant' ? 'ENILOOP' : 'ACTIVITY'}</span>{entry.role === 'assistant' ? <div className="run-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml>{entry.text}</Markdown></div> : <p>{entry.text}</p>}</article>)}{session.question && !session.confirm && <div className={styles.question}><strong>Input needed</strong><pre>{session.question}</pre></div>}</div>
+    {session.confirm && session.question && <ApprovalPrompt key={session.questionId ?? 'local-only'} question={`${session.question}${session.mode === 'plan' && session.question.startsWith('Run this command?') ? '\n\nPlan mode skips this command, even if you continue.' : ''}`} confirmation={!session.question.startsWith('Run this command?')} disabled={!machine.online || !session.questionId || pending} retryAfterMs={15000} onDecision={answer => { const command = remoteApprovalCommand(session, answer); return command ? send(command) : Promise.resolve(false); }}/>} 
+    <form className={styles.reply} onSubmit={submit}><label className="sr-only" htmlFor="remote-reply">{session.question ? 'Answer' : 'Message'}</label><textarea id="remote-reply" value={text} onChange={event => setText(event.target.value)} disabled={!!session.confirm} maxLength={16000} rows={2} placeholder={session.confirm ? 'Choose an option above' : session.question ? 'Reply to the question…' : 'Send a follow-up…'}/><div className={styles.composerFooter}><span>{machine.online ? `${session.mode} mode` : 'Machine offline'}</span><button type="submit" disabled={!machine.online || pending || !!session.confirm || !text.trim() || (session.busy && !session.questionId)}><Send size={16}/> Send</button></div>{error && <p className="notice" role="alert">{error}</p>}</form>
+  </div>;
+}

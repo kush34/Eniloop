@@ -21,6 +21,17 @@ export function createAgentSandbox(options: SandboxOpts) {
   return template ? E2BSandbox.create(template, opts) : E2BSandbox.create(opts);
 }
 
+/** Avoid running repository install scripts before supervised approval. */
+export async function prepareDependencies(sandbox: CommandSandbox & FileSandbox, workspace: string, budget: (timeout: number) => number, shouldInstall?: () => Promise<boolean>): Promise<string> {
+  if (shouldInstall && !await shouldInstall()) {
+    const path = `${workspace}/.git/info/exclude`;
+    const existing = await sandbox.files.read(path).catch(() => '');
+    await sandbox.files.write(path, `${existing}\nnode_modules\n`);
+    return 'Automatic dependency installation was skipped in the current agent mode. Request approval before installing dependencies.';
+  }
+  return installDependencies(sandbox, workspace, budget);
+}
+
 // Install the lockfile's dependencies so the agent starts with a working node_modules.
 // Failures are reported, not thrown: the agent can still work, and can retry npm itself.
 export async function installDependencies(
