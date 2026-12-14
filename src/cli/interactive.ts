@@ -1,8 +1,12 @@
 import { BoxRenderable, CliRenderEvents, MarkdownRenderable, RGBA, ScrollBoxRenderable, SelectRenderable, SelectRenderableEvents, SyntaxStyle, TextRenderable, createCliRenderer } from '@opentui/core';
-import type { ChatMessage, SIEClient } from '@superlinked/sie-sdk';
+import type { SIEClient } from '@superlinked/sie-sdk';
 import { runLocalAgent } from './agent.ts';
 import { PromptHistory } from './prompt-history.ts';
+import { newSession, SessionStore, type SavedSession } from './sessions.ts';
 import { createPromptInput, setPromptText } from './prompt-input.ts';
+import { createCommandMenu } from './command-menu.ts';
+import { generateSessionTitle } from './session-title.ts';
+import { createSessionSelector } from './session-selector.ts';
 
 import { modes, nextMode, type Mode } from './modes.ts';
 import { findModelChoice, modelLabel, topModels, type ModelChoice } from './models.ts';
@@ -12,10 +16,14 @@ const colors: Record<Mode, string> = { supervised: '#e5b567', auto: '#74c99a', p
 export async function interactiveSession(client: SIEClient, initialModel: string, initialMode: Mode = 'supervised') {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Interactive mode requires a terminal.');
   const renderer = await createCliRenderer({ exitOnCtrlC: true, useMouse: true });
-  const history: ChatMessage[] = [];
-  const prompts = new PromptHistory();
-  let mode = initialMode, model = initialModel, activity = 'Ready', busy = false;
-  let pending: ((answer: string) => void) | undefined;
+  type Session = SavedSession & { busy: boolean; activity: string; prompts: PromptHistory; pending?: (answer: string) => void; question?: string };
+  const store = new SessionStore();
+  const sessions: Session[] = store.load().map(item => ({ ...item, busy: false, activity: 'Ready', prompts: new PromptHistory() }));
+  const createSession = (): Session => { const session: Session = { ...newSession(), busy: false, activity: 'Ready', prompts: new PromptHistory() }; sessions.unshift(session); return session; };
+  let current = createSession();
+  let mode = initialMode, model = initialModel, selectingModel = false;
+  const persist = () => store.save(sessions.map(({ id, title, history, updatedAt }) => ({ id, title, history, updatedAt })));
+
   let selector: BoxRenderable | undefined;
   const style = SyntaxStyle.fromStyles({
     'markup.heading.1': { fg: RGBA.fromHex('#73c9e8'), bold: true },
@@ -28,7 +36,8 @@ export async function interactiveSession(client: SIEClient, initialModel: string
   const status = new TextRenderable(renderer, { width: '100%', height: 1, flexShrink: 0, marginTop: 1, content: '' });
   const input = createPromptInput(renderer, () => submitInput());
   layout.add(transcript); layout.add(status); layout.add(input); renderer.root.add(layout);
-  const updateStatus = () => { status.content = `● ${mode.toUpperCase()}  ·  ${modelLabel(model)}  ·  ${activity}  ·  Shift+Tab to switch`; status.fg = colors[mode]; };
+  const commandMenu = createCommandMenu(renderer, layout, status, input);
+  const updateStatus = () => { status.content = `● ${mode.toUpperCase()}  ·  ${modelLabel(model)}  ·  ${current.title} (${current.id}) · ${current.activity}  ·  Shift+Tab to switch mode`; status.fg = colors[mode]; };
   let id = 0;
   const say = (text: string) => {
     transcript.add(new TextRenderable(renderer, { id: `message-${id++}`, width: '100%', content: text, wrapMode: 'word' }));
@@ -67,34 +76,57 @@ export async function interactiveSession(client: SIEClient, initialModel: string
     });
     panel.add(menu); selector = panel; layout.insertBefore(panel, status); menu.focus();
   };
-  const close = () => { if (pending) { pending(''); pending = undefined; } renderer.destroy(); };
+  const switchSession = (session: Session) => {
+    current = session; say(`Switched to ${current.id} · ${current.title}.`);
+    for (const item of current.history) if ((item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string' && item.content) sayMessage(item.role, item.content);
+    if (current.pending) say(current.question ?? 'This session is waiting for input.');
+    updateStatus();
+  };
+  const openSessions = () => {
+    const { panel, menu } = createSessionSelector(renderer, sessions, current.id, id => {
+      const session = sessions.find(item => item.id === id);
+      if (session) { closeSelector(); switchSession(session); }
+    });
+    selector = panel; layout.insertBefore(panel, status); menu.focus();
+  };
+  const close = () => { if (sessions.some(session => session.busy)) { say('A session is still running. Wait for it to finish before exiting.'); return; } renderer.destroy(); };
   say('Eniloop · /help for commands'); updateStatus(); input.focus();
   renderer.keyInput.on('keypress', key => {
-    if (!selector && !pending && !busy && (key.name === 'up' || key.name === 'down')) {
+    if (commandMenu.isOpen() && (key.name === 'up' || key.name === 'down')) return;
+    if (!selector && !current.pending && !current.busy && (key.name === 'up' || key.name === 'down')) {
       const row = input.scrollY + input.visualCursor.visualRow;
       const atBoundary = key.name === 'up' ? row === 0 : row >= input.editorView.getTotalVirtualLineCount() - 1;
       if (atBoundary && !key.shift && !key.ctrl && !key.meta) {
         key.preventDefault();
-        setPromptText(input, key.name === 'up' ? prompts.previous(input.plainText) : prompts.next(input.plainText));
+        setPromptText(input, key.name === 'up' ? current.prompts.previous(input.plainText) : current.prompts.next(input.plainText));
         return;
       }
     }
     if (selector && key.name === 'escape') { key.preventDefault(); closeSelector(); return; }
-    if (key.name === 'tab' && key.shift) { key.preventDefault(); if (!busy) { mode = nextMode(mode); updateStatus(); } }
+    if (key.name === 'tab' && key.shift) { key.preventDefault(); if (!current.busy) { mode = nextMode(mode); updateStatus(); } }
     else if (key.name === 'pageup') { key.preventDefault(); transcript.scrollBy(-1, 'viewport'); }
     else if (key.name === 'pagedown') { key.preventDefault(); transcript.scrollBy(1, 'viewport'); }
   });
   function submitInput() {
+    if (commandMenu.accept()) { if (input.plainText === '/sessions') submitInput(); return; }
     const value = input.plainText;
     setPromptText(input, '');
-    if (pending) { const resolve = pending; pending = undefined; resolve(value); return; }
-    if (busy) return;
     const message = value.trim();
     if (!message) return;
-    prompts.add(message);
+    if (message === '/sessions') { openSessions(); return; }
+    if (message === '/new') { current = createSession(); persist(); say(`New session ${current.id}.`); updateStatus(); return; }
+    if (message.startsWith('/switch ')) {
+      const key = message.slice(8).trim();
+      const matches = sessions.filter(session => session.id.startsWith(key));
+      if (!key || matches.length !== 1) { say('Use /sessions, then /switch <session id>.'); return; }
+      switchSession(matches[0]); return;
+    }
+    if (current.pending) { const resolve = current.pending; current.pending = undefined; current.question = undefined; resolve(value); return; }
     if (message === '/exit' || message === '/quit') { close(); return; }
-    if (message === '/help') { say('/model  Select a model with arrow keys\n/mode [supervised|auto|plan]  Change mode\n/clear  Clear conversation\n/exit  Quit\nShift+Tab  Cycle modes · Page Up/Down or mouse wheel  Scroll'); return; }
-    if (message === '/clear') { history.length = 0; say('Conversation cleared.'); return; }
+    if (message === '/help') { say('/new  Create a session\n/sessions  Choose a session (● running)\n/switch <id>  Switch sessions\n/model  Select a model\n/mode [supervised|auto|plan]  Change mode\n/clear  Clear conversation\n/exit  Quit'); return; }
+    if (current.busy || selectingModel) { say('This session is running. Use /new or /switch to work in another session.'); return; }
+    current.prompts.add(message);
+    if (message === '/clear') { current.history.length = 0; current.updatedAt = Date.now(); persist(); say('Conversation cleared.'); return; }
     if (message === '/mode' || message.startsWith('/mode ')) {
       const selected = message.slice(5).trim();
       if (!selected) say(`Mode: ${mode}`);
@@ -104,7 +136,7 @@ export async function interactiveSession(client: SIEClient, initialModel: string
     }
     if (message === '/model' || message.startsWith('/model ')) {
       const selected = message.slice(6).trim();
-      busy = true;
+      selectingModel = true;
       void client.listModels().then(items => {
         const choices = topModels(items);
         if (!choices.length) { say('No tool-capable models are available.'); return; }
@@ -113,16 +145,29 @@ export async function interactiveSession(client: SIEClient, initialModel: string
           if (!choice) { say('Choose one of the three models using /model <number or name>.'); return; }
           model = choice.id; updateStatus(); say(`Model: ${choice.name}`);
         } else openSelector(choices);
-      }).catch(error => say(`Could not list models: ${error instanceof Error ? error.message : 'Unknown error'}`)).finally(() => { busy = false; });
+      }).catch(error => say(`Could not list models: ${error instanceof Error ? error.message : 'Unknown error'}`)).finally(() => { selectingModel = false; });
       return;
     }
     if (message.startsWith('/')) { say('Unknown command. Use /help.'); return; }
-    busy = true; sayMessage('user', message);
-    const promptUser = async (question: string) => { say(question); return new Promise<string>(resolve => { pending = resolve; }); };
-    void runLocalAgent({ client, model, prompt: message, mode, history, promptUser,
-      onState: state => { activity = ({ thinking: 'Thinking…', running: 'Running command…', waiting: 'Waiting for input', done: 'Done' })[state]; updateStatus(); },
-      onCommand: command => { if (mode !== 'supervised') say(`$ ${command}`); }
-    }).then(answer => sayMessage('assistant', answer, model)).catch(error => { activity = 'Error'; updateStatus(); say(`Error: ${error instanceof Error ? error.message : 'Agent failed.'}`); }).finally(() => { busy = false; });
+    const session = current, chosenModel = model, chosenMode = mode;
+    session.busy = true; session.activity = 'Thinking…';
+    if (session.title === 'New session') {
+      const fallback = message.replace(/\s+/g, ' ').slice(0, 60);
+      session.title = fallback;
+      void generateSessionTitle(client, message, process.env.SIE_TITLE_MODEL).then(title => {
+        if (title && session.title === fallback) { session.title = title; persist(); if (session === current) updateStatus(); }
+      }).catch(error => say(`Could not save session title: ${error instanceof Error ? error.message : 'Unknown error'}`));
+    }
+    sayMessage('user', message); updateStatus();
+    const sessionSay = (text: string) => say(session === current ? text : `[${session.id}] ${text}`);
+    const promptUser = async (question: string) => { session.question = question; sessionSay(question); return new Promise<string>(resolve => { session.pending = resolve; }); };
+    void runLocalAgent({ client, model: chosenModel, prompt: message, mode: chosenMode, history: session.history, promptUser,
+      onState: state => { session.activity = ({ thinking: 'Thinking…', running: 'Running command…', waiting: 'Waiting for input', done: 'Done' })[state]; if (session === current) updateStatus(); },
+      onCommand: command => { if (chosenMode !== 'supervised') sessionSay(`$ ${command}`); }
+    }).then(answer => {
+      session.updatedAt = Date.now(); persist();
+      if (session === current) sayMessage('assistant', answer, chosenModel); else sessionSay(`Finished: ${answer}`);
+    }).catch(error => { session.activity = 'Error'; sessionSay(`Error: ${error instanceof Error ? error.message : 'Agent failed.'}`); }).finally(() => { session.busy = false; if (session === current) updateStatus(); });
   }
   await new Promise<void>(resolve => renderer.once(CliRenderEvents.DESTROY, () => resolve()));
 }

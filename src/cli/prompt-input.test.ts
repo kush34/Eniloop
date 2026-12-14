@@ -46,3 +46,43 @@ test('recalculates the input height when the terminal width changes', async () =
     assert.equal(input.height, 2);
   } finally { await screen.dispose(); }
 });
+
+test('slash menu filters commands and supports arrow selection and escape', async () => {
+  const { BoxRenderable, TextRenderable } = await import('@opentui/core');
+  const { createCommandMenu } = await import('./command-menu.ts');
+  const screen = await createTestRenderer({ width: 60, height: 20 });
+  const layout = new BoxRenderable(screen.renderer, { width: '100%', height: '100%', flexDirection: 'column' });
+  const status = new TextRenderable(screen.renderer, { content: 'status', height: 1 });
+  let submitted = '';
+  const input = createPromptInput(screen.renderer, () => { if (!menu.accept()) submitted = input.plainText; });
+  layout.add(status); layout.add(input); screen.renderer.root.add(layout);
+  const menu = createCommandMenu(screen.renderer, layout, status, input);
+  input.focus();
+  try {
+    await screen.renderOnce();
+    await screen.mockInput.typeText('/');
+    await screen.renderOnce();
+    assert.equal(menu.isOpen(), true);
+    const firstSelection = screen.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes('/new'));
+    assert.deepEqual(firstSelection?.bg.toInts().slice(0, 3), [49, 65, 85]);
+    screen.mockInput.pressArrow('down');
+    screen.mockInput.pressEnter();
+    await screen.renderOnce();
+    assert.equal(input.plainText, '/sessions');
+    assert.equal(menu.isOpen(), false);
+    assert.equal(submitted, '');
+    screen.mockInput.pressEnter();
+    assert.equal(submitted, '/sessions');
+    setPromptText(input, '/mo');
+    await screen.renderOnce();
+    assert.equal(menu.isOpen(), true);
+    screen.mockInput.pressArrow('down');
+    screen.mockInput.pressEnter();
+    assert.equal(input.plainText, '/mode');
+    setPromptText(input, '/');
+    await screen.renderOnce();
+    screen.mockInput.pressEscape();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(menu.isOpen(), false);
+  } finally { await screen.dispose(); }
+});

@@ -4,6 +4,7 @@ import { SIEClient } from '@superlinked/sie-sdk';
 import { createInterface } from 'node:readline/promises';
 import { runLocalAgent } from './agent.ts';
 import { topModels } from './models.ts';
+import { login, logout, status } from './auth.ts';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,9 @@ const help = `Eniloop CLI
 
 Usage:
   eniloop                    Start an interactive session
+  eniloop login              Sign in with GitHub
+  eniloop status             Show the signed-in GitHub account
+  eniloop logout             Remove local sign-in credentials
   eniloop models             List models available from SIE
   eniloop ask <prompt>       Ask the configured SIE model
   eniloop agent [--mode auto|plan|supervised] <task>
@@ -19,6 +23,7 @@ Usage:
   eniloop --help             Show this help
 
 Environment:
+  GITHUB_CLIENT_ID           GitHub App client ID (for login)
   SIE_BASE_URL               SIE server URL (required)
   SIE_CODE_MODEL             Model for ask (required)
   SIE_API_KEY                SIE API key (optional)
@@ -28,6 +33,14 @@ async function main(args: string[]) {
   const [command, ...rest] = args;
   if (command === '--help' || command === '-h') {
     process.stdout.write(help);
+    return;
+  }
+  if (command && ['login', 'logout', 'status'].includes(command)) {
+    if (rest.length) throw new Error(`Usage: eniloop ${command}`);
+    nextEnv.loadEnvConfig(process.cwd(), true);
+    if (command === 'login') await login(process.env.GITHUB_CLIENT_ID);
+    else if (command === 'logout') await logout();
+    else await status();
     return;
   }
   if (command && !['models', 'ask', 'agent'].includes(command)) throw new Error(`Unknown command: ${command}. Run eniloop --help.`);
@@ -55,7 +68,7 @@ async function main(args: string[]) {
   if (!model) throw new Error('Set SIE_CODE_MODEL to a SIE generation model.');
   if (!command) {
     const bun = createRequire(import.meta.url).resolve('bun/bin/bun.exe');
-    const child = spawn(bun, [fileURLToPath(new URL('./interactive-entry.ts', import.meta.url)), model], { stdio: 'inherit' });
+    const child = spawn(bun, [...(process.env.ENILOOP_CLI_WATCH === '1' ? ['--watch'] : []), fileURLToPath(new URL('./interactive-entry.ts', import.meta.url)), model], { stdio: 'inherit' });
     const code = await new Promise<number>((resolve, reject) => { child.on('error', reject); child.on('exit', code => resolve(code ?? 1)); });
     if (code) process.exitCode = code;
     return;

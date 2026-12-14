@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { runLocalAgent } from './agent.ts';
 import type { ChatCompletionRequest, ChatMessage } from '@superlinked/sie-sdk';
 
@@ -41,7 +44,7 @@ test('conversation history carries successful turns into the next request', asyn
   const backend = client([final, final], requests);
   await runLocalAgent({ client: backend, model: 'model', prompt: 'First', mode: 'plan', history });
   await runLocalAgent({ client: backend, model: 'model', prompt: 'Follow up', mode: 'plan', history });
-  assert.deepEqual(requests[1].messages.slice(1).map(message => message.content), ['First', 'Finished.', 'Follow up']);
+  assert.deepEqual(requests[1].messages.slice(-3).map(message => message.content), ['First', 'Finished.', 'Follow up']);
 });
 
 test('reports thinking, approval, command execution, and completion states', async () => {
@@ -52,4 +55,18 @@ test('reports thinking, approval, command execution, and completion states', asy
     promptUser: async () => 'yes', execute: async () => ({ exitCode: 0, stdout: '', stderr: '' })
   });
   assert.deepEqual(states, ['thinking', 'waiting', 'running', 'thinking', 'done']);
+});
+
+
+test('loads repository and directory instructions before the user task', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'eniloop-instructions-'));
+  try {
+    await mkdir(join(root, '.git'));
+    await mkdir(join(root, 'nested'));
+    await writeFile(join(root, 'AGENTS.md'), 'Root guidance');
+    await writeFile(join(root, 'nested', 'AGENTS.md'), 'Nested guidance');
+    const requests: ChatCompletionRequest[] = [];
+    await runLocalAgent({ client: client([final], requests), model: 'model', prompt: 'Do work', cwd: join(root, 'nested') });
+    assert.match(String(requests[0].messages[1].content), /Root guidance[\s\S]*Nested guidance/);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
