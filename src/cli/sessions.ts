@@ -3,8 +3,9 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { ChatMessage } from '@superlinked/sie-sdk';
+import type { Mode } from './modes.ts';
 
-export type SavedSession = { id: string; title: string; history: ChatMessage[]; updatedAt: number };
+export type SavedSession = { id: string; title: string; history: ChatMessage[]; updatedAt: number; mode?: Mode };
 
 export class SessionStore {
   private readonly path: string;

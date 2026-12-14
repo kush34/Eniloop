@@ -5,6 +5,7 @@ const commands = [
   { name: '/new', description: 'Start a session' },
   { name: '/sessions', description: 'List sessions' },
   { name: '/switch', description: 'Switch session' },
+  { name: '/cancel', description: 'Cancel current task' },
   { name: '/model', description: 'Choose a model' },
   { name: '/mode', description: 'Change permission mode' },
   { name: '/clear', description: 'Clear conversation context' },

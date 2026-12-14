@@ -13,6 +13,7 @@ test('sessions persist separately for each working directory with private permis
     const first = new SessionStore('/project-one'), second = new SessionStore('/project-two');
     const session = newSession();
     session.title = 'First';
+    session.mode = 'auto';
     session.history.push({ role: 'user', content: 'hello' });
     first.save([session]);
     assert.deepEqual(first.load(), [session]);

@@ -74,10 +74,10 @@ async function main(args: string[]) {
     return;
   }
   if (command === 'agent') {
-    const promptUser = async (question: string) => {
+    const promptUser = async (question: string, kind?: 'text' | 'confirm') => {
       if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('Interactive input is unavailable.');
       const reader = createInterface({ input: process.stdin, output: process.stderr });
-      try { return await reader.question(`${question}\n> `); }
+      try { const answer = await reader.question(`${question}${kind === 'confirm' ? ' [Y/n]' : ''}\n> `); return kind === 'confirm' && !answer.trim() ? 'yes' : answer; }
       finally { reader.close(); }
     };
     const answer = await runLocalAgent({ client: sie, model, prompt, mode, promptUser, onCommand: command => { process.stderr.write(`$ ${command}\n`); } });
