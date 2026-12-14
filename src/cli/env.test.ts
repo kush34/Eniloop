@@ -23,7 +23,8 @@ test('CLI loads local environment configuration', async t => {
   t.after(async () => { server.close(); await rm(dir, { recursive: true, force: true }); });
   const { port } = server.address() as AddressInfo;
   await writeFile(join(dir, '.env.local'), `SIE_BASE_URL=http://127.0.0.1:${port}\nSIE_CODE_MODEL=local-model\n`);
-  const env = { ...process.env };
+  // An isolated config directory keeps this signed out.
+  const env: NodeJS.ProcessEnv = { ...process.env, XDG_CONFIG_HOME: dir };
   delete env.SIE_BASE_URL; delete env.SIE_CODE_MODEL; delete env.SIE_API_KEY;
   const result = await promisify(execFile)(process.execPath, [resolve('src/cli/index.mjs'), 'ask', 'hello'], { cwd: dir, env });
   assert.equal(result.stdout, 'Ready\n');

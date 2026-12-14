@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BoxRenderable, CliRenderEvents, MarkdownRenderable, RGBA, ScrollBoxRenderable, SelectRenderable, SelectRenderableEvents, SyntaxStyle, TextRenderable, createCliRenderer } from '@opentui/core';
-import type { SIEClient } from '@superlinked/sie-sdk';
+import type { ModelClient } from './model-client.ts';
 import { AgentCancelledError, runLocalAgent } from './agent.ts';
 import { PromptHistory } from './prompt-history.ts';
 import { newSession, SessionStore, type SavedSession } from './sessions.ts';
@@ -23,7 +23,7 @@ import { findModelChoice, modelLabel, topModels, type ModelChoice } from './mode
 const colors: Record<Mode, string> = { supervised: '#e5b567', auto: '#74c99a', plan: '#73c9e8' };
 
 /** Interactive OpenTUI session. The input and status stay outside the scrollable transcript. */
-export async function interactiveSession(client: SIEClient, initialModel: string, initialMode: Mode = 'supervised') {
+export async function interactiveSession(client: ModelClient, initialModel: string, initialMode: Mode = 'supervised') {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Interactive mode requires a terminal.');
   const renderer = await createCliRenderer({ exitOnCtrlC: true, useMouse: true });
   type Session = SavedSession & { idleId: string; mode: Mode; entries: TranscriptEntry[]; busy: boolean; activity: string; prompts: PromptHistory; pending?: (answer: string) => void; question?: string; questionId?: string; runId?: string; confirm?: ConfirmChoice; controller?: AbortController };

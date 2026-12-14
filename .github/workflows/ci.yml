@@ -59,8 +59,8 @@ jobs:
         env:
           DATABASE_URL: postgresql://eniloo:eniloo@127.0.0.1:5432/eniloo
         run: |
-          node --experimental-strip-types --test src/cli/settings.test.ts src/cli/remote.test.ts src/cli/remote-snapshot.test.ts src/cli/remote-commands.test.ts src/cli/update.test.ts src/cli/cli.test.mjs
-          ./node_modules/.bin/bun test src/app/remote-approval.test.tsx src/app/api/remote/route.test.ts src/app/api/runs/agent-control/route.test.ts src/cli/session-selector.test.ts
+          node --experimental-strip-types --test src/cli/settings.test.ts src/cli/remote.test.ts src/cli/remote-snapshot.test.ts src/cli/remote-commands.test.ts src/cli/update.test.ts src/cli/model-client.test.ts src/cli/env.test.ts src/cli/cli.test.mjs
+          ./node_modules/.bin/bun test src/app/remote-approval.test.tsx src/app/api/remote/route.test.ts src/app/api/cli/model/route.test.ts src/app/api/runs/agent-control/route.test.ts src/cli/session-selector.test.ts
       - name: CLI package smoke test
         run: ./scripts/smoke-cli.sh
       - name: Worker tests

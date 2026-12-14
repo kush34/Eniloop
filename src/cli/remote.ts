@@ -1,7 +1,8 @@
 import { hostname } from 'node:os';
 import { credentialsForRemote } from './auth.ts';
 import type { RemoteCommand } from './remote-commands.ts';
-import { loadSettings, validRemoteUrl } from './settings.ts';
+import { appUrl } from './model-client.ts';
+import { validRemoteUrl } from './settings.ts';
 import type { TranscriptEntry } from './session-transcript.ts';
 import type { Mode } from './modes.ts';
 
@@ -10,8 +11,7 @@ export type RemoteMachine = { id: string; name: string; online: boolean; snapsho
 type Machine = RemoteMachine;
 
 function server() {
-  const value = loadSettings().remoteUrl ?? process.env.ENILOOP_URL?.trim() ?? process.env.BASE_URL?.trim();
-  if (!value) throw new Error('Set ENILOOP_URL or save the app URL with eniloop settings set remote-url <url>.');
+  const value = appUrl();
   if (!validRemoteUrl(value)) throw new Error('The remote URL must be an HTTPS origin or localhost HTTP origin.');
   return `${value}/api/remote`;
 }

@@ -4,12 +4,13 @@ Interactive coding agent for your terminal, powered by [Superlinked SIE](https:/
 
 ```bash
 npm install -g eniloop --allow-scripts=bun
-export SIE_BASE_URL=https://your-sie-server
-export SIE_CODE_MODEL=your-generation-model
+eniloop login
 eniloop
 ```
 
-Requires Node 22 or newer. `--allow-scripts=bun` lets the bundled Bun runtime finish installing; npm 12 blocks install scripts by default. `SIE_API_KEY` is optional, and `GITHUB_CLIENT_ID` is needed for `eniloop login`. These can also go in a `.env` file in the directory you run `eniloop` from.
+Requires Node 22 or newer. `--allow-scripts=bun` lets the bundled Bun runtime finish installing; npm 12 blocks install scripts by default. Sign in with the GitHub account you use on [eniloop.vercel.app](https://eniloop.vercel.app), after connecting a repository there. The app makes the model calls for you, so there are no server settings or keys to set up. If you host your own copy of the app, sign in with `eniloop login <app-url>` instead.
+
+To use your own SIE server instead, set `SIE_BASE_URL` (plus `SIE_CODE_MODEL` and, when needed, `SIE_API_KEY`). A `SIE_BASE_URL` set in your shell overrides your sign-in. When you're signed out, these can also go in a `.env` file in the directory you run `eniloop` from.
 
 To update, run `eniloop update`, or `/update` inside a session, which installs the latest version and restarts where you were. A machine connected with `/remote` can also be updated from the web app's Machines page. Self-update works with a global npm install; `eniloop --version` shows what you have.
 

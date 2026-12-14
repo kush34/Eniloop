@@ -7,16 +7,18 @@ import { startRemote } from './remote.ts';
 
 test('machine relay registers, applies queued commands, and disconnects', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'eniloop-remote-'));
-  const oldConfig = process.env.XDG_CONFIG_HOME, oldUrl = process.env.ENILOOP_URL, oldFetch = globalThis.fetch;
-  process.env.XDG_CONFIG_HOME = dir; process.env.ENILOOP_URL = 'https://example.com';
+  const oldConfig = process.env.XDG_CONFIG_HOME, oldFetch = globalThis.fetch;
+  process.env.XDG_CONFIG_HOME = dir;
   await mkdir(join(dir, 'eniloop'));
   await writeFile(join(dir, 'eniloop', 'auth.json'), JSON.stringify({ clientId: 'client', accessToken: 'token', login: 'user', id: 1 }));
-  t.after(async () => { globalThis.fetch = oldFetch; if (oldConfig === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = oldConfig; if (oldUrl === undefined) delete process.env.ENILOOP_URL; else process.env.ENILOOP_URL = oldUrl; await rm(dir, { recursive: true, force: true }); });
+  await writeFile(join(dir, 'eniloop', 'settings.json'), JSON.stringify({ remoteUrl: 'https://example.com' }));
+  t.after(async () => { globalThis.fetch = oldFetch; if (oldConfig === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = oldConfig; await rm(dir, { recursive: true, force: true }); });
   let disconnected = false;
   let received: (value: unknown) => void = () => {};
   const handled = new Promise(resolve => { received = resolve; });
   globalThis.fetch = async (url, init) => {
     if (String(url) === 'https://api.github.com/user') return Response.json({ login: 'user', id: 1 });
+    assert.equal(String(url), 'https://example.com/api/remote');
     const body = JSON.parse(String(init?.body)) as { action: string; snapshot?: unknown };
     if (body.action === 'register') return Response.json({ id: 'machine', secret: 'secret' });
     if (body.action === 'poll') { assert.deepEqual(body.snapshot, { sessions: [] }); return Response.json({ machines: [{ id: 'peer', name: 'Laptop', online: true, snapshot: { sessions: [] } }], commands: [{ id: '1', payload: { type: 'new' } }] }); }

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -33,7 +34,7 @@ async function save(credentials: Credentials) {
   } finally { await rm(temporary, { force: true }); }
 }
 export async function login(clientId: string | undefined) {
-  if (!clientId?.trim()) throw new Error('Set GITHUB_CLIENT_ID to the GitHub App client ID used by the web app.');
+  if (!clientId?.trim()) throw new Error('Run eniloop login <app-url> with the address of your Eniloop web app.');
   clientId = clientId.trim();
   const device = await post('login/device/code', { client_id: clientId });
   if (typeof device.device_code !== 'string' || typeof device.user_code !== 'string' || typeof device.verification_uri !== 'string' || typeof device.expires_in !== 'number' || typeof device.interval !== 'number') throw new Error('Unable to start GitHub device authorization. Enable device flow in the GitHub App settings.');
@@ -55,7 +56,9 @@ export async function login(clientId: string | undefined) {
   }
   throw new Error('GitHub authorization expired. Run eniloop login again.');
 }
-export async function credentialsForRemote() {
+export const signedIn = () => existsSync(credentialsPath());
+
+async function refreshed() {
   let credentials: Credentials;
   try { credentials = JSON.parse(await readFile(credentialsPath(), 'utf8')) as Credentials; }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('Not signed in. Run eniloop login.', { cause: error }); throw error; }
@@ -65,6 +68,15 @@ export async function credentialsForRemote() {
     credentials = { ...credentials, accessToken: result.access_token, refreshToken: result.refresh_token, expiresAt: Date.now() + result.expires_in * 1000 };
     await save(credentials);
   }
+  return credentials;
+}
+let pending: ReturnType<typeof refreshed> | undefined;
+/** Stored credentials with a usable token. Calls share one refresh, because GitHub replaces the refresh token each time. */
+export function currentCredentials() {
+  return pending ??= refreshed().finally(() => { pending = undefined; });
+}
+export async function credentialsForRemote() {
+  const credentials = await currentCredentials();
   const profile = await user(credentials.accessToken);
   if (profile.id !== credentials.id) throw new Error('GitHub account changed. Run eniloop login again.');
   return credentials;
