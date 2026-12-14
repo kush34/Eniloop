@@ -47,6 +47,10 @@ test('remote relay isolates owners and acknowledges commands', async t => {
   const newTask = { type: 'new', session: 'abcd1234', text: 'Inspect this project' };
   const newQueued = await (await post({ action: 'command', id, command: newTask }, 'owner')).json() as { id: string };
   assert.deepEqual((await (await poll()).json()).commands, [{ id: newQueued.id, payload: newTask }]);
+  for (const extra of [{ version: '9.9.9' }, { session: 'abcd1234' }]) assert.equal((await post({ action: 'command', id, command: { type: 'update', ...extra } }, 'owner')).status, 400);
+  assert.equal((await post({ action: 'command', id, command: { type: 'update' } }, 'other')).status, 404);
+  const updateQueued = await (await post({ action: 'command', id, command: { type: 'update' } }, 'owner')).json() as { id: string };
+  assert.deepEqual((await (await poll({ ack: newQueued.id })).json()).commands, [{ id: updateQueued.id, payload: { type: 'update' } }]);
   assert.equal((await post({ action: 'disconnect', id, secret })).status, 200);
   assert.equal((await poll()).status, 404);
   await post({ action: 'disconnect', id: peer.id, secret: peer.secret });

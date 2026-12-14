@@ -7,9 +7,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+// Never read the developer's real sign-in or settings.
+const emptyConfig = join(tmpdir(), `eniloop-cli-none-${process.pid}`);
+
 function cli(args, env = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['src/cli/index.mjs', ...args], { env: { ...process.env, SIE_BASE_URL: '', SIE_CODE_MODEL: '', SIE_API_KEY: '', ...env } });
+    const child = spawn(process.execPath, ['src/cli/index.mjs', ...args], { env: { ...process.env, XDG_CONFIG_HOME: emptyConfig, SIE_BASE_URL: '', SIE_CODE_MODEL: '', SIE_API_KEY: '', ...env } });
     let stdout = '', stderr = '';
     child.stdout.on('data', chunk => { stdout += chunk; });
     child.stderr.on('data', chunk => { stderr += chunk; });

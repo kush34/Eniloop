@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { NextResponse, type NextRequest } from 'next/server';
-import { config, equal, getSession } from '../../../lib/github';
+import { bearerUser, config, equal, getSession } from '../../../lib/github';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const digest = (secret: string) => createHash('sha256').update(secret).digest('hex');
@@ -11,21 +11,7 @@ const reply = (value: unknown, status = 200) => NextResponse.json(value, { statu
 
 async function owner(request: NextRequest, csrf?: unknown) {
   const authorization = request.headers.get('authorization');
-  if (authorization?.startsWith('Bearer ')) {
-    const token = authorization.slice(7);
-    if (!token || token.length > 4096) return null;
-    try {
-      const { clientId, clientSecret } = config();
-      const response = await fetch(`https://api.github.com/applications/${encodeURIComponent(clientId)}/token`, {
-        method: 'POST', headers: { Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json', 'User-Agent': 'Eniloop' },
-        body: JSON.stringify({ access_token: token }), signal: AbortSignal.timeout(15000), redirect: 'error', cache: 'no-store',
-      });
-      if (!response.ok) return null;
-      const result = await response.json() as { user?: { id?: unknown } };
-      const id = result.user?.id;
-      return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? String(id) : null;
-    } catch { return null; }
-  }
+  if (authorization?.startsWith('Bearer ')) return bearerUser(authorization);
   const session = await getSession(request.cookies.get('eniloo')?.value);
   if (!session?.token || !session.userId || !session.csrf) return null;
   if (request.method !== 'GET' && (request.headers.get('origin') !== config().origin || !equal(csrf, session.csrf))) return null;
@@ -81,7 +67,7 @@ export async function POST(request: NextRequest) {
       if (typeof body.id !== 'string' || !uuid.test(body.id) || !body.command || typeof body.command !== 'object' || Array.isArray(body.command)) return reply({ error: 'Invalid command.' }, 400);
       const command = body.command as Record<string, unknown>;
       if (command.type === 'new' && ((command.session !== undefined && (typeof command.session !== 'string' || !/^[a-f0-9]{8}$/.test(command.session))) || (command.text !== undefined && (typeof command.session !== 'string' || typeof command.text !== 'string' || !command.text.trim() || command.text.trim().startsWith('/') || command.text.length > 16000)))) return reply({ error: 'Invalid command.' }, 400);
-      if (!['new', 'input', 'cancel', 'mode'].includes(String(command.type)) || (command.type !== 'new' && (typeof command.session !== 'string' || !/^[a-f0-9]{8}$/.test(command.session))) || (command.type === 'input' && (typeof command.text !== 'string' || !command.text.trim() || command.text.length > 16000)) || (['input', 'cancel'].includes(String(command.type)) && (typeof command.expected !== 'string' || !uuid.test(command.expected))) || (command.type === 'mode' && !['supervised', 'plan', 'auto'].includes(String(command.mode)))) return reply({ error: 'Invalid command.' }, 400);
+      if (!['new', 'input', 'cancel', 'mode', 'update'].includes(String(command.type)) || (command.type === 'update' && Object.keys(command).length !== 1) || (!['new', 'update'].includes(String(command.type)) && (typeof command.session !== 'string' || !/^[a-f0-9]{8}$/.test(command.session))) || (command.type === 'input' && (typeof command.text !== 'string' || !command.text.trim() || command.text.length > 16000)) || (['input', 'cancel'].includes(String(command.type)) && (typeof command.expected !== 'string' || !uuid.test(command.expected))) || (command.type === 'mode' && !['supervised', 'plan', 'auto'].includes(String(command.mode)))) return reply({ error: 'Invalid command.' }, 400);
       const result = await pool.query(`INSERT INTO remote_commands (machine_id, payload)
         SELECT id, $3 FROM remote_machines WHERE id=$1 AND owner=$2 AND seen_at > now() - interval '20 seconds' RETURNING id::text`, [body.id, user, JSON.stringify(command)]);
       if (!result.rowCount) return reply({ error: 'Machine is offline or unavailable.' }, 404);

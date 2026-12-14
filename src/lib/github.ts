@@ -13,6 +13,22 @@ export function equal(a: unknown, b: unknown) {
   const x = Buffer.from(a), y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 }
+/** The GitHub user behind a CLI token that was issued to this app, or null. */
+export async function bearerUser(authorization: string | null): Promise<string | null> {
+  const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : '';
+  if (!token || token.length > 4096) return null;
+  try {
+    const { clientId, clientSecret } = config();
+    const response = await fetch(`https://api.github.com/applications/${encodeURIComponent(clientId)}/token`, {
+      method: 'POST', headers: { Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json', 'User-Agent': 'Eniloop' },
+      body: JSON.stringify({ access_token: token }), signal: AbortSignal.timeout(15000), redirect: 'error', cache: 'no-store',
+    });
+    if (!response.ok) return null;
+    const result = await response.json() as { user?: { id?: unknown } };
+    const id = result.user?.id;
+    return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? String(id) : null;
+  } catch { return null; }
+}
 export async function getSession(id: string | undefined): Promise<Session | null> {
   if (!id) return null;
   const result = await pool.query('SELECT data FROM auth_sessions WHERE id = $1 AND expires_at > now()', [sessionKey(id)]);

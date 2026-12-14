@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import nextEnv from '@next/env';
-import { SIEClient } from '@superlinked/sie-sdk';
 import { createInterface } from 'node:readline/promises';
 import { runLocalAgent } from './agent.ts';
 import { remoteCommand } from './remote.ts';
@@ -8,6 +7,8 @@ import { loadSettings, saveSettings, validRemoteUrl } from './settings.ts';
 import { modes, type Mode } from './modes.ts';
 import { topModels } from './models.ts';
 import { login, logout, status } from './auth.ts';
+import { appClientId, appUrl, createModelClient, DEFAULT_APP_URL, modelSource } from './model-client.ts';
+import { assertCanUpdate, availableUpdate, cliVersion, installLatest, RESTART_FOR_UPDATE, shellEnv } from './update.ts';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -17,25 +18,40 @@ const help = `Eniloop CLI
 Usage:
   eniloop                    Start an interactive session
   eniloop remote <command>   Control online CLI instances
-  eniloop login              Sign in with GitHub
+  eniloop update             Install the latest version
+  eniloop --version          Show the installed version
+  eniloop login [app-url]    Sign in with GitHub to your Eniloop web app
   eniloop status             Show the signed-in GitHub account
   eniloop logout             Remove local sign-in credentials
   eniloop settings           Show saved CLI defaults
   eniloop settings set <mode|model|remote-url> <value>  Save a default
   eniloop settings reset     Clear saved defaults
-  eniloop models             List models available from SIE
-  eniloop ask <prompt>       Ask the configured SIE model
+  eniloop models             List available models
+  eniloop ask <prompt>       Ask a model
   eniloop agent [--mode auto|plan|supervised] <task>
                              Run a local coding agent (initial default: supervised)
   eniloop --help             Show this help
 
-Environment:
-  ENILOOP_URL                Eniloop web app origin (for remote control)
-  GITHUB_CLIENT_ID           GitHub App client ID (for login)
-  SIE_BASE_URL               SIE server URL (required)
-  SIE_CODE_MODEL             Model for ask (required)
-  SIE_API_KEY                SIE API key (optional)
+Signed in, the CLI uses your web app's models and needs no other setup.
+
+Environment (optional):
+  ENILOOP_URL                Web app origin when none is saved (default: ${DEFAULT_APP_URL})
+  SIE_BASE_URL               Connect to a SIE server directly, without the web app
+  SIE_CODE_MODEL             Default model
+  SIE_API_KEY                SIE API key for a direct connection
 `;
+
+const exitCode = (child: ReturnType<typeof spawn>) => new Promise<number>((resolve, reject) => { child.on('error', reject); child.on('exit', code => resolve(code ?? 1)); });
+
+/** The UI has closed: install, then start again. A failed install restarts the current version and reports why. */
+async function updateAndRestart() {
+  process.stdout.write('Updating Eniloop…\n');
+  let failure = '';
+  try { await installLatest(); }
+  catch (error) { failure = `${error instanceof Error ? error.message : 'Update failed.'} Run eniloop update to see why.`; }
+  // A fresh launcher, so the new files are the ones that run.
+  return exitCode(spawn(process.execPath, [fileURLToPath(import.meta.url)], { stdio: 'inherit', env: { ...shellEnv, ENILOOP_RESUME: '1', ENILOOP_UPDATE_ERROR: failure } }));
+}
 
 async function main(args: string[]) {
   const [command, ...rest] = args;
@@ -43,10 +59,31 @@ async function main(args: string[]) {
     process.stdout.write(help);
     return;
   }
+  if (command === '--version' || command === '-v') {
+    process.stdout.write(`${cliVersion ?? 'dev (source checkout)'}\n`);
+    return;
+  }
+  if (command === 'update') {
+    if (rest.length) throw new Error('Usage: eniloop update');
+    await assertCanUpdate();
+    const latest = await availableUpdate();
+    if (!latest) { process.stdout.write(`Eniloop ${cliVersion} is up to date.\n`); return; }
+    await installLatest();
+    process.stdout.write(`Updated Eniloop to ${latest}. Running sessions use it after they restart; /update does that from inside one.\n`);
+    return;
+  }
   if (command && ['login', 'logout', 'status'].includes(command)) {
-    if (rest.length) throw new Error(`Usage: eniloop ${command}`);
+    if (rest.length > (command === 'login' ? 1 : 0)) throw new Error(command === 'login' ? 'Usage: eniloop login [app-url]' : `Usage: eniloop ${command}`);
     nextEnv.loadEnvConfig(process.cwd(), true);
-    if (command === 'login') await login(process.env.GITHUB_CLIENT_ID);
+    if (command === 'login') {
+      const given = rest[0]?.replace(/\/+$/, '');
+      const url = given ?? appUrl();
+      if (!validRemoteUrl(url)) throw new Error('Use an HTTPS origin, such as https://eniloop.example.com, or a localhost HTTP origin.');
+      const clientId = await appClientId(url) ?? process.env.GITHUB_CLIENT_ID;
+      if (!clientId) throw new Error(`Could not sign in through ${url}. The app is unreachable or does not support CLI sign-in yet.`);
+      await login(clientId);
+      if (given) saveSettings({ ...loadSettings(), remoteUrl: given });
+    }
     else if (command === 'logout') await logout();
     else await status();
     return;
@@ -82,21 +119,22 @@ async function main(args: string[]) {
   if (command === 'agent' && !prompt) throw new Error('Usage: eniloop agent [--mode auto|plan|supervised] <task>');
   if (command === 'ask' && !prompt) throw new Error('Usage: eniloop ask <prompt>');
   nextEnv.loadEnvConfig(process.cwd(), true);
-  const base = process.env.SIE_BASE_URL?.trim();
-  if (!base) throw new Error('Set SIE_BASE_URL to your SIE server.');
-  const model = settings.model ?? process.env.SIE_CODE_MODEL?.trim();
-  if (command !== 'models' && !model) throw new Error('Set SIE_CODE_MODEL to a SIE generation model or save a model with eniloop settings set model <model>.');
-  const sie = new SIEClient(base, { apiKey: process.env.SIE_API_KEY, timeoutMs: 60000, waitForCapacity: false });
+  const source = modelSource();
+  const client = createModelClient(source);
   if (command === 'models') {
-    const models = await sie.listModels();
-    for (const item of topModels(models)) process.stdout.write(`${item.name}\n`);
+    for (const item of topModels(await client.listModels())) process.stdout.write(`${item.name}\n`);
     return;
   }
-  if (!model) throw new Error('Set SIE_CODE_MODEL to a SIE generation model or save a model with eniloop settings set model <model>.');
+  // Through the web app, a project .env does not pick the model: the app may not serve it.
+  const model = settings.model ?? ((source.kind === 'app' ? shellEnv : process.env).SIE_CODE_MODEL?.trim() || await client.defaultModel?.());
+  if (!model) throw new Error(source.kind === 'app'
+    ? 'Your Eniloop app has no model that can run this right now. Try again shortly, or pick one with eniloop settings set model <model>.'
+    : 'Set SIE_CODE_MODEL to a generation model or save one with eniloop settings set model <model>.');
   if (!command) {
     const bun = createRequire(import.meta.url).resolve('bun/bin/bun.exe');
-    const child = spawn(bun, [...(process.env.ENILOOP_CLI_WATCH === '1' ? ['--watch'] : []), fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './interactive-entry.ts' : './interactive-entry.js', import.meta.url)), model], { stdio: 'inherit' });
-    const code = await new Promise<number>((resolve, reject) => { child.on('error', reject); child.on('exit', code => resolve(code ?? 1)); });
+    const child = spawn(bun, [...(process.env.ENILOOP_CLI_WATCH === '1' ? ['--watch'] : []), fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './interactive-entry.ts' : './interactive-entry.js', import.meta.url)), model], { stdio: 'inherit', env: { ...process.env, ENILOOP_SHELL_ENV: JSON.stringify(shellEnv) } });
+    let code = await exitCode(child);
+    if (code === RESTART_FOR_UPDATE) code = await updateAndRestart();
     if (code) process.exitCode = code;
     return;
   }
@@ -107,13 +145,13 @@ async function main(args: string[]) {
       try { const answer = await reader.question(`${question}${kind === 'confirm' ? ' [Y/n]' : ''}\n> `); return kind === 'confirm' && !answer.trim() ? 'yes' : answer; }
       finally { reader.close(); }
     };
-    const answer = await runLocalAgent({ client: sie, model, prompt, mode, promptUser, onCommand: command => { process.stderr.write(`$ ${command}\n`); } });
+    const answer = await runLocalAgent({ client, model, prompt, mode, promptUser, onCommand: command => { process.stderr.write(`$ ${command}\n`); } });
     process.stdout.write(`${answer}\n`);
     return;
   }
-  const reply = await sie.chatCompletions({ model, messages: [{ role: 'user', content: prompt }] });
+  const reply = await client.chatCompletions({ model, messages: [{ role: 'user', content: prompt }] });
   const answer = reply.choices?.[0]?.message?.content;
-  if (typeof answer !== 'string' || !answer) throw new Error('SIE returned an empty response.');
+  if (typeof answer !== 'string' || !answer) throw new Error('The model returned an empty response.');
   process.stdout.write(`${answer}\n`);
 }
 

@@ -38,7 +38,22 @@ eniloop
 
 `--allow-scripts=bun` lets the bundled Bun runtime finish installing; npm 12 blocks install scripts by default, and the interactive screen needs it.
 
-From the repository, configure `SIE_BASE_URL`, `SIE_CODE_MODEL` and, when needed, `SIE_API_KEY`, then run:
+Update a global install with `eniloop update`, or enter `/update` in an interactive session to install the latest version, restart and return to that session. When a machine is connected with `/remote` and a newer version is available, its row on the web app's **Machines** page offers **Update**, which does the same. You can update once no session is running, and a failed install restarts the current version and reports the error. The restarted CLI registers as a new machine, so links to its earlier remote threads show it as offline. Source checkouts update with `git pull`.
+
+Sign in once, then start the CLI:
+
+```bash
+eniloop login
+eniloop
+```
+
+The CLI uses [eniloop.vercel.app](https://eniloop.vercel.app) by default. For another deployment, or for local development, sign in with `eniloop login <app-url>`, which saves the address.
+
+A signed-in CLI works as a client of the web app: the app makes the model calls with its own SIE server and key, so the CLI needs no `SIE_*` variables. This requires a repository connected in the web app. Your files and commands stay on your machine, while the conversation, including file contents and command output the agent reads, is sent through the app to the model.
+
+To call a SIE server directly instead, set `SIE_BASE_URL`, `SIE_CODE_MODEL` and, when needed, `SIE_API_KEY`. A `SIE_BASE_URL` set in your shell overrides your sign-in. One in a project `.env` file is used only when you're signed out.
+
+From a source checkout, run:
 
 ```bash
 npm run cli --              # Interactive session
@@ -51,13 +66,13 @@ npm run cli -- ask "Explain this project"
 npm run cli -- agent --mode supervised "Inspect this project and suggest a fix"
 ```
 
-CLI sign-in uses the same GitHub App as the web app. Set `GITHUB_CLIENT_ID` to that app’s client ID and enable Device Flow in its GitHub App settings. Login displays a code to enter at GitHub; credentials are stored in the user’s configuration directory. Sign in with the same GitHub account used on the web. CLI sign-in identifies the account for remote control.
+CLI sign-in uses the same GitHub App as the web app, so enable Device Flow in its GitHub App settings. `login` reads the client ID from the app, falling back to `GITHUB_CLIENT_ID`. Login displays a code to enter at GitHub; credentials are stored in the user’s configuration directory. Sign in with the same GitHub account used on the web. CLI sign-in identifies the account for model access and remote control.
 
 For new E2B agent runs, choose **Agent**, **Plan**, or **Supervised** in the composer or on the active thread. Press Shift+Tab while focused in either view to cycle modes. Agent runs sandbox commands automatically; Plan produces a plan without executing agent shell commands or publishing changes; Supervised asks for approval before each agent-requested sandbox command and skips automatic dependency installation. Changing mode does not approve a pending command. A supervised run keeps its sandbox for up to 30 minutes while waiting. Existing runs keep their original behavior. For an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-agent-modes.sql`.
 
 The CLI saves your selected `/mode` and `/model` as defaults for future sessions and CLI invocations. Use `eniloop settings` to inspect them, `eniloop settings set mode plan` or `eniloop settings set model <model>` to change them, and `eniloop settings reset` to clear them. Settings are stored in `$XDG_CONFIG_HOME/eniloop/settings.json` (or `~/.config/eniloop/settings.json`). A saved model takes precedence over `SIE_CODE_MODEL`; `agent --mode` overrides the saved mode for that invocation. Existing sessions retain their own modes.
 
-To control a machine remotely, configure `ENILOOP_URL` or run `eniloop settings set remote-url <https-origin>` with the origin of your Eniloop web app (localhost HTTP is also supported), sign in with `eniloop login`, and enter `/remote` in an interactive CLI. That CLI must stay open while it is controlled. Use `/remote` again to disconnect. The saved URL takes precedence over `ENILOOP_URL`, followed by `BASE_URL`. Remote mode stays enabled across CLI restarts until you enter `/remote` again. On the web, Machines lists connected computers; choose a machine on Home to start a thread, and open its sessions from the Home thread list. In the CLI, `/sessions` includes sessions on other connected machines. From another signed-in CLI configured with the same app URL, use `eniloop remote machines` to list machines and sessions, then `eniloop remote new <machine-id>`, `eniloop remote send <machine-id> <session-id> <text>`, `eniloop remote cancel <machine-id> <session-id>`, or `eniloop remote mode <machine-id> <session-id> <supervised|plan|auto>`. Send `yes` or `no` when a supervised command requests approval. New sessions appear in the thread list after the next refresh.
+To control a machine remotely, sign in with `eniloop login` and enter `/remote` in an interactive CLI. That CLI must stay open while it is controlled. Use `/remote` again to disconnect. The web app address is the saved one, then `ENILOOP_URL` from your shell, then `https://eniloop.vercel.app`. Remote mode stays enabled across CLI restarts until you enter `/remote` again. On the web, Machines lists connected computers; choose a machine on Home to start a thread, and open its sessions from the Home thread list. In the CLI, `/sessions` includes sessions on other connected machines. From another signed-in CLI configured with the same app URL, use `eniloop remote machines` to list machines and sessions, then `eniloop remote new <machine-id>`, `eniloop remote send <machine-id> <session-id> <text>`, `eniloop remote cancel <machine-id> <session-id>`, or `eniloop remote mode <machine-id> <session-id> <supervised|plan|auto>`. Send `yes` or `no` when a supervised command requests approval. New sessions appear in the thread list after the next refresh.
 
 Remote control is opt-in per running CLI and uses the signed-in GitHub account. The app relays recent session activity and tasks through its database; only connect machines to an app you trust. Remote controllers can change modes and approve local commands. The web and CLI show the 30 most recent sessions and up to 20 recent entries per session, subject to a shared snapshot size limit. For an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-remote-control.sql` before using this feature.
 
