@@ -27,6 +27,19 @@ Eniloop needs a GitHub App, PostgreSQL, an E2B account, and a Superlinked SIE se
 
 Once connected, start a task from **Home**, or open **Loops** to create and run a workflow.
 
+## CLI
+
+From the repository, configure `SIE_BASE_URL`, `SIE_CODE_MODEL` and, when needed, `SIE_API_KEY`, then run:
+
+```bash
+npm run cli --              # Interactive session
+npm run cli -- models
+npm run cli -- ask "Explain this project"
+npm run cli -- agent --mode supervised "Inspect this project and suggest a fix"
+```
+
+The interactive screen uses OpenTUI and the project-local Bun runtime installed by npm; the other CLI commands use Node. In an interactive session, use `/model` to choose a model with the arrow keys and Enter, `/mode <name>` or Shift+Tab to change permission modes, Page Up/Down or the mouse wheel to scroll, and `/exit` to quit. The local agent uses a tool-capable SIE model. `supervised` (the default) asks before every shell command; `auto` runs commands without prompting; `plan` returns a plan without tools or filesystem inspection. The agent can ask clarifying questions in an interactive terminal. Auto mode runs with your user account’s permissions; use it only for tasks you trust. Remote machine pairing and web-controlled runs are not yet available.
+
 ## How Eniloop uses Superlinked SIE
 
 [Superlinked SIE](https://superlinked.com/docs/quickstart) serves the models Eniloop uses for ranking and generation:

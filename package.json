@@ -1,7 +1,11 @@
 {
   "name": "eniloo",
   "private": true,
+  "bin": {
+    "eniloop": "./src/cli/index.mjs"
+  },
   "scripts": {
+    "cli": "node src/cli/index.mjs",
     "dev": "node scripts/start.mjs dev",
     "prebuild": "node scripts/package-worker-git.mjs --if-vercel",
     "build": "next build",
@@ -12,11 +16,13 @@
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.4",
+    "@opentui/core": "^0.9.17",
     "@radix-ui/react-select": "^2.4.1",
     "@superlinked/sie-sdk": "^0.11.6",
     "@tailwindcss/postcss": "^4.3.5",
     "@vercel/queue": "^0.11.1",
     "@xyflow/react": "^13.0.3",
+    "bun": "^1.4.5",
     "e2b": "^2.67.1",
     "figma-squircle": "^1.1.0",
     "lucide-react": "^1.87.0",
