@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Pack the CLI, install the tarball outside the repo, and check that it starts.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+(cd packages/cli && npm pack --pack-destination "$dir")
+npm install --prefix "$dir/app" "$dir"/eniloop-*.tgz
+cd "$dir"
+export XDG_CONFIG_HOME="$dir/config"
+eniloop="$dir/app/node_modules/.bin/eniloop"
+"$eniloop" --help
+# Starting a session loads the Bun entry point; without a terminal it must stop at the TTY check.
+out=$(SIE_BASE_URL=http://127.0.0.1:1 SIE_CODE_MODEL=smoke "$eniloop" 2>&1 </dev/null) && { echo "expected a non-zero exit"; exit 1; }
+echo "$out"
+grep -qi 'terminal' <<<"$out"

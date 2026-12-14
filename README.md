@@ -29,6 +29,15 @@ Once connected, start a task from **Home**, or open **Loops** to create and run 
 
 ## CLI
 
+Install the published CLI with npm:
+
+```bash
+npm install -g eniloop --allow-scripts=bun
+eniloop
+```
+
+`--allow-scripts=bun` lets the bundled Bun runtime finish installing; npm 12 blocks install scripts by default, and the interactive screen needs it.
+
 From the repository, configure `SIE_BASE_URL`, `SIE_CODE_MODEL` and, when needed, `SIE_API_KEY`, then run:
 
 ```bash
@@ -57,6 +66,23 @@ For terminal development, `npm run cli:dev` watches the interactive CLI and rest
 The interactive screen uses OpenTUI and the project-local Bun runtime installed by npm; the other CLI commands use Node. In an interactive session, use `/new` to start another local session, `/sessions` to select a session with the arrow keys and Enter (`●` means running), or `/switch <id>` to switch directly. Use Esc or `/cancel` to stop the current session's task, including a running local command. Esc first closes an open menu or selector. Cancellation cannot undo changes already made. Sessions are saved per working directory and can run concurrently while the CLI remains open. The CLI uses the smallest available text model with a known parameter count to name a session from its first request; set `SIE_TITLE_MODEL` to choose a model explicitly. If naming fails, the request supplies the title. They are not yet shared with the web app. Use `/model` to choose a model with the arrow keys and Enter, `/mode <name>` or Shift+Tab to change permission modes, Page Up/Down or the mouse wheel to scroll, and `/exit` to quit. The local agent uses a tool-capable SIE model. `supervised` (the initial default) asks before every shell command; `auto` runs commands without prompting; `plan` returns a plan without tools or filesystem inspection. The agent can ask clarifying questions in an interactive terminal. Auto mode runs with your user account’s permissions; use it only for tasks you trust.
 
 Each session keeps its own permission mode. Use Shift+Tab or `/mode <name>` to change it during a task. The new mode applies to upcoming actions; a running command continues, and an outstanding approval still requires an answer. Set `NO_MOTION=1` or `REDUCE_MOTION=1` to skip the terminal launch animation.
+
+### Releasing the CLI
+
+The npm package lives in `packages/cli` and is bundled from `src/cli`. To release, bump `version` in `packages/cli/package.json`, merge to `master`, then push a matching tag:
+
+```bash
+git tag cli-v0.1.1 && git push origin cli-v0.1.1
+```
+
+`.github/workflows/publish-cli.yml` runs CI and publishes with npm trusted publishing, so the repository holds no npm token.
+
+One-time setup. Trusted publishers are added from a package's settings page on npm, so publish once first:
+
+1. Publish the first version by hand: `npm ci && npm login && (cd packages/cli && npm publish)`.
+2. On npmjs.com, open the `eniloop` package settings and add a GitHub Actions trusted publisher: owner `kush34`, repository `Eniloop`, workflow `publish-cli.yml`, with `npm publish` allowed.
+
+A new trusted publisher expires unless it publishes successfully within 2 days, so add it when the next release is ready.
 
 ## How Eniloop uses Superlinked SIE
 

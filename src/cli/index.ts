@@ -95,7 +95,7 @@ async function main(args: string[]) {
   if (!model) throw new Error('Set SIE_CODE_MODEL to a SIE generation model or save a model with eniloop settings set model <model>.');
   if (!command) {
     const bun = createRequire(import.meta.url).resolve('bun/bin/bun.exe');
-    const child = spawn(bun, [...(process.env.ENILOOP_CLI_WATCH === '1' ? ['--watch'] : []), fileURLToPath(new URL('./interactive-entry.ts', import.meta.url)), model], { stdio: 'inherit' });
+    const child = spawn(bun, [...(process.env.ENILOOP_CLI_WATCH === '1' ? ['--watch'] : []), fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './interactive-entry.ts' : './interactive-entry.js', import.meta.url)), model], { stdio: 'inherit' });
     const code = await new Promise<number>((resolve, reject) => { child.on('error', reject); child.on('exit', code => resolve(code ?? 1)); });
     if (code) process.exitCode = code;
     return;

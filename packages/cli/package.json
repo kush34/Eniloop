@@ -1,0 +1,32 @@
+{
+  "name": "eniloop",
+  "version": "0.1.0",
+  "description": "Interactive coding agent CLI for Eniloop",
+  "type": "module",
+  "bin": {
+    "eniloop": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kush34/Eniloop.git",
+    "directory": "packages/cli"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepack": "npm --prefix ../.. run build:cli"
+  },
+  "dependencies": {
+    "@next/env": "^15.5.0",
+    "@opentui/core": "^0.9.17",
+    "@superlinked/sie-sdk": "^0.11.6",
+    "bun": "^1.4.5"
+  }
+}
