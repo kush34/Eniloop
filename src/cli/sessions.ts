@@ -4,8 +4,10 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { ChatMessage } from '@superlinked/sie-sdk';
 import type { Mode } from './modes.ts';
+import type { ContextSummary } from './context.ts';
 
-export type SavedSession = { id: string; title: string; history: ChatMessage[]; updatedAt: number; mode?: Mode };
+export type MessageTiming = { timestamp: number; durationMs?: number };
+export type SavedSession = { id: string; title: string; history: ChatMessage[]; updatedAt: number; mode?: Mode; messageTimings?: Record<number, MessageTiming>; context?: ContextSummary };
 
 export class SessionStore {
   private readonly path: string;

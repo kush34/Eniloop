@@ -6,6 +6,7 @@ export type ModelSummary = {
   aliases?: string[];
   state?: string;
   profiles?: Record<string, unknown>;
+  contextLength?: number | null;
   capabilities?: { tools?: boolean } | null;
 };
 export interface ModelLister { listModels(): Promise<ModelSummary[]> }

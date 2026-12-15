@@ -58,8 +58,31 @@ test('CLI settings can be saved, inspected and reset without SIE', async t => {
   assert.equal((await cli(['settings', 'set', 'model', 'example'], env)).code, 0);
   assert.equal((await cli(['settings', 'set', 'remote-url', 'https://example.com'], env)).code, 0);
   assert.equal((await cli(['settings', 'set', 'remote-url', 'http://example.com'], env)).code, 1);
-  assert.deepEqual(JSON.parse((await cli(['settings'], env)).stdout), { mode: 'plan', model: 'example', remoteUrl: 'https://example.com' });
+  assert.deepEqual(JSON.parse((await cli(['settings'], env)).stdout), { mode: 'plan', model: 'example', remoteUrl: 'https://example.com', autoCollapse: true });
+  assert.equal((await cli(['settings', 'set', 'auto-collapse', 'off'], env)).code, 0);
+  assert.equal(JSON.parse((await cli(['settings'], env)).stdout).autoCollapse, false);
+  assert.equal((await cli(['settings', 'set', 'auto-collapse', 'on'], env)).code, 0);
+  assert.equal(JSON.parse((await cli(['settings'], env)).stdout).autoCollapse, true);
+  assert.equal((await cli(['settings', 'set', 'auto-collapse', 'invalid'], env)).code, 1);
   assert.equal((await cli(['settings', 'set', 'mode', 'invalid'], env)).code, 1);
   assert.equal((await cli(['settings', 'reset'], env)).code, 0);
-  assert.deepEqual(JSON.parse((await cli(['settings'], env)).stdout), {});
+  assert.deepEqual(JSON.parse((await cli(['settings'], env)).stdout), { autoCollapse: true });
+});
+
+test('development launcher gives a source-checkout login command on authentication failure', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'eniloop-cli-dev-'));
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  await mkdir(join(directory, 'eniloop'));
+  await writeFile(join(directory, 'eniloop', 'auth.json'), JSON.stringify({ clientId: 'client', accessToken: 'token', login: 'user', id: 1 }));
+  const server = createServer((_request, response) => {
+    response.writeHead(401, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ error: 'Your sign-in is not valid for this app. Run eniloop login again.' }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  await writeFile(join(directory, 'eniloop', 'settings.json'), JSON.stringify({ remoteUrl: `http://127.0.0.1:${server.address().port}` }));
+  t.after(async () => { server.close(); await rm(directory, { recursive: true, force: true }); });
+  const result = await cli([], { XDG_CONFIG_HOME: directory, ENILOOP_CLI_WATCH: '1' });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /Run npm run cli -- login again/);
 });

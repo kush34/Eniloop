@@ -15,7 +15,7 @@ test('CLI model access needs a valid sign-in and a connected repository', async 
     }
     if (String(url) === 'http://sie.test/v1/models') return Response.json({ models: [
       { name: 'other', state: 'ready', outputs: ['tokens'], capabilities: { tools: true } },
-      { name: 'coder', state: 'ready', outputs: ['tokens'], capabilities: { tools: true }, last_error: 'private detail' },
+      { name: 'coder', state: 'ready', outputs: ['tokens'], context_length: 100000, capabilities: { tools: true }, last_error: 'private detail' },
       { name: 'embedder', state: 'ready', outputs: ['dense'] },
     ] });
     assert.equal(String(url), 'http://sie.test/v1/chat/completions');
@@ -37,10 +37,11 @@ test('CLI model access needs a valid sign-in and a connected repository', async 
   assert.equal((await get('invalid')).status, 401);
   assert.equal((await get('stranger')).status, 403);
   assert.equal((await post({ model: 'coder', messages }, 'stranger')).status, 403);
-  const listed = await (await get('owner')).json() as { default: string; models: { name: string; last_error?: string }[] };
+  const listed = await (await get('owner')).json() as { default: string; models: { name: string; last_error?: string; contextLength?: number }[] };
   assert.equal(listed.default, 'coder');
   assert.deepEqual(listed.models.map(model => model.name), ['other', 'coder']);
   assert.equal(listed.models[1].last_error, undefined);
+  assert.equal(listed.models[1].contextLength, 100000);
 
   assert.equal((await post('not json')).status, 400);
   assert.equal((await post({ model: 'coder', messages: [] })).status, 400);

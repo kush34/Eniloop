@@ -37,3 +37,24 @@ test('a signed-in CLI uses the web app, not a project .env', async t => {
   assert.deepEqual(seen, ['GET /api/cli/model Bearer secret-token', 'POST /api/cli/model Bearer secret-token']);
   await assert.rejects(run('ask', 'refused'), /Connect a repository first\./);
 });
+
+test('default app login uses the bundled client ID without contacting the app', async () => {
+  const { appClientId, DEFAULT_APP_URL, DEFAULT_GITHUB_CLIENT_ID } = await import('./model-client.ts');
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('The default app must not be contacted for its client ID'); };
+  try {
+    assert.equal(await appClientId(DEFAULT_APP_URL), DEFAULT_GITHUB_CLIENT_ID);
+    assert.equal(DEFAULT_GITHUB_CLIENT_ID, 'Iv23li03aXaGmZgDtuby');
+  } finally { globalThis.fetch = original; }
+});
+
+test('custom app login discovers that deployment’s client ID', async () => {
+  const { appClientId } = await import('./model-client.ts');
+  const original = globalThis.fetch;
+  globalThis.fetch = async input => {
+    assert.equal(String(input), 'https://example.com/api/cli');
+    return Response.json({ clientId: 'custom-client' });
+  };
+  try { assert.equal(await appClientId('https://example.com'), 'custom-client'); }
+  finally { globalThis.fetch = original; }
+});

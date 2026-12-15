@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
     const configured = process.env.SIE_CODE_MODEL?.trim();
     return reply({
       default: configured && usable.includes(configured) ? configured : usable[0],
-      models: list.map(({ name, outputs, aliases, state, capabilities }) => ({ name, outputs, aliases, state, capabilities: { tools: capabilities?.tools === true } })),
+      models: list.map(({ name, outputs, aliases, state, capabilities, context_length }) => ({ name, outputs, aliases, state, contextLength: context_length, capabilities: { tools: capabilities?.tools === true } })),
     });
   } catch { return reply({ error: 'Unable to list models.' }, 500); }
 }

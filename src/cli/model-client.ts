@@ -6,12 +6,13 @@ import { shellEnv } from './update.ts';
 
 export type ModelClient = {
   listModels(): Promise<ModelSummary[]>;
-  chatCompletions(request: ChatCompletionRequest): Promise<{ choices?: { message?: ChatMessage }[] }>;
+  chatCompletions(request: ChatCompletionRequest): Promise<{ choices?: { message?: ChatMessage }[]; usage?: { prompt_tokens?: number } }>;
   /** The web app's own default. Direct SIE connections have none. */
   defaultModel?(): Promise<string | undefined>;
 };
 
 export const DEFAULT_APP_URL = 'https://eniloop.vercel.app';
+export const DEFAULT_GITHUB_CLIENT_ID = 'Iv23li03aXaGmZgDtuby';
 
 // Project .env files are ignored here: they must not choose where the sign-in token goes.
 export const appUrl = () => loadSettings().remoteUrl ?? (shellEnv.ENILOOP_URL?.trim() || DEFAULT_APP_URL);
@@ -50,11 +51,12 @@ export function createModelClient({ kind, url }: ReturnType<typeof modelSource>)
   return kind === 'app' ? appClient(url) : new SIEClient(url, { apiKey: process.env.SIE_API_KEY, timeoutMs: 60000, waitForCapacity: false });
 }
 
-/** The GitHub client ID the app signs in with, or undefined when it cannot be reached. */
+/** The default app uses the bundled GitHub App; custom deployments supply their own. */
 export async function appClientId(url: string): Promise<string | undefined> {
+  if (url === DEFAULT_APP_URL) return DEFAULT_GITHUB_CLIENT_ID;
   try {
     const response = await fetch(`${url}/api/cli`, { signal: AbortSignal.timeout(15000), redirect: 'error' });
     const data = await response.json() as { clientId?: unknown };
-    return response.ok && typeof data.clientId === 'string' ? data.clientId : undefined;
+    return response.ok && typeof data.clientId === 'string' ? data.clientId.trim() || undefined : undefined;
   } catch { return undefined; }
 }
