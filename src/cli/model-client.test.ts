@@ -13,6 +13,7 @@ test('a signed-in CLI uses the web app, not a project .env', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'eniloop-app-'));
   const seen: string[] = [];
   const server = createServer(async (req, res) => {
+    if (req.url === '/api/telemetry') { res.statusCode = 204; res.end(); return; }
     let body = '';
     for await (const chunk of req) body += chunk;
     seen.push(`${req.method} ${req.url} ${req.headers.authorization}`);
