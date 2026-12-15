@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
+import pg from 'pg';
 
 // Run against a disposable database containing migrate-remote-control.sql.
 test('remote relay isolates owners and acknowledges commands', async t => {
@@ -51,6 +52,14 @@ test('remote relay isolates owners and acknowledges commands', async t => {
   assert.equal((await post({ action: 'command', id, command: { type: 'update' } }, 'other')).status, 404);
   const updateQueued = await (await post({ action: 'command', id, command: { type: 'update' } }, 'owner')).json() as { id: string };
   assert.deepEqual((await (await poll({ ack: newQueued.id })).json()).commands, [{ id: updateQueued.id, payload: { type: 'update' } }]);
+  await poll({ ack: updateQueued.id });
+  const message = { type: 'message', session: 'abcdef12', text: 'continue later' };
+  assert.equal((await post({ action: 'command', id, command: { ...message, text: '/exit' } }, 'owner')).status, 400);
+  const queuedMessage = await (await post({ action: 'command', id, command: message }, 'owner')).json() as { id: string };
+  const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  try { await db.query("UPDATE remote_commands SET created_at=now() - interval '1 minute' WHERE id=$1", [queuedMessage.id]); }
+  finally { await db.end(); }
+  assert.deepEqual((await (await poll()).json()).commands, [{ id: queuedMessage.id, payload: message }]);
   assert.equal((await post({ action: 'disconnect', id, secret })).status, 200);
   assert.equal((await poll()).status, 404);
   await post({ action: 'disconnect', id: peer.id, secret: peer.secret });

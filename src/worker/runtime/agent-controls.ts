@@ -1,11 +1,19 @@
-import type { Pool } from './shared.ts';
+import type { Db, IssueSnapshot, Pool } from './shared.ts';
 
 export type AgentMode = 'auto' | 'plan' | 'supervised';
-type Lease = { id: number | string; run_id: number | string; lease_token: string };
+type Lease = { id: number | string; run_id: number | string; lease_token: string; issue_snapshot?: IssueSnapshot };
 
-export async function agentMode(pool: Pool, runId: number | string): Promise<AgentMode> {
+async function cappedMode(db: Db, mode: AgentMode, issue?: IssueSnapshot): Promise<AgentMode> {
+  if (!issue?._eniloo_parent_run) return mode;
+  const result = await db.query<{ status: string; mode: AgentMode | null }>(`SELECT r.status,c.mode FROM runs r LEFT JOIN agent_run_controls c ON c.run_id=r.id WHERE r.id=$1`, [issue._eniloo_parent_run]);
+  if (!result.rowCount || ['stopped', 'failed'].includes(result.rows[0].status)) return 'plan';
+  const values = [mode, issue._eniloo_parent_ceiling ?? 'plan', result.rows[0].mode ?? 'auto'];
+  return values.includes('plan') ? 'plan' : values.includes('supervised') ? 'supervised' : 'auto';
+}
+
+export async function agentMode(pool: Pool, runId: number | string, issue?: IssueSnapshot): Promise<AgentMode> {
   const result = await pool.query<{ mode: AgentMode }>('SELECT mode FROM agent_run_controls WHERE run_id=$1', [runId]);
-  return result.rows[0]?.mode ?? 'auto';
+  return cappedMode(pool, result.rows[0]?.mode ?? 'auto', issue);
 }
 
 /** Fence decisions to the current job lease and the exact command being approved. */
@@ -18,6 +26,7 @@ export async function commandDecision(pool: Pool, job: Lease, callId: string, co
       JOIN jobs j ON j.run_id=c.run_id WHERE c.run_id=$1 AND j.id=$2 AND j.lease_token=$3 AND j.lease_until > now() AND j.finished_at IS NULL FOR UPDATE OF c`, [job.run_id, job.id, job.lease_token]);
     if (!result.rowCount) throw new Error('Job lease or agent controls are unavailable.');
     const state = result.rows[0];
+    state.mode = await cappedMode(client, state.mode, job.issue_snapshot);
     let decision: 'run' | 'skip' | 'pause';
     if (state.pending_call_id) {
       if (state.pending_call_id !== callId || state.pending_command !== command) throw new Error('Pending command does not match the agent checkpoint.');

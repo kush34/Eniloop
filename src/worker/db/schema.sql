@@ -304,3 +304,35 @@ CREATE TABLE remote_commands (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX remote_commands_machine ON remote_commands (machine_id, id);
+
+-- Account-scoped thread organization shared by web and CLI clients.
+CREATE TABLE thread_dispositions (
+  owner text NOT NULL,
+  thread_key text NOT NULL,
+  disposition jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (owner, thread_key)
+);
+
+-- Bounded and idempotent delegation between web agent runs.
+CREATE TABLE web_thread_delegations (
+  parent_run_id bigint NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  call_id text NOT NULL,
+  child_run_id bigint NOT NULL UNIQUE REFERENCES runs(id) ON DELETE CASCADE,
+  task_hash text NOT NULL,
+  permission_ceiling text NOT NULL CHECK (permission_ceiling IN ('auto', 'supervised', 'plan')),
+  PRIMARY KEY (parent_run_id, call_id)
+);
+CREATE TABLE web_thread_inbox (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  recipient_run_id bigint NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  sender_run_id bigint REFERENCES runs(id) ON DELETE SET NULL,
+  request_key text NOT NULL UNIQUE,
+  content text NOT NULL,
+  delivered_attempt integer,
+  delivery_call_id text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX web_thread_inbox_recipient ON web_thread_inbox (recipient_run_id, id);
+ALTER TABLE remote_commands ADD COLUMN request_key text;
+CREATE UNIQUE INDEX remote_commands_request_key ON remote_commands (machine_id, request_key) WHERE request_key IS NOT NULL;

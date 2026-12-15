@@ -157,9 +157,41 @@ test('delegation is offered only when available and returns the child identifier
   assert.ok(!childRequests[0].tools?.some(tool => tool.function.name === 'spawn_thread'));
 });
 
+test('wait_thread returns a child result to the model and is omitted when unavailable', async () => {
+  const requests: ChatCompletionRequest[] = [];
+  await runLocalAgent({ client: client([{ role: 'assistant', content: null, tool_calls: [call('wait_thread', { session_id: 'child' })] }, final], requests), model: 'model', prompt: 'Work', mode: 'auto', waitThread: async id => `Result from ${id}` });
+  assert.equal(requests[1].messages.at(-1)?.content, 'Result from child');
+  const withoutWait: ChatCompletionRequest[] = [];
+  await runLocalAgent({ client: client([final], withoutWait), model: 'model', prompt: 'Work', mode: 'auto' });
+  assert.ok(!withoutWait[0].tools?.some(tool => tool.function.name === 'wait_thread'));
+});
+
+test('cancellation interrupts waiting for a child result', async () => {
+  const controller = new AbortController();
+  let started!: () => void;
+  const waiting = new Promise<void>(resolve => { started = resolve; });
+  const run = runLocalAgent({ client: client([{ role: 'assistant', content: null, tool_calls: [call('wait_thread', { session_id: 'child' })] }], []), model: 'model', prompt: 'Work', mode: 'auto', signal: controller.signal, waitThread: () => { started(); return new Promise(() => {}); } });
+  await waiting; controller.abort();
+  await assert.rejects(run, AgentCancelledError);
+});
+
+test('unreported child results are supplied before the parent completes', async () => {
+  const requests: ChatCompletionRequest[] = [];
+  let finishCalls = 0;
+  const result = await runLocalAgent({ client: client([final, { role: 'assistant', content: 'Combined result.' }], requests), model: 'model', prompt: 'Work', mode: 'auto', finishThreads: async () => ++finishCalls === 1 ? 'Thread child: Found it.' : undefined });
+  assert.equal(result, 'Combined result.');
+  assert.match(String(requests[1].messages.at(-1)?.content), /Thread child: Found it/);
+});
+
 
 test('includes the local machine context in the agent instructions', async () => {
   const requests: ChatCompletionRequest[] = [];
   await runLocalAgent({ client: client([final], requests), model: 'model', prompt: 'Inspect', mode: 'plan' });
   assert.match(String(requests[0].messages[0].content), /local coding agent on machine .+\(.+, .+\)/);
+});
+
+test('child instructions include thread identity for messaging', async () => {
+  const requests: ChatCompletionRequest[] = [];
+  await runLocalAgent({ client: client([final], requests), model: 'model', prompt: 'Inspect', mode: 'auto', threadContext: { id: 'child', parentId: 'parent' } });
+  assert.match(String(requests[0].messages[0].content), /thread ID is child.*parent thread ID is parent/);
 });

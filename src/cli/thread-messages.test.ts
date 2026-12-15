@@ -18,3 +18,12 @@ test('queue rejects commands and limits pending work', () => {
   for (let i = 0; i < 10; i++) messages.enqueue('a', 'task');
   assert.throws(() => messages.enqueue('a', 'overflow'), /full/);
 });
+
+test('pending messages survive serialization and retain their order', () => {
+  const original = new ThreadMessages();
+  original.enqueue('thread', 'First'); original.enqueue('thread', 'Second');
+  const restored = new ThreadMessages({ thread: original.pending('thread') });
+  assert.equal(restored.take('thread'), 'First');
+  assert.equal(restored.take('thread'), 'Second');
+  assert.deepEqual(original.pending('thread'), ['First', 'Second']);
+});

@@ -6,8 +6,8 @@ import { validRemoteUrl } from './settings.ts';
 import type { TranscriptEntry } from './session-transcript.ts';
 import type { Mode } from './modes.ts';
 
-export type RemoteSession = { parentId?: string; id: string; title: string; mode: Mode; activity: string; busy: boolean; idleId?: string; questionId?: string; question?: string; runId?: string; entries: TranscriptEntry[] };
-export type RemoteMachine = { id: string; name: string; online: boolean; snapshot: { sessions?: RemoteSession[] } };
+export type RemoteSession = { parentId?: string; modelId?: string; id: string; title: string; mode: Mode; activity: string; busy: boolean; updatedAt?: number; idleId?: string; questionId?: string; question?: string; runId?: string; entries: TranscriptEntry[] };
+export type RemoteMachine = { id: string; name: string; online: boolean; snapshot: { sessions?: RemoteSession[]; project?: string; models?: { id: string; name: string }[] } };
 type Machine = RemoteMachine;
 
 function server() {
@@ -15,11 +15,23 @@ function server() {
   if (!validRemoteUrl(value)) throw new Error('The remote URL must be an HTTPS origin or localhost HTTP origin.');
   return `${value}/api/remote`;
 }
-async function request(body?: unknown, token?: string) {
-  const response = await fetch(server(), { method: body ? 'POST' : 'GET', headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(15000), redirect: 'error' });
+async function request(body?: unknown, token?: string, path = '/api/remote', timeout = 15000) {
+  const url = new URL(path, server());
+  const response = await fetch(url, { method: body ? 'POST' : 'GET', headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(timeout), redirect: 'error' });
   const data = await response.json() as Record<string, unknown>;
   if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Remote request failed.');
   return data;
+}
+/** Authenticated access to the same remote relay used by the CLI. */
+export async function remoteRequest(body?: unknown) {
+  return request(body, (await credentialsForRemote()).accessToken);
+}
+export async function dispositionRequest(body?: unknown) {
+  return request(body, (await credentialsForRemote()).accessToken, '/api/thread-dispositions');
+}
+export async function webThreadsRequest(params?: { id?: string; kind?: 'run' | 'chat'; repository_id?: string; projects?: string }, body?: unknown) {
+  const query = params ? `?${new URLSearchParams(Object.entries(params).filter((entry): entry is [string, string] => entry[1] !== undefined))}` : '';
+  return request(body, (await credentialsForRemote()).accessToken, `/api/cli/threads${query}`, body ? 120000 : 15000);
 }
 export async function remoteCommand(args: string[]) {
   const token = (await credentialsForRemote()).accessToken;
@@ -52,7 +64,7 @@ export async function remoteCommand(args: string[]) {
   process.stdout.write('Command queued. Use remote machines to inspect progress.\n');
 }
 
-export async function startRemote(snapshot: () => unknown, handle: (command: RemoteCommand) => void, onError: (message: string) => void, onMachines: (machines: RemoteMachine[]) => void = () => {}) {
+export async function startRemote(snapshot: () => unknown, handle: (command: RemoteCommand, commandId: string) => void | Promise<void>, onError: (message: string) => void, onMachines: (machines: RemoteMachine[]) => void = () => {}) {
   const token = (await credentialsForRemote()).accessToken;
   const registration = await request({ action: 'register', name: hostname() }, token);
   const id = String(registration.id), secret = String(registration.secret);
@@ -66,7 +78,7 @@ export async function startRemote(snapshot: () => unknown, handle: (command: Rem
       onMachines(Array.isArray(data.machines) ? data.machines as RemoteMachine[] : []);
       for (const item of data.commands as { id: string; payload: RemoteCommand }[]) {
         if (ack && BigInt(item.id) <= BigInt(ack)) continue;
-        handle(item.payload); ack = item.id;
+        await handle(item.payload, item.id); ack = item.id;
       }
     } catch (error) { onMachines([]); if (!failed) onError(error instanceof Error ? error.message : 'Remote connection failed.'); failed = true; }
     if (!closed) timer = setTimeout(poll, 2000);

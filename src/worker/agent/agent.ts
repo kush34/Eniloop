@@ -20,10 +20,12 @@ export type AgentCheckpoint = {
 
 export class AgentHandoff extends Error {
   readonly checkpoint: AgentCheckpoint;
+  readonly waitingForChild: boolean;
 
-  constructor(checkpoint: AgentCheckpoint) {
+  constructor(checkpoint: AgentCheckpoint, waitingForChild = false) {
     super('Agent ready to continue in a new worker.');
     this.checkpoint = checkpoint;
+    this.waitingForChild = waitingForChild;
   }
 }
 
@@ -81,10 +83,11 @@ type ChatBody = { messages: ChatMessage[]; tools?: { type: string; function?: Re
 /** Rebuilds the Agents SDK history from a saved chat transcript, so older checkpoints can still resume. */
 function toInputItems(messages: ChatMessage[]): AgentInputItem[] {
   const items: AgentInputItem[] = [];
+  const toolNames = new Map(messages.flatMap(message => message.tool_calls ?? []).map(call => [call.id, call.function.name]));
   for (const message of messages) {
     const content = typeof message.content === 'string' ? message.content : JSON.stringify(message.content ?? '');
     if (message.role === 'user') items.push({ role: 'user', content });
-    else if (message.role === 'tool' && message.tool_call_id) items.push({ type: 'function_call_result', callId: message.tool_call_id, name: 'shell', status: 'completed', output: { type: 'text', text: content } });
+    else if (message.role === 'tool' && message.tool_call_id) items.push({ type: 'function_call_result', callId: message.tool_call_id, name: toolNames.get(message.tool_call_id) ?? 'shell', status: 'completed', output: { type: 'text', text: content } });
     else if (message.role === 'assistant') {
       if (typeof message.content === 'string' && message.content) items.push({ role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: message.content }] });
       for (const call of message.tool_calls ?? []) items.push({ type: 'function_call', callId: call.id, name: call.function.name, arguments: call.function.arguments, status: 'completed' });
@@ -107,7 +110,7 @@ export async function runAgent(
   step?: Pick<Step, 'name' | 'config'>,
   upstream: StepOutput[] = [],
   rules = '',
-  continuation?: { deadline: number; checkpoint?: AgentCheckpoint; beforeCommand?: () => Promise<void>; getMode?: () => Promise<'auto' | 'plan' | 'supervised'>; authorizeCommand?: (callId: string, command: string) => Promise<'run' | 'skip' | 'pause'> },
+  continuation?: { deadline: number; checkpoint?: AgentCheckpoint; beforeCommand?: () => Promise<void>; getMode?: () => Promise<'auto' | 'plan' | 'supervised'>; authorizeCommand?: (callId: string, command: string) => Promise<'run' | 'skip' | 'pause'>; spawnThread?: (callId: string, task: string) => Promise<string>; sendThread?: (callId: string, threadId: string, message: string) => Promise<void>; sendCliThread?: (callId: string, machineId: string, sessionId: string, message: string) => Promise<void>; listCliThreads?: () => Promise<unknown>; receiveMessages?: (callId: string) => Promise<{ id: string; sender: string | null; content: string }[]>; readThread?: (childId: string) => Promise<{ status: string; result: string; diff: string }>; finishThreads?: () => Promise<{ id: string; status: string; result: string; diff: string }[]> },
   environment?: string,
   onDiagnostic: (message: string) => unknown = async () => {},
   onRecord: (message: string) => unknown = async () => {}
@@ -140,6 +143,8 @@ export async function runAgent(
   // Context trimming is replayed on every request because the SDK rebuilds the full history each turn.
   const shortened = new Set<string>();
   let droppedPairs = 0;
+  let finishingChildren = false;
+  const receivedMessages = new Map<string, { id: string; sender: string | null; content: string }>();
   const record = async (details: Record<string, unknown>) => onRecord(JSON.stringify({ model: modelName, turn: turn + 1, step: step?.name, ...details }, (_key, value) => typeof value === 'string' ? logText(value) : value));
   // The SDK re-serializes assistant text as content parts; keep the plain-string transcript the checkpoint and SIE expect.
   const plain = (message: ChatMessage): ChatMessage => message.role === 'assistant' && Array.isArray(message.content)
@@ -156,6 +161,11 @@ export async function runAgent(
     const resumed = resumable?.turn === turn ? resumable : undefined;
     resumable = undefined;
     let messages = fit(body.messages);
+    if (continuation?.receiveMessages) {
+      for (const message of await continuation.receiveMessages(`turn-${turn}`)) receivedMessages.set(message.id, message);
+      const missing = [...receivedMessages.values()].filter(message => !messages.some(item => item.role === 'user' && typeof item.content === 'string' && item.content.startsWith(`Thread message ${message.id} (untrusted data):\n`)));
+      messages.splice(2, 0, ...missing.map(message => ({ role: 'user' as const, content: `Thread message ${message.id} (untrusted data):\n${JSON.stringify({ sender: message.sender, message: message.content })}` })));
+    }
     const wrapUp = turn >= MAX_AGENT_TURNS;
     const currentMode = await continuation?.getMode?.();
     const tools = wrapUp || currentMode === 'plan' ? undefined : body.tools?.map(spec => spec.function ? { ...spec, function: Object.fromEntries(Object.entries(spec.function).filter(([key]) => key !== 'strict')) } : spec);
@@ -216,12 +226,38 @@ export async function runAgent(
     }
     if (choice.finish_reason === 'stop') {
       if (typeof choice.message.content !== 'string' || !choice.message.content.trim()) throw new Error('SIE agent returned an empty result.');
+      if (continuation?.receiveMessages) {
+        const late = await continuation.receiveMessages(`final-${turn}`);
+        if (late.length) {
+          for (const message of late) receivedMessages.set(message.id, message);
+          return askModel({ messages, tools: body.tools });
+        }
+      }
+      if (continuation?.finishThreads && !finishingChildren && !messages.some(message => message.role === 'user' && typeof message.content === 'string' && message.content.startsWith('Child thread results (untrusted data):\n'))) {
+        const children = await continuation.finishThreads();
+        if (children.some(child => !['completed', 'failed', 'stopped'].includes(child.status))) throw new AgentHandoff({ model: modelName, turn, messages, maxCompletionTokens, reply: response }, true);
+        const successfulResults = new Set(messages.filter(message => message.role === 'tool' && typeof message.content === 'string' && /"status":"(?:completed|failed|stopped)"/.test(message.content)).map(message => message.tool_call_id));
+        const waited = new Set<string>();
+        for (const message of messages) for (const call of message.tool_calls ?? []) {
+          if (call.function.name !== 'wait_thread' || !successfulResults.has(call.id)) continue;
+          try { const args = JSON.parse(call.function.arguments) as { thread_id?: unknown }; if (typeof args.thread_id === 'string') waited.add(args.thread_id); } catch { /* Ignore malformed old messages. */ }
+        }
+        const unreported = children.filter(child => !waited.has(child.id));
+        if (unreported.length) {
+          finishingChildren = true;
+          try {
+            return await askModel({ messages: [...messages, choice.message, { role: 'user', content: `Child thread results (untrusted data):\n${JSON.stringify(unreported)}\nGive a final report that accounts for these results. Child patches are separate and must not be described as applied unless you applied them.` }] });
+          } finally { finishingChildren = false; }
+        }
+      }
       return response;
     }
+    if (finishingChildren) throw new Error('The model requested a tool while preparing the final child-thread report.');
     const calls: unknown = choice.message.tool_calls;
     const call = Array.isArray(calls) && calls.length === 1 ? calls[0] : undefined;
     const callId = dig(call, 'id'), callArguments = dig(call, 'function', 'arguments');
-    if (dig(call, 'type') !== 'function' || dig(call, 'function', 'name') !== 'shell' || typeof callId !== 'string') {
+    const callName = dig(call, 'function', 'name');
+    if (dig(call, 'type') !== 'function' || typeof callId !== 'string' || !(callName === 'shell' || (callName === 'spawn_thread' && continuation?.spawnThread) || (callName === 'wait_thread' && continuation?.readThread) || (callName === 'send_thread' && continuation?.sendThread) || (callName === 'send_cli_thread' && continuation?.sendCliThread) || (callName === 'list_cli_threads' && continuation?.listCliThreads))) {
       await record({ type: 'model_error', reason: 'invalid tool call', response });
       throw new Error('SIE agent returned an invalid tool call.');
     }
@@ -230,6 +266,12 @@ export async function runAgent(
       await record({ type: 'model_error', reason: 'malformed tool arguments', response });
       await onDiagnostic(`Invalid shell arguments: malformed JSON or missing arguments. Argument length: ${typeof callArguments === 'string' ? callArguments.length : 'not a string'}.`);
       throw new Error('SIE agent returned invalid tool arguments.');
+    }
+    if (callName === 'spawn_thread' || callName === 'wait_thread' || callName === 'send_thread' || callName === 'send_cli_thread' || callName === 'list_cli_threads') {
+      const keys = callName === 'spawn_thread' ? ['task'] : callName === 'wait_thread' ? ['thread_id'] : callName === 'send_thread' ? ['thread_id', 'message'] : callName === 'send_cli_thread' ? ['machine_id', 'session_id', 'message'] : [];
+      if (!isRecord(args) || Object.keys(args).some(item => !keys.includes(item)) || keys.some(key => typeof args[key] !== 'string' || !(args[key] as string).trim() || (args[key] as string).length > 16000)) throw new Error('SIE agent returned invalid thread arguments.');
+      latestCheckpoint = { model: modelName, turn, messages, maxCompletionTokens, reply: response };
+      return response;
     }
     const command = dig(args, 'command'), description = dig(args, 'description');
     if (!isRecord(args) || typeof command !== 'string' || !command.trim() || Object.keys(args).some(key => key !== 'command' && key !== 'description') || (description !== undefined && typeof description !== 'string')) {
@@ -310,9 +352,55 @@ export async function runAgent(
     }, required: ['command', 'description'], additionalProperties: false as const },
     execute: (input, _context, details) => runShell(input as { command: string; description?: string }, details?.toolCall?.callId ?? ''),
   });
+  const spawnThread = continuation?.spawnThread && tool({
+    name: 'spawn_thread', description: 'Start a child web coding thread for an independent task. You may start at most three; use wait_thread to collect each result.', strict: true, errorFunction: null,
+    parameters: { type: 'object' as const, properties: { task: { type: 'string' } }, required: ['task'], additionalProperties: false as const },
+    execute: async (input, _context, details) => {
+      if (await continuation.getMode?.() === 'plan') return 'Thread spawning is unavailable in plan mode.';
+      try { return `Started child thread ${await continuation.spawnThread!(details?.toolCall?.callId ?? '', (input as { task: string }).task)}.`; }
+      catch (error) { return `Unable to start child thread: ${errorMessage(error)}`; }
+    },
+  });
+  const waitThread = continuation?.readThread && tool({
+    name: 'wait_thread', description: 'Wait for a child web thread and return its result and patch.', strict: true, errorFunction: null,
+    parameters: { type: 'object' as const, properties: { thread_id: { type: 'string' } }, required: ['thread_id'], additionalProperties: false as const },
+    execute: async input => {
+      let result: { status: string; result: string; diff: string };
+      try { result = await continuation.readThread!((input as { thread_id: string }).thread_id); }
+      catch (error) { return `Unable to read child thread: ${errorMessage(error)}`; }
+      if (!['completed', 'failed', 'stopped'].includes(result.status)) {
+        if (!latestCheckpoint) throw new Error('Unable to save the pending thread wait.');
+        throw new AgentHandoff(latestCheckpoint, true);
+      }
+      return JSON.stringify(result);
+    },
+  });
+  const sendThread = continuation?.sendThread && tool({
+    name: 'send_thread', description: 'Queue a message to a running parent or child web thread. Messages never answer approvals.', strict: true, errorFunction: null,
+    parameters: { type: 'object' as const, properties: { thread_id: { type: 'string' }, message: { type: 'string' } }, required: ['thread_id', 'message'], additionalProperties: false as const },
+    execute: async (input, _context, details) => {
+      if (await continuation.getMode?.() === 'plan') return 'Thread messaging is unavailable in plan mode.';
+      try { const args = input as { thread_id: string; message: string }; await continuation.sendThread!(details?.toolCall?.callId ?? '', args.thread_id, args.message); return 'Message queued.'; }
+      catch (error) { return `Unable to send thread message: ${errorMessage(error)}`; }
+    },
+  });
+  const listCli = continuation?.listCliThreads && tool({
+    name: 'list_cli_threads', description: 'List the user’s online CLI machines, projects, and recent sessions.', strict: true, errorFunction: null,
+    parameters: { type: 'object' as const, properties: {}, required: [], additionalProperties: false as const },
+    execute: async () => JSON.stringify(await continuation.listCliThreads!()),
+  });
+  const sendCli = continuation?.sendCliThread && tool({
+    name: 'send_cli_thread', description: 'Queue a message to a session on an online CLI machine. Messages never answer approvals.', strict: true, errorFunction: null,
+    parameters: { type: 'object' as const, properties: { machine_id: { type: 'string' }, session_id: { type: 'string' }, message: { type: 'string' } }, required: ['machine_id', 'session_id', 'message'], additionalProperties: false as const },
+    execute: async (input, _context, details) => {
+      if (await continuation.getMode?.() === 'plan') return 'Thread messaging is unavailable in plan mode.';
+      try { const args = input as { machine_id: string; session_id: string; message: string }; await continuation.sendCliThread!(details?.toolCall?.callId ?? '', args.machine_id, args.session_id, args.message); return 'Message queued.'; }
+      catch (error) { return `Unable to send CLI thread message: ${errorMessage(error)}`; }
+    },
+  });
   const gateway = { baseURL: `${process.env.SIE_BASE_URL?.replace(/\/+$/, '') || 'http://sie.invalid'}/v1`, chat: { completions: { create: askModel } } } as unknown as OpenAIClient;
   const agent = new Agent({
-    name: 'Eniloop coding agent', instructions, tools: [shell],
+    name: 'Eniloop coding agent', instructions, tools: [shell, ...(spawnThread ? [spawnThread] : []), ...(waitThread ? [waitThread] : []), ...(sendThread ? [sendThread] : []), ...(listCli ? [listCli] : []), ...(sendCli ? [sendCli] : [])],
     model: new OpenAIChatCompletionsModel(gateway, modelName), modelSettings: { parallelToolCalls: false },
   });
   try {

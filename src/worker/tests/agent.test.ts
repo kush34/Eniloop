@@ -18,6 +18,51 @@ const stop = (content: string): ChatReply => ({ choices: [{ finish_reason: 'stop
 const shell = (args: string, finishReason: 'tool_calls' | 'length' = 'tool_calls'): ChatReply => ({ choices: [{ finish_reason: finishReason, message: { role: 'assistant', content: null, tool_calls: [{ id: '1', type: 'function', function: { name: 'shell', arguments: args } }] } }] });
 const text = (message: ChatMessage | undefined): string => typeof message?.content === 'string' ? message.content : '';
 
+test('web thread wait hands off and resumes with the child result', async () => {
+  const threadCall = (name: string, args: object, id: string): ChatReply => ({ choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] });
+  let calls = 0;
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => {
+    if (calls++ === 0) return threadCall('spawn_thread', { task: 'Inspect' }, 'spawn-1');
+    if (calls === 2) { assert.match(text(messages.at(-1)), /42/); return threadCall('wait_thread', { thread_id: '42' }, 'wait-1'); }
+    assert.match(text(messages.at(-1)), /Child finished/);
+    return stop('Combined report');
+  } };
+  let checkpoint: AgentHandoff['checkpoint'] | undefined;
+  const spawnThread = async (callId: string, task: string) => { assert.equal(callId, 'spawn-1'); assert.equal(task, 'Inspect'); return '42'; };
+  await assert.rejects(runAgent(client, idle, {}, undefined, undefined, undefined, [], '', { deadline: Infinity, spawnThread, readThread: async () => ({ status: 'inspecting', result: '', diff: '' }) }), error => {
+    assert.ok(error instanceof AgentHandoff); assert.equal(error.waitingForChild, true); checkpoint = error.checkpoint; return true;
+  });
+  assert.equal(await runAgent(client, idle, {}, undefined, undefined, undefined, [], '', { deadline: Infinity, checkpoint, spawnThread, readThread: async () => ({ status: 'completed', result: 'Child finished', diff: 'patch' }) }), 'Combined report');
+});
+
+test('web agent waits for uncollected children before its final report', async () => {
+  let checkpoint: AgentHandoff['checkpoint'] | undefined;
+  const children = async () => [{ id: '42', status: 'inspecting', result: '', diff: '' }];
+  const client = { chatCompletions: async () => stop('Initial report') };
+  await assert.rejects(runAgent(client, idle, {}, undefined, undefined, undefined, [], '', { deadline: Infinity, finishThreads: children }), error => {
+    assert.ok(error instanceof AgentHandoff); assert.equal(error.waitingForChild, true); checkpoint = error.checkpoint; return true;
+  });
+  const resumed = { chatCompletions: async ({ messages }: ChatRequest) => { assert.match(text(messages.at(-1)), /Child thread results/); return stop('Report including child'); } };
+  assert.equal(await runAgent(resumed, idle, {}, undefined, undefined, undefined, [], '', { deadline: Infinity, checkpoint, finishThreads: async () => [{ id: '42', status: 'completed', result: 'Found issue', diff: '' }] }), 'Report including child');
+});
+
+test('web agent receives queued thread messages as context and can send a reply', async () => {
+  let calls = 0;
+  const sent: string[] = [];
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => {
+    assert.ok(messages.some(message => text(message).includes('Check the tests')));
+    if (calls++ === 0) return { choices: [{ finish_reason: 'tool_calls' as const, message: { role: 'assistant' as const, content: null, tool_calls: [{ id: 'send-1', type: 'function' as const, function: { name: 'send_thread', arguments: JSON.stringify({ thread_id: '42', message: 'Will do' }) } }] } }] };
+    return stop('Done');
+  } };
+  let delivered = false;
+  const result = await runAgent(client, idle, {}, undefined, undefined, undefined, [], '', { deadline: Infinity,
+    receiveMessages: async () => { if (delivered) return []; delivered = true; return [{ id: '3', sender: '42', content: 'Check the tests' }]; },
+    sendThread: async (callId, id, message) => { sent.push(`${callId}:${id}:${message}`); },
+  });
+  assert.equal(result, 'Done');
+  assert.deepEqual(sent, ['send-1:42:Will do']);
+});
+
 test('checkout rejects invalid repository and commit before executing Git', async () => {
   await assert.rejects(checkout(idle, '../bad', 'a'.repeat(40), 'token'), /Invalid repository/);
   await assert.rejects(checkout(idle, 'owner/repo', 'bad', 'token'), /Invalid repository/);
