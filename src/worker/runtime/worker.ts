@@ -10,7 +10,7 @@ import { checkout, WORKSPACE } from '../sandbox/checkout.ts';
 import { AgentHandoff, runAgent, type ChatClient, type ChatRequest } from '../agent/agent.ts';
 import { checkModels } from '../agent/check-models.ts';
 import { agentMode, commandDecision } from './agent-controls.ts';
-import { listCliThreads, listWebChildren, queueWebMessage, readWebChild, receiveWebMessages, sendCliThread, spawnWebThread } from './web-threads.ts';
+import { listCliThreads, listWebChildren, queueWebMessage, readWebChild, receiveWebMessages, sendCliThread, spawnCliChild, spawnWebThread } from './web-threads.ts';
 import { enableAutoMerge, publish } from '../github/publish.ts';
 import { runWorkflow, workspaceTree, type RunState } from '../workflows/run-workflow.ts';
 import { connectedInstallationToken } from '../github/github-app.ts';
@@ -287,13 +287,14 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
       if (!result.rowCount) throw new Error('Job lease lost.');
       sandboxState.sharedSandbox = false;
     };
-    const threadTable = await pool.query<{ available: boolean }>("SELECT to_regclass('public.web_thread_delegations') IS NOT NULL AND to_regclass('public.web_thread_inbox') IS NOT NULL AS available");
+    const threadTable = await pool.query<{ available: boolean; remote_available: boolean }>("SELECT to_regclass('public.web_thread_delegations') IS NOT NULL AND to_regclass('public.web_thread_inbox') IS NOT NULL AS available, to_regclass('public.web_cli_delegations') IS NOT NULL AS remote_available");
     const threadTools = threadTable?.rows[0]?.available ? {
       sendThread: (callId: string, childId: string, message: string) => queueWebMessage(pool, childId, job.requester, message, createHash('sha256').update(`web-message:${job.run_id}:${callId}`).digest('hex'), job),
       sendCliThread: (callId: string, machineId: string, sessionId: string, message: string) => sendCliThread(pool, job, callId, machineId, sessionId, message),
       listCliThreads: () => listCliThreads(pool, job),
       receiveMessages: (callId: string) => receiveWebMessages(pool, job, callId),
       ...(!job.issue_snapshot._eniloo_parent_run ? {
+      ...(threadTable.rows[0].remote_available ? { spawnCliThread: (callId: string, machineId: string, task: string) => spawnCliChild(pool, job, callId, machineId, task) } : {}),
       spawnThread: async (callId: string, task: string) => {
         const child = await spawnWebThread(pool, job, callId, task);
         if (process.env.VERCEL === '1' && process.env.WORKER_MODE !== 'external') {

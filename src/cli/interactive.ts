@@ -12,11 +12,12 @@ import { createSessionSelector } from './session-selector.ts';
 import { handleEscape } from './escape-key.ts';
 import { createConfirmSelector, moveConfirmChoice, type ConfirmChoice } from './confirm-selector.ts';
 import { SessionTranscript, transcriptFromHistory, type TranscriptEntry } from './session-transcript.ts';
-import { startRemote, webThreadsRequest, type RemoteMachine } from './remote.ts';
+import { startRemote, webThreadsRequest, type RemoteMachine, type RemoteParent } from './remote.ts';
 import { signedIn } from './auth.ts';
 import type { RemoteCommand } from './remote-commands.ts';
 import { canApplyRemoteCommand } from './remote-commands.ts';
 import { remoteSnapshot } from './remote-snapshot.ts';
+import { remoteChildMode, updateRemoteParents, validRemoteDelegation } from './remote-delegation.ts';
 import { assertCanUpdate, availableUpdate, cliVersion } from './update.ts';
 
 import { modes, nextMode, type Mode } from './modes.ts';
@@ -49,6 +50,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   const checkForUpdate = () => { void availableUpdate().then(version => { newVersion = version; }).catch(() => { /* Offline: try again later. */ }); };
   let remoteConnection: Awaited<ReturnType<typeof startRemote>> | undefined;
   let remoteMachines: RemoteMachine[] = [];
+  let remoteParents = new Map<string, RemoteParent>();
   let selectedRemote: { machineId: string; sessionId: string } | undefined;
   const remoteView: { entries: TranscriptEntry[] } = { entries: [] };
   let remoteRendered = '';
@@ -211,6 +213,13 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       void client.listModels().then(items => { remoteModelChoices = topModels(items); }).catch(() => {});
       void startRemote(() => ({ ...remoteSnapshot(sessions), project: process.cwd(), models: remoteModelChoices, version: cliVersion, update: newVersion, updateError }), async (command, commandId) => {
         if (command.type === 'update') { switchSession(current); void update(); return; }
+        if (command.type === 'delegate') {
+          const state = command.session ? remoteParents.get(command.session) : undefined;
+          if (!validRemoteDelegation(command, state) || !command.session || !command.text || !command.parentRunId) return;
+          if (sessions.some(item => item.id === command.session)) return;
+          const session = createSession(command.session); session.mode = 'supervised'; session.parentId = `web:${command.parentRunId}`; persist();
+          void startSessionTask(session, command.text, undefined, true); return;
+        }
         if (command.type === 'new') {
           if (command.session && sessions.some(item => item.id === command.session)) return;
           if (command.project && command.project !== process.cwd()) { say('Remote thread was not started: this CLI is connected to a different project.'); return; }
@@ -237,7 +246,9 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
         if (command.type === 'cancel') cancelCurrent();
         else if (command.type === 'mode' && modes.includes(command.mode as Mode)) setMode(command.mode as Mode);
         else if (command.type === 'input' && command.text) submitMessage(command.text, true);
-      }, error => { if (!closing) say(`Remote connection: ${error}`); }, machines => { remoteMachines = machines; if (!closing && selectedRemote) renderRemote(); }).then(connection => { if (closing) connection.stop(); else { remoteConnection = connection; saveDefaults({ remoteEnabled: true }); say('Remote mode enabled. Sessions appear in /sessions.'); } }).catch(error => say(`Remote control failed: ${error instanceof Error ? error.message : 'Unknown error'}`)).finally(() => { connectingRemote = false; });
+      }, error => { if (!closing) say(`Remote connection: ${error}`); }, machines => { remoteMachines = machines; if (!closing && selectedRemote) renderRemote(); }, parents => {
+        remoteParents = updateRemoteParents(sessions, parents);
+      }).then(connection => { if (closing) connection.stop(); else { remoteConnection = connection; saveDefaults({ remoteEnabled: true }); say('Remote mode enabled. Sessions appear in /sessions.'); } }).catch(error => say(`Remote control failed: ${error instanceof Error ? error.message : 'Unknown error'}`)).finally(() => { connectingRemote = false; });
       return;
     }
     if (message === '/sessions') { openSessions(); return; }
@@ -322,12 +333,16 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
     if (parentSignal?.aborted) cancelChild();
     const ceiling = parent?.mode;
     const effectiveMode = () => {
+      if (session.parentId?.startsWith('web:')) {
+        const state = remoteParents.get(session.id);
+        return remoteChildMode(session.mode, session.parentId, state);
+      }
       if (!parent) return session.mode;
       if (parent.mode === 'plan' || session.mode === 'plan') return 'plan';
       if (ceiling === 'supervised' || parent.mode === 'supervised' || session.mode === 'supervised') return 'supervised';
       return 'auto';
     };
-    return runLocalAgent({ client, model: chosenModel, prompt: message, getMode: effectiveMode, threadContext: { id: session.id, parentId: parent?.id },
+    return runLocalAgent({ client, model: chosenModel, prompt: message, getMode: effectiveMode, threadContext: { id: session.id, parentId: parent?.id ?? (session.parentId?.startsWith('web:') ? session.parentId.slice(4) : undefined) },
       sendThread: async (sessionId, text) => {
         const target = sessions.find(item => item.id === sessionId);
         if (!target || !target.busy || (threadParents.get(target.id) !== session && threadParents.get(session.id) !== target)) throw new Error('Target must be a running parent or child thread.');
@@ -339,10 +354,11 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
         const ceiling = effectiveMode();
         if (ceiling === 'plan') throw new Error('Thread messaging is unavailable in plan mode.');
         const requestKey = createHash('sha256').update(`cli-message:${session.runId}:${callId}`).digest('hex');
-        await webThreadsRequest(undefined, { action: 'send_agent', thread_id: threadId, message: text, request_key: requestKey, ceiling, ...(repositoryId ? { repository_id: repositoryId } : {}) });
+        const projectId = repositoryId ?? remoteParents.get(session.id)?.repository_id;
+        await webThreadsRequest(undefined, { action: 'send_agent', thread_id: threadId, message: text, request_key: requestKey, ceiling, ...(projectId ? { repository_id: projectId } : {}) });
         return 'Message queued.';
       } : undefined,
-      spawnThread: parent || followup ? undefined : async task => {
+      spawnThread: parent || followup || session.parentId?.startsWith('web:') ? undefined : async task => {
         if (children >= 3) throw new Error('Thread limit reached for this run.');
         if (session.controller?.signal.aborted) throw new Error('Parent task was cancelled.');
         children++;

@@ -336,3 +336,17 @@ CREATE TABLE web_thread_inbox (
 CREATE INDEX web_thread_inbox_recipient ON web_thread_inbox (recipient_run_id, id);
 ALTER TABLE remote_commands ADD COLUMN request_key text;
 CREATE UNIQUE INDEX remote_commands_request_key ON remote_commands (machine_id, request_key) WHERE request_key IS NOT NULL;
+
+-- Durable relationships for web-agent children on connected CLI machines.
+CREATE TABLE web_cli_delegations (
+  parent_run_id bigint NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  call_id text NOT NULL,
+  machine_id uuid NOT NULL,
+  session_id text NOT NULL,
+  task_hash text NOT NULL,
+  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','completed','failed','stopped')),
+  result text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (parent_run_id, call_id),
+  UNIQUE (machine_id, session_id)
+);

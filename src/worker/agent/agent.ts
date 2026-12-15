@@ -110,7 +110,7 @@ export async function runAgent(
   step?: Pick<Step, 'name' | 'config'>,
   upstream: StepOutput[] = [],
   rules = '',
-  continuation?: { deadline: number; checkpoint?: AgentCheckpoint; beforeCommand?: () => Promise<void>; getMode?: () => Promise<'auto' | 'plan' | 'supervised'>; authorizeCommand?: (callId: string, command: string) => Promise<'run' | 'skip' | 'pause'>; spawnThread?: (callId: string, task: string) => Promise<string>; sendThread?: (callId: string, threadId: string, message: string) => Promise<void>; sendCliThread?: (callId: string, machineId: string, sessionId: string, message: string) => Promise<void>; listCliThreads?: () => Promise<unknown>; receiveMessages?: (callId: string) => Promise<{ id: string; sender: string | null; content: string }[]>; readThread?: (childId: string) => Promise<{ status: string; result: string; diff: string }>; finishThreads?: () => Promise<{ id: string; status: string; result: string; diff: string }[]> },
+  continuation?: { deadline: number; checkpoint?: AgentCheckpoint; beforeCommand?: () => Promise<void>; getMode?: () => Promise<'auto' | 'plan' | 'supervised'>; authorizeCommand?: (callId: string, command: string) => Promise<'run' | 'skip' | 'pause'>; spawnThread?: (callId: string, task: string) => Promise<string>; spawnCliThread?: (callId: string, machineId: string, task: string) => Promise<string>; sendThread?: (callId: string, threadId: string, message: string) => Promise<void>; sendCliThread?: (callId: string, machineId: string, sessionId: string, message: string) => Promise<void>; listCliThreads?: () => Promise<unknown>; receiveMessages?: (callId: string) => Promise<{ id: string; sender: string | null; content: string }[]>; readThread?: (childId: string) => Promise<{ status: string; result: string; diff: string }>; finishThreads?: () => Promise<{ id: string; status: string; result: string; diff: string }[]> },
   environment?: string,
   onDiagnostic: (message: string) => unknown = async () => {},
   onRecord: (message: string) => unknown = async () => {}
@@ -257,7 +257,7 @@ export async function runAgent(
     const call = Array.isArray(calls) && calls.length === 1 ? calls[0] : undefined;
     const callId = dig(call, 'id'), callArguments = dig(call, 'function', 'arguments');
     const callName = dig(call, 'function', 'name');
-    if (dig(call, 'type') !== 'function' || typeof callId !== 'string' || !(callName === 'shell' || (callName === 'spawn_thread' && continuation?.spawnThread) || (callName === 'wait_thread' && continuation?.readThread) || (callName === 'send_thread' && continuation?.sendThread) || (callName === 'send_cli_thread' && continuation?.sendCliThread) || (callName === 'list_cli_threads' && continuation?.listCliThreads))) {
+    if (dig(call, 'type') !== 'function' || typeof callId !== 'string' || !(callName === 'shell' || (callName === 'spawn_thread' && continuation?.spawnThread) || (callName === 'spawn_cli_thread' && continuation?.spawnCliThread) || (callName === 'wait_thread' && continuation?.readThread) || (callName === 'send_thread' && continuation?.sendThread) || (callName === 'send_cli_thread' && continuation?.sendCliThread) || (callName === 'list_cli_threads' && continuation?.listCliThreads))) {
       await record({ type: 'model_error', reason: 'invalid tool call', response });
       throw new Error('SIE agent returned an invalid tool call.');
     }
@@ -267,8 +267,8 @@ export async function runAgent(
       await onDiagnostic(`Invalid shell arguments: malformed JSON or missing arguments. Argument length: ${typeof callArguments === 'string' ? callArguments.length : 'not a string'}.`);
       throw new Error('SIE agent returned invalid tool arguments.');
     }
-    if (callName === 'spawn_thread' || callName === 'wait_thread' || callName === 'send_thread' || callName === 'send_cli_thread' || callName === 'list_cli_threads') {
-      const keys = callName === 'spawn_thread' ? ['task'] : callName === 'wait_thread' ? ['thread_id'] : callName === 'send_thread' ? ['thread_id', 'message'] : callName === 'send_cli_thread' ? ['machine_id', 'session_id', 'message'] : [];
+    if (callName === 'spawn_thread' || callName === 'spawn_cli_thread' || callName === 'wait_thread' || callName === 'send_thread' || callName === 'send_cli_thread' || callName === 'list_cli_threads') {
+      const keys = callName === 'spawn_thread' ? ['task'] : callName === 'spawn_cli_thread' ? ['machine_id', 'task'] : callName === 'wait_thread' ? ['thread_id'] : callName === 'send_thread' ? ['thread_id', 'message'] : callName === 'send_cli_thread' ? ['machine_id', 'session_id', 'message'] : [];
       if (!isRecord(args) || Object.keys(args).some(item => !keys.includes(item)) || keys.some(key => typeof args[key] !== 'string' || !(args[key] as string).trim() || (args[key] as string).length > 16000)) throw new Error('SIE agent returned invalid thread arguments.');
       latestCheckpoint = { model: modelName, turn, messages, maxCompletionTokens, reply: response };
       return response;
@@ -375,6 +375,15 @@ export async function runAgent(
       return JSON.stringify(result);
     },
   });
+  const spawnCli = continuation?.spawnCliThread && tool({
+    name: 'spawn_cli_thread', description: 'Start a supervised child on an online CLI machine from list_cli_threads, then wait_thread for its result.', strict: true, errorFunction: null,
+    parameters: { type: 'object' as const, properties: { machine_id: { type: 'string' }, task: { type: 'string' } }, required: ['machine_id', 'task'], additionalProperties: false as const },
+    execute: async (input, _context, details) => {
+      if (await continuation.getMode?.() === 'plan') return 'Thread spawning is unavailable in plan mode.';
+      try { const args = input as { machine_id: string; task: string }; return `Started child thread ${await continuation.spawnCliThread!(details?.toolCall?.callId ?? '', args.machine_id, args.task)}.`; }
+      catch (error) { return `Unable to start CLI child thread: ${errorMessage(error)}`; }
+    },
+  });
   const sendThread = continuation?.sendThread && tool({
     name: 'send_thread', description: 'Queue a message to a running parent or child web thread. Messages never answer approvals.', strict: true, errorFunction: null,
     parameters: { type: 'object' as const, properties: { thread_id: { type: 'string' }, message: { type: 'string' } }, required: ['thread_id', 'message'], additionalProperties: false as const },
@@ -400,7 +409,7 @@ export async function runAgent(
   });
   const gateway = { baseURL: `${process.env.SIE_BASE_URL?.replace(/\/+$/, '') || 'http://sie.invalid'}/v1`, chat: { completions: { create: askModel } } } as unknown as OpenAIClient;
   const agent = new Agent({
-    name: 'Eniloop coding agent', instructions, tools: [shell, ...(spawnThread ? [spawnThread] : []), ...(waitThread ? [waitThread] : []), ...(sendThread ? [sendThread] : []), ...(listCli ? [listCli] : []), ...(sendCli ? [sendCli] : [])],
+    name: 'Eniloop coding agent', instructions, tools: [shell, ...(spawnThread ? [spawnThread] : []), ...(spawnCli ? [spawnCli] : []), ...(waitThread ? [waitThread] : []), ...(sendThread ? [sendThread] : []), ...(listCli ? [listCli] : []), ...(sendCli ? [sendCli] : [])],
     model: new OpenAIChatCompletionsModel(gateway, modelName), modelSettings: { parallelToolCalls: false },
   });
   try {

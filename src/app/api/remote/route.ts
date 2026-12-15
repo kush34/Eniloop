@@ -48,11 +48,29 @@ export async function POST(request: NextRequest) {
         await client.query('BEGIN');
         await client.query('UPDATE remote_machines SET seen_at=now(), snapshot=$2 WHERE id=$1', [body.id, JSON.stringify(body.snapshot)]);
         if (body.ack) await client.query('DELETE FROM remote_commands WHERE machine_id=$1 AND id <= $2', [body.id, body.ack]);
-        const commands = await client.query("SELECT id::text, payload FROM remote_commands WHERE machine_id=$1 AND (created_at > now() - interval '30 seconds' OR (payload->>'type'='message' AND created_at > now() - interval '1 day')) ORDER BY id LIMIT 100", [body.id]);
-        await client.query("DELETE FROM remote_commands WHERE machine_id=$1 AND created_at <= now() - interval '30 seconds' AND (payload->>'type' IS DISTINCT FROM 'message' OR created_at <= now() - interval '1 day')", [body.id]);
+        const commands = await client.query("SELECT id::text, payload FROM remote_commands WHERE machine_id=$1 AND (created_at > now() - interval '30 seconds' OR (payload->>'type' IN ('message','delegate') AND created_at > now() - interval '1 day')) ORDER BY id LIMIT 100", [body.id]);
+        await client.query("DELETE FROM remote_commands WHERE machine_id=$1 AND created_at <= now() - interval '30 seconds' AND (COALESCE(payload->>'type','') NOT IN ('message','delegate') OR created_at <= now() - interval '1 day')", [body.id]);
         const peers = await client.query("SELECT id, name, snapshot, true AS online FROM remote_machines WHERE owner=$1 AND id<>$2 AND seen_at > now() - interval '20 seconds' ORDER BY seen_at DESC LIMIT 100", [machine.rows[0].owner, body.id]);
+        const table = await client.query<{ available: boolean }>("SELECT to_regclass('public.web_cli_delegations') IS NOT NULL AS available");
+        let parents: unknown[] = [];
+        if (table.rows[0].available) {
+          await client.query("UPDATE web_cli_delegations SET status='failed',result='The remote machine did not start the child within one minute.' WHERE machine_id=$1 AND status='queued' AND created_at < now() - interval '1 minute'", [body.id]);
+          const snapshot = body.snapshot as { sessions?: { id?: unknown; parentId?: unknown; busy?: unknown; activity?: unknown; entries?: { kind?: unknown; role?: unknown; text?: unknown }[] }[] };
+          for (const session of Array.isArray(snapshot.sessions) ? snapshot.sessions.slice(0, 30) : []) {
+            if (!session || typeof session.id !== 'string' || typeof session.parentId !== 'string' || !/^web:[1-9]\d{0,17}$/.test(session.parentId) || typeof session.busy !== 'boolean') continue;
+            const entries = Array.isArray(session.entries) ? session.entries : [];
+            const answer = [...entries].reverse().find(entry => entry && entry.kind === 'message' && entry.role === 'assistant' && typeof entry.text === 'string');
+            const status = session.busy ? 'running' : session.activity === 'Cancelled' ? 'stopped' : session.activity === 'Error' ? 'failed' : session.activity === 'Done' ? 'completed' : 'queued';
+            const text = typeof answer?.text === 'string' ? answer.text.slice(0, 12000) : status === 'failed' ? 'Remote child failed; inspect its session for details.' : '';
+            await client.query("UPDATE web_cli_delegations SET status=$4,result=$5 WHERE machine_id=$1 AND session_id=$2 AND parent_run_id=$3 AND status IN ('queued','running')", [body.id, session.id, session.parentId.slice(4), status, text]);
+          }
+          const rows = await client.query(`SELECT d.session_id,d.parent_run_id::text AS parent_id,r.status,COALESCE(c.mode,'auto') AS mode,r.issue_snapshot->>'_eniloo_repository_id' AS repository_id
+            FROM web_cli_delegations d JOIN runs r ON r.id=d.parent_run_id LEFT JOIN agent_run_controls c ON c.run_id=r.id
+            WHERE d.machine_id=$1 AND r.requester=$2 AND d.status IN ('queued','running')`, [body.id, machine.rows[0].owner]);
+          parents = rows.rows;
+        }
         await client.query('COMMIT');
-        return reply({ commands: commands.rows, machines: peers.rows });
+        return reply({ commands: commands.rows, machines: peers.rows, parents });
       } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
     }
     const user = await owner(request, body.csrf);

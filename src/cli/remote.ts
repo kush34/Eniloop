@@ -8,6 +8,7 @@ import type { Mode } from './modes.ts';
 
 export type RemoteSession = { parentId?: string; modelId?: string; id: string; title: string; mode: Mode; activity: string; busy: boolean; updatedAt?: number; idleId?: string; questionId?: string; question?: string; runId?: string; entries: TranscriptEntry[] };
 export type RemoteMachine = { id: string; name: string; online: boolean; snapshot: { sessions?: RemoteSession[]; project?: string; models?: { id: string; name: string }[] } };
+export type RemoteParent = { session_id: string; parent_id: string; status: string; mode: Mode; repository_id?: string };
 type Machine = RemoteMachine;
 
 function server() {
@@ -64,7 +65,7 @@ export async function remoteCommand(args: string[]) {
   process.stdout.write('Command queued. Use remote machines to inspect progress.\n');
 }
 
-export async function startRemote(snapshot: () => unknown, handle: (command: RemoteCommand, commandId: string) => void | Promise<void>, onError: (message: string) => void, onMachines: (machines: RemoteMachine[]) => void = () => {}) {
+export async function startRemote(snapshot: () => unknown, handle: (command: RemoteCommand, commandId: string) => void | Promise<void>, onError: (message: string) => void, onMachines: (machines: RemoteMachine[]) => void = () => {}, onParents: (parents: RemoteParent[]) => void = () => {}) {
   const token = (await credentialsForRemote()).accessToken;
   const registration = await request({ action: 'register', name: hostname() }, token);
   const id = String(registration.id), secret = String(registration.secret);
@@ -76,13 +77,14 @@ export async function startRemote(snapshot: () => unknown, handle: (command: Rem
       if (closed) return;
       failed = false;
       onMachines(Array.isArray(data.machines) ? data.machines as RemoteMachine[] : []);
+      onParents(Array.isArray(data.parents) ? data.parents as RemoteParent[] : []);
       for (const item of data.commands as { id: string; payload: RemoteCommand }[]) {
         if (ack && BigInt(item.id) <= BigInt(ack)) continue;
         await handle(item.payload, item.id); ack = item.id;
       }
-    } catch (error) { onMachines([]); if (!failed) onError(error instanceof Error ? error.message : 'Remote connection failed.'); failed = true; }
+    } catch (error) { onMachines([]); onParents([]); if (!failed) onError(error instanceof Error ? error.message : 'Remote connection failed.'); failed = true; }
     if (!closed) timer = setTimeout(poll, 2000);
   };
   void poll();
-  return { stop: () => { closed = true; if (timer) clearTimeout(timer); return request({ action: 'disconnect', id, secret }).then(() => {}, () => {}); }, send: async (machineId: string, command: RemoteCommand) => { const credential = await credentialsForRemote(); await request({ action: 'command', id: machineId, command }, credential.accessToken); } };
+  return { stop: () => { closed = true; onParents([]); if (timer) clearTimeout(timer); return request({ action: 'disconnect', id, secret }).then(() => {}, () => {}); }, send: async (machineId: string, command: RemoteCommand) => { const credential = await credentialsForRemote(); await request({ action: 'command', id: machineId, command }, credential.accessToken); } };
 }

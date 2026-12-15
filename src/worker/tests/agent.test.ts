@@ -63,6 +63,17 @@ test('web agent receives queued thread messages as context and can send a reply'
   assert.deepEqual(sent, ['send-1:42:Will do']);
 });
 
+test('web agent can request a supervised child on a selected machine', async () => {
+  let calls = 0;
+  const client = { chatCompletions: async ({ messages }: ChatRequest) => {
+    if (calls++ === 0) return { choices: [{ finish_reason: 'tool_calls' as const, message: { role: 'assistant' as const, content: null, tool_calls: [{ id: 'remote-1', type: 'function' as const, function: { name: 'spawn_cli_thread', arguments: JSON.stringify({ machine_id: 'machine', task: 'Inspect' }) } }] } }] };
+    assert.match(text(messages.at(-1)), /cli:machine:abc12345/);
+    return stop('Started');
+  } };
+  const result = await runAgent(client, idle, {}, undefined, undefined, undefined, [], '', { deadline: Infinity, spawnCliThread: async (callId, machine, task) => { assert.deepEqual([callId, machine, task], ['remote-1', 'machine', 'Inspect']); return 'cli:machine:abc12345'; } });
+  assert.equal(result, 'Started');
+});
+
 test('checkout rejects invalid repository and commit before executing Git', async () => {
   await assert.rejects(checkout(idle, '../bad', 'a'.repeat(40), 'token'), /Invalid repository/);
   await assert.rejects(checkout(idle, 'owner/repo', 'bad', 'token'), /Invalid repository/);

@@ -23,7 +23,9 @@ export async function spawnWebThread(pool: Pool, parent: Parent, callId: string,
     }
     const parentOfParent = await client.query('SELECT 1 FROM web_thread_delegations WHERE child_run_id=$1', [parent.run_id]);
     if (parentOfParent.rowCount) throw new Error('Child threads cannot spawn more threads.');
-    const count = await client.query<{ count: string }>('SELECT count(*)::text AS count FROM web_thread_delegations WHERE parent_run_id=$1', [parent.run_id]);
+    const remoteTable = await client.query<{ available: boolean }>("SELECT to_regclass('public.web_cli_delegations') IS NOT NULL AS available");
+    if (remoteTable.rows[0].available && (await client.query('SELECT 1 FROM web_cli_delegations WHERE parent_run_id=$1 AND call_id=$2', [parent.run_id, callId])).rowCount) throw new Error('Thread call was already used for another target.');
+    const count = await client.query<{ count: string }>(remoteTable.rows[0].available ? 'SELECT ((SELECT count(*) FROM web_thread_delegations WHERE parent_run_id=$1) + (SELECT count(*) FROM web_cli_delegations WHERE parent_run_id=$1))::text AS count' : 'SELECT count(*)::text AS count FROM web_thread_delegations WHERE parent_run_id=$1', [parent.run_id]);
     if (Number(count.rows[0].count) >= 3) throw new Error('Thread limit reached for this run.');
     const controls = await client.query<{ mode: AgentMode }>('SELECT mode FROM agent_run_controls WHERE run_id=$1 FOR SHARE', [parent.run_id]);
     const mode = controls.rows[0]?.mode ?? 'auto';
@@ -42,7 +44,46 @@ export async function spawnWebThread(pool: Pool, parent: Parent, callId: string,
   finally { client.release(); }
 }
 
+/** Queue a supervised child on a connected machine, fenced by the parent job lease. */
+export async function spawnCliChild(pool: Pool, parent: Parent, callId: string, machineId: string, task: string): Promise<string> {
+  if (!callId || callId.length > 200 || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(machineId) || !task.trim() || task.length > 16000 || task.trim().startsWith('/')) throw new Error('Invalid remote child task.');
+  const hash = digest(JSON.stringify({ machineId, task }));
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const parentRow = await client.query(`SELECT r.id FROM runs r JOIN jobs j ON j.run_id=r.id WHERE r.id=$1 AND r.requester=$2 AND r.status='inspecting'
+      AND j.id=$3 AND j.lease_token=$4 AND j.lease_until > now() AND j.finished_at IS NULL FOR UPDATE OF r,j`, [parent.run_id, parent.requester, parent.id, parent.lease_token]);
+    if (!parentRow.rowCount) throw new Error('Parent run is no longer active.');
+    const previous = await client.query<{ machine_id: string; session_id: string; task_hash: string }>('SELECT machine_id::text,session_id,task_hash FROM web_cli_delegations WHERE parent_run_id=$1 AND call_id=$2', [parent.run_id, callId]);
+    if (previous.rowCount) {
+      if (previous.rows[0].task_hash !== hash) throw new Error('Thread call was already used for a different task.');
+      await client.query('COMMIT');
+      return `cli:${previous.rows[0].machine_id}:${previous.rows[0].session_id}`;
+    }
+    if ((await client.query('SELECT 1 FROM web_thread_delegations WHERE parent_run_id=$1 AND call_id=$2', [parent.run_id, callId])).rowCount) throw new Error('Thread call was already used for another target.');
+    if ((await client.query('SELECT 1 FROM web_thread_delegations WHERE child_run_id=$1', [parent.run_id])).rowCount) throw new Error('Child threads cannot spawn more threads.');
+    const count = await client.query<{ count: string }>('SELECT ((SELECT count(*) FROM web_thread_delegations WHERE parent_run_id=$1) + (SELECT count(*) FROM web_cli_delegations WHERE parent_run_id=$1))::text AS count', [parent.run_id]);
+    if (Number(count.rows[0].count) >= 3) throw new Error('Thread limit reached for this run.');
+    const controls = await client.query<{ mode: AgentMode }>('SELECT mode FROM agent_run_controls WHERE run_id=$1 FOR SHARE', [parent.run_id]);
+    if (controls.rows[0]?.mode === 'plan') throw new Error('Thread spawning is unavailable in plan mode.');
+    const machine = await client.query<{ snapshot: { sessions?: { id?: string }[] } }>("SELECT snapshot FROM remote_machines WHERE id=$1 AND owner=$2 AND seen_at > now() - interval '20 seconds' FOR SHARE", [machineId, parent.requester]);
+    if (!machine.rowCount) throw new Error('Machine is offline or unavailable.');
+    const sessionId = digest(`web-cli:${parent.run_id}:${callId}`).slice(0, 8);
+    if (Array.isArray(machine.rows[0].snapshot.sessions) && machine.rows[0].snapshot.sessions.some(session => session?.id === sessionId)) throw new Error('Generated session ID is already in use.');
+    await client.query('INSERT INTO web_cli_delegations (parent_run_id,call_id,machine_id,session_id,task_hash) VALUES ($1,$2,$3,$4,$5)', [parent.run_id, callId, machineId, sessionId, hash]);
+    await client.query('INSERT INTO remote_commands (machine_id,payload,request_key) VALUES ($1,$2,$3)', [machineId, JSON.stringify({ type: 'delegate', session: sessionId, text: task, parentRunId: String(parent.run_id) }), digest(`web-cli-command:${parent.run_id}:${callId}`)]);
+    await client.query('COMMIT');
+    return `cli:${machineId}:${sessionId}`;
+  } catch (error) { await client.query('ROLLBACK'); throw error; }
+  finally { client.release(); }
+}
+
 export async function readWebChild(pool: Pool, parentId: string | number, childId: string): Promise<{ status: string; result: string; diff: string }> {
+  if (childId.startsWith('cli:')) {
+    const child = (await listWebChildren(pool, parentId)).find(item => item.id === childId);
+    if (!child) throw new Error('Thread is not a child of this run.');
+    return { status: child.status, result: child.result, diff: child.diff };
+  }
   if (!/^[1-9]\d{0,17}$/.test(childId)) throw new Error('Invalid child thread.');
   const result = await pool.query<{ status: string; result: string | null; diff: string | null }>(`SELECT r.status,
     (SELECT message FROM run_events WHERE run_id=r.id AND kind IN ('agent','error') ORDER BY id DESC LIMIT 1) AS result,
@@ -54,7 +95,16 @@ export async function readWebChild(pool: Pool, parentId: string | number, childI
 
 export async function listWebChildren(pool: Pool, parentId: string | number) {
   const children = await pool.query<{ id: string }>('SELECT child_run_id::text AS id FROM web_thread_delegations WHERE parent_run_id=$1 ORDER BY child_run_id', [parentId]);
-  return Promise.all(children.rows.map(async ({ id }) => ({ id, ...await readWebChild(pool, parentId, id) })));
+  const local = await Promise.all(children.rows.map(async ({ id }) => ({ id, ...await readWebChild(pool, parentId, id) })));
+  const table = await pool.query<{ available: boolean }>("SELECT to_regclass('public.web_cli_delegations') IS NOT NULL AS available");
+  if (!table.rows[0].available) return local;
+  const remote = await pool.query<{ machine_id: string; session_id: string; status: string; result: string; online: boolean | null; expired: boolean }>(`SELECT d.machine_id::text,d.session_id,d.status,d.result,m.seen_at > now() - interval '20 seconds' AS online,d.created_at < now() - interval '1 minute' AS expired
+    FROM web_cli_delegations d LEFT JOIN remote_machines m ON m.id=d.machine_id WHERE d.parent_run_id=$1 ORDER BY d.session_id`, [parentId]);
+  return [...local, ...remote.rows.map(item => {
+    const offline = !item.online && ['queued', 'running'].includes(item.status);
+    const expired = item.status === 'queued' && item.expired;
+    return { id: `cli:${item.machine_id}:${item.session_id}`, status: offline || expired ? 'failed' : item.status === 'running' ? 'inspecting' : item.status, result: offline ? 'The remote machine disconnected.' : expired ? 'The remote machine did not start the child within one minute.' : item.result, diff: '' };
+  })];
 }
 
 /** The recipient lock bounds its queue and makes retried request keys idempotent. */
