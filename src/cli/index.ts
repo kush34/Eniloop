@@ -10,6 +10,7 @@ import { topModels } from './models.ts';
 import { login, logout, status } from './auth.ts';
 import { appClientId, appUrl, createModelClient, DEFAULT_APP_URL, modelSource } from './model-client.ts';
 import { assertCanUpdate, availableUpdate, cliVersion, installLatest, RESTART_FOR_UPDATE, shellEnv } from './update.ts';
+import { reportCliError, watchCliCrashes } from './telemetry.ts';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +42,7 @@ Environment (optional):
   SIE_BASE_URL               Connect to a SIE server directly, without the web app
   SIE_CODE_MODEL             Default model
   SIE_API_KEY                SIE API key for a direct connection
+  ENILOOP_TELEMETRY=0        Do not send crash reports to your Eniloop app
 `;
 
 const exitCode = (child: ReturnType<typeof spawn>) => new Promise<number>((resolve, reject) => { child.on('error', reject); child.on('exit', code => resolve(code ?? 1)); });
@@ -163,8 +165,11 @@ async function main(args: string[]) {
   process.stdout.write(`${answer}\n`);
 }
 
-main(process.argv.slice(2)).catch(error => {
+// main() reports its own failures; this covers crashes outside it, such as a failed spawn.
+watchCliCrashes();
+main(process.argv.slice(2)).catch(async error => {
   const message = error instanceof Error ? error.message : 'CLI failed.';
   console.error(process.env.ENILOOP_CLI_WATCH === '1' ? message.replaceAll('eniloop login', 'npm run cli -- login') : message);
   process.exitCode = 1;
+  await reportCliError(error, 'main');
 });

@@ -118,6 +118,21 @@ A new trusted publisher expires unless it publishes successfully within 2 days, 
 
 Set `SIE_BASE_URL` to your SIE server and `SIE_API_KEY` if authentication is required. Set `SIE_CODE_MODEL` to a deployed generation model that supports tool calling; the [sample configuration](.env.sample) uses `Qwen/Qwen3.5-4B`. Runs can use their selected generation model; workflow drafts and runs started from Loops use `SIE_CODE_MODEL`. Older runs without a saved model also use it for chat. At startup, Eniloop checks that the server provides the required scoring and generation capabilities. See the [SIE cookbook](https://github.com/superlinked/cookbook) for more examples.
 
+## Telemetry
+
+The app records browser and server errors in the `telemetry_events` table and prints them to the server log, so a failing page can be diagnosed after the fact. Browser reports cover uncaught errors, unhandled promise rejections (including stream failures such as `Error in input stream`) and React render errors. Server reports come from Next.js's `onRequestError` hook and cover page renders, route handlers, server actions and middleware.
+
+For an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-telemetry.sql`. Recent errors:
+
+```sql
+SELECT created_at, kind, route, source, message
+FROM telemetry_events ORDER BY id DESC LIMIT 50;
+```
+
+Reports include the error message, stack, route, source file, user agent and Next.js error digest. Cookies and request bodies are not stored. The public `/api/telemetry` endpoint accepts only the known error kinds, limits request size and throttles reports per client. Rows are kept until you delete them.
+
+The CLI reports uncaught crashes and command failures as `cli-error` once you are signed in, to the app you signed in to. Set `ENILOOP_TELEMETRY=0` to opt out; prompts and file contents are never included.
+
 ## Try it out
 
 1. In **Home**, start a run with a small test issue using `#<issue number>`. Follow the file inspection, plan, and agent activity in the timeline.
