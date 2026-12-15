@@ -14,6 +14,7 @@ test('sessions persist separately for each working directory with private permis
     const session = newSession();
     session.title = 'First';
     session.mode = 'auto';
+    session.parentId = 'parent01';
     session.history.push({ role: 'user', content: 'hello' });
     first.save([session]);
     assert.deepEqual(first.load(), [session]);

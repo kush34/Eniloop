@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { matchesThread, threadGroup, threadHref, type ThreadSummary } from '../lib/threads';
+import { matchesThread, threadGroup, threadHref, threadPreferenceKey, type ThreadSummary } from '../lib/threads';
 import { CheckCircle2, CircleHelp, LoaderCircle } from 'lucide-react';
 import { Icon } from './sidebar';
 import { ThreadActions, useDispositions } from './thread-preferences';
@@ -17,15 +17,16 @@ function ThreadCard({ thread, repository, active, scope, naturallySettled }: { t
   return <div className="thread-card-wrap"><WorkspaceLink className="thread-card" href={href} aria-current={active ? 'page' : undefined} title={thread.title}>
     <span className="thread-row thread-row-top"><span className="thread-repo">{thread.remote ? thread.remote.machineName : [repository.split('/').pop(), 'E2B'].filter(Boolean).join(' · ')}</span><span className="thread-age">{thread.age}</span></span>
     <strong className="thread-title">{thread.title}</strong>
+    {(thread.remote?.parentId || thread.parentRunId) && <span className="thread-repo">Parent: {thread.remote?.parentId ?? thread.parentRunId}</span>}
     <span className="thread-row"><span className="thread-repo">{thread.remote ? 'Thread' : thread.chat ? 'Chat' : `Run #${thread.id}`}</span><span className="thread-row-status">{thread.chat && thread.model ? <span className="thread-card-model" role="img" aria-label={thread.label} title={thread.label}><ProviderLogo name={thread.model}/></span> : <StatusPill tone={thread.tone === 'success' ? 'success' : thread.tone === 'danger' ? 'danger' : 'neutral'}>{thread.label}</StatusPill>}{thread.indicator === 'completed' ? <CheckCircle2 className="thread-indicator thread-indicator-completed" size={16} role="img" aria-label="Completed"/> : thread.indicator === 'working' ? <LoaderCircle className="thread-indicator thread-indicator-working" size={16} role="img" aria-label="Working"/> : thread.indicator === 'input' ? <CircleHelp className="thread-indicator thread-indicator-input" size={16} role="img" aria-label="Input needed"/> : null}</span></span>
-  </WorkspaceLink><ThreadActions id={`${scope}:${thread.id}`} naturallySettled={naturallySettled} version={thread.version} compact/></div>;
+  </WorkspaceLink><ThreadActions id={threadPreferenceKey(scope, thread.id)} legacyId={`${scope}:${thread.id}`} naturallySettled={naturallySettled} version={thread.version} compact/></div>;
 }
 
 // `message` replaces the list when there is nothing to show yet (signed out, not connected, load error).
 export function ThreadPanel({ threads, repository = '', activeId, message, children, scope = '', workingThreads }: { workingThreads?: ReadonlySet<string>; scope?: string; threads: ThreadSummary[]; repository?: string; activeId?: string; message?: string; children?: ReactNode }) {
   const { values, now } = useDispositions();
   const displayed: ThreadSummary[] = threads.map(thread => {
-    const state = values[`${scope}:${thread.id}`];
+    const state = values[threadPreferenceKey(scope, thread.id)] ?? values[`${scope}:${thread.id}`];
     const working = workingThreads?.has(`${scope}:${thread.id}`);
     const current = working ? { ...thread, group: 'working' as const, indicator: 'working' as const } : thread;
     const group = threadGroup(current, state, now);

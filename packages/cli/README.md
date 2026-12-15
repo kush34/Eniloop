@@ -15,3 +15,17 @@ To use your own SIE server instead, set `SIE_BASE_URL` (plus `SIE_CODE_MODEL` an
 To update, run `eniloop update`, or `/update` inside a session, which installs the latest version and restarts where you were. A machine connected with `/remote` can also be updated from the web app's Machines page. Self-update works with a global npm install; `eniloop --version` shows what you have.
 
 Run `eniloop --help` for all commands. Full documentation is in the [repository](https://github.com/kush34/Eniloop#cli).
+
+## Threads MCP
+
+After signing in, connect an MCP client to the stdio command `eniloop threads-mcp`. Enable `/remote` in the interactive CLI on each machine you want to use, and keep those sessions open. For example, an MCP client that accepts a JSON server configuration can use:
+
+```json
+{ "mcpServers": { "eniloop-threads": { "command": "eniloop", "args": ["threads-mcp"] } } }
+```
+
+The server lists machines and recent CLI sessions, filters them by pool, reads their recent activity, starts tasks, queues messages, cancels running tasks, and settles, reopens, snoozes, or wakes threads. It can list, read, and organize web runs and chats, start or stop a web run, and send a message to a web chat or running web agent. A question about a run does not steer or approve its agent. Thread organization is shared with the web app. Existing installations need the database migrations `src/worker/db/migrate-thread-dispositions.sql`, `src/worker/db/migrate-web-thread-delegations.sql`, and `src/worker/db/migrate-cross-machine-threads.sql` before using these features. Starting a CLI task through MCP uses the destination CLI's default permission mode; web runs default to supervised mode and do not automatically create pull requests.
+
+A web agent can delegate up to three children in total across web and connected CLI machines. A cross-machine child runs in the connected CLI's current project using its current model, and is always supervised. The CLI must remain connected; losing the connection stops the child, and the parent reports the failure. A child that does not start within one minute is reported as failed. Parent cancellation also stops the child, subject to relay polling delay. A CLI agent cannot yet spawn a linked child on another machine or a web worker. Child web patches stay in their own sandbox and are not applied to the parent automatically.
+
+A queued message never answers an approval or question. Once accepted by the CLI, pending messages are saved locally and top-level sessions resume them on restart; child-session queues remain paused until that session is started again. An in-progress task interrupted by a crash is not automatically retried. Remote CLI requests are queued through the relay; a queued response does not guarantee the machine applied the request. The relay exposes recent CLI snapshots, not a complete transcript.

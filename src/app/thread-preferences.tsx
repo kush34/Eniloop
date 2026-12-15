@@ -9,6 +9,37 @@ const defaults: Presets = { evening: '18:00', morning: '09:00', hours: 1 };
 const settingsKey = 'eniloo-snooze-presets';
 const stateKey = 'eniloo-thread-dispositions';
 const emptyDispositions: Record<string, Disposition> = {};
+let shared: Record<string, Disposition> = {};
+let csrfToken: string | undefined;
+let listeners = 0;
+let poll: ReturnType<typeof setInterval> | undefined;
+let refresh: Promise<void> | undefined;
+let revision = 0;
+let writes: Promise<void> = Promise.resolve();
+const changed = () => window.dispatchEvent(new Event('thread-preferences'));
+async function refreshShared() {
+  if (refresh) return refresh;
+  const started = revision;
+  refresh = (async () => {
+    const response = await fetch('/api/thread-dispositions', { cache: 'no-store' });
+    if (response.status === 401) { csrfToken = undefined; shared = {}; changed(); return; }
+    if (!response.ok) throw new Error('Shared thread preferences are unavailable.');
+    const data = await response.json() as { dispositions: Record<string, Disposition>; csrf?: string };
+    if (started === revision) { shared = data.dispositions; csrfToken = data.csrf; changed(); }
+  })().finally(() => { refresh = undefined; });
+  return refresh;
+}
+function updateShared(key: string, disposition: Disposition) {
+  const write = writes.then(async () => {
+    if (!csrfToken) await refreshShared();
+    if (!csrfToken) throw new Error('Sign in to sync thread preferences.');
+    const response = await fetch('/api/thread-dispositions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf: csrfToken, key, disposition }) });
+    if (!response.ok) throw new Error('Shared thread preferences are unavailable.');
+    revision++; shared = { ...shared, [key]: disposition }; changed();
+  });
+  writes = write.catch(() => {});
+  return write;
+}
 function read<T>(key: string, fallback: T): T { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; } }
 function save(key: string, value: unknown) { localStorage.setItem(key, JSON.stringify(value)); window.dispatchEvent(new Event('thread-preferences')); }
 function useStored<T>(key: string, fallback: T) {
@@ -21,10 +52,17 @@ function useStored<T>(key: string, fallback: T) {
   return value;
 }
 export function useDispositions() {
-  const values = useStored<Record<string, Disposition>>(stateKey, emptyDispositions);
+  const local = useStored<Record<string, Disposition>>(stateKey, emptyDispositions);
+  const [remote, setRemote] = useState(shared);
   const [now, setNow] = useState(0);
+  useEffect(() => {
+    const update = () => setRemote(shared);
+    window.addEventListener('thread-preferences', update);
+    if (++listeners === 1) { void refreshShared().catch(() => {}); poll = setInterval(() => { void refreshShared().catch(() => {}); }, 15000); }
+    return () => { window.removeEventListener('thread-preferences', update); if (--listeners === 0 && poll) { clearInterval(poll); poll = undefined; } };
+  }, []);
   useEffect(() => { setNow(Date.now()); const timer = window.setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(timer); }, []);
-  return { values, now };
+  return { values: { ...local, ...remote }, now };
 }
 function nextTime(value: string) {
   const [hours, minutes] = value.split(':').map(Number);
@@ -32,15 +70,15 @@ function nextTime(value: string) {
   if (date.getTime() <= Date.now()) date.setDate(date.getDate() + 1);
   return date.getTime();
 }
-export function ThreadActions({ id, naturallySettled, version, compact = false }: { id: string; naturallySettled: boolean; version?: string; compact?: boolean }) {
+export function ThreadActions({ id, legacyId, naturallySettled, version, compact = false }: { id: string; legacyId?: string; naturallySettled: boolean; version?: string; compact?: boolean }) {
   const { values, now } = useDispositions();
   const presets = useStored<Presets>(settingsKey, defaults);
-  const saved = values[id];
+  const saved = values[id] ?? (legacyId ? values[legacyId] : undefined);
   const disposition = saved?.version && saved.version !== version && !saved.until ? undefined : saved;
   const [custom, setCustom] = useState('');
   const [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
-  function update(value: Disposition) { try { save(stateKey, { ...read<Record<string, Disposition>>(stateKey, {}), [id]: { ...value, version } }); setError(''); } catch { setError('Unable to save thread state in this browser.'); } }
+  function update(value: Disposition) { void updateShared(id, { ...value, version }).then(() => setError('')).catch(() => setError('Unable to save shared thread state. Check the connection and database migration.')); }
   function snooze(until: number) { if (!Number.isFinite(until) || until <= Date.now()) { setError('Choose a future date and time.'); return; } update({ until }); dialog.current?.close(); }
   const snoozed = !!disposition?.until && disposition.until > now;
   if (compact) return <div className="thread-card-actions">

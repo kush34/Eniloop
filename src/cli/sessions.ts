@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { ChatMessage } from '@superlinked/sie-sdk';
 import type { Mode } from './modes.ts';
 
-export type SavedSession = { id: string; title: string; history: ChatMessage[]; updatedAt: number; mode?: Mode };
+export type SavedSession = { id: string; title: string; history: ChatMessage[]; updatedAt: number; mode?: Mode; modelId?: string; parentId?: string; pendingMessages?: string[]; receivedMessageIds?: string[] };
 
 export class SessionStore {
   private readonly path: string;
