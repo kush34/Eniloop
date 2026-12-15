@@ -16,6 +16,8 @@ test('sessions persist separately for each working directory with private permis
     session.mode = 'auto';
     session.parentId = 'parent01';
     session.history.push({ role: 'user', content: 'hello' });
+    session.messageTimings = { 0: { timestamp: 123456 } };
+    session.context = { through: 1, summary: 'Earlier task' };
     first.save([session]);
     assert.deepEqual(first.load(), [session]);
     assert.deepEqual(second.load(), []);

@@ -1,6 +1,6 @@
 import { recentResults } from './recent-results.ts';
 
-export type Model = { name?: string; state?: string; outputs?: string[]; capabilities?: { tools?: boolean }; aliases?: string[]; profiles?: Record<string, unknown> };
+export type Model = { name?: string; state?: string; outputs?: string[]; capabilities?: { tools?: boolean }; aliases?: string[]; profiles?: Record<string, unknown>; context_length?: number | null };
 
 /** Every named model on the server that can generate text. */
 export async function textModels(): Promise<Model[]> {

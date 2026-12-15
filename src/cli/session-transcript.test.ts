@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ScrollBoxRenderable, TextRenderable } from '@opentui/core';
 import { createTestRenderer } from '@opentui/core/testing';
-import { SessionTranscript, transcriptFromHistory, type TranscriptEntry } from './session-transcript.ts';
+import { SessionTranscript, transcriptFromHistory, messageTimingLabel, type TranscriptEntry } from './session-transcript.ts';
 
 test('switching sessions replaces the view and retains background output', async () => {
   const screen = await createTestRenderer({ width: 60, height: 12 });
@@ -33,4 +33,63 @@ test('switching sessions replaces the view and retains background output', async
     transcripts.clear(first); await screen.renderOnce();
     assert.doesNotMatch(contents(), /First task|Background completed/);
   } finally { await screen.dispose(); }
+});
+
+test('completed tool notices collapse without removing questions or other sessions', () => {
+  const first: { entries: TranscriptEntry[] } = { entries: [] };
+  const second: { entries: TranscriptEntry[] } = { entries: [] };
+  let rendered: TranscriptEntry[] = [];
+  const transcripts = new SessionTranscript(first, () => { rendered = []; }, entry => rendered.push(entry));
+  const command: TranscriptEntry = { kind: 'notice', text: '$ pwd' };
+  const result: TranscriptEntry = { kind: 'notice', text: 'Command finished with exit code 0.' };
+  const question: TranscriptEntry = { kind: 'notice', text: 'Which project?' };
+  transcripts.append(first, command);
+  transcripts.append(first, question);
+  transcripts.append(first, result);
+  transcripts.append(second, { kind: 'notice', text: 'Other session' });
+  transcripts.discard(first, new Set([command, result]));
+  assert.deepEqual(rendered, [question]);
+  assert.deepEqual(first.entries, [question]);
+  assert.equal(second.entries.length, 1);
+  transcripts.append(first, { kind: 'message', role: 'assistant', text: 'Answer' });
+  assert.deepEqual(rendered.map(entry => entry.text), ['Which project?', 'Answer']);
+});
+
+test('collapsing a background session does not replace the active session', () => {
+  const first: { entries: TranscriptEntry[] } = { entries: [] }, second: { entries: TranscriptEntry[] } = { entries: [] };
+  let rendered: TranscriptEntry[] = [];
+  const transcripts = new SessionTranscript(first, () => { rendered = []; }, entry => rendered.push(entry));
+  const command: TranscriptEntry = { kind: 'notice', text: '$ pwd' };
+  transcripts.append(first, command);
+  transcripts.switchTo(second);
+  transcripts.append(second, { kind: 'notice', text: 'Active session' });
+  transcripts.discard(first, new Set([command]));
+  assert.deepEqual(rendered.map(entry => entry.text), ['Active session']);
+  transcripts.switchTo(first);
+  assert.deepEqual(rendered, []);
+});
+
+test('restored sessions show tool activity only when auto-collapse is disabled', () => {
+  const history: Parameters<typeof transcriptFromHistory>[0] = [
+    { role: 'user', content: 'Inspect' },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'call', type: 'function', function: { name: 'shell', arguments: '{"command":"pwd"}' } }] },
+    { role: 'tool', tool_call_id: 'call', content: '{"exitCode":0,"stdout":"/tmp","stderr":""}' },
+    { role: 'assistant', content: 'Done' }
+  ];
+  assert.deepEqual(transcriptFromHistory(history).map(entry => entry.text), ['Inspect', 'Done']);
+  assert.deepEqual(transcriptFromHistory(history, false).map(entry => entry.text), ['Inspect', '$ pwd', 'Command finished with exit code 0.', 'Done']);
+});
+
+
+test('message timing survives reconstruction without appearing on old messages or tool notices', () => {
+  const history: Parameters<typeof transcriptFromHistory>[0] = [
+    { role: 'user', content: 'Question' }, { role: 'assistant', content: 'Answer' }, { role: 'user', content: 'Old' }
+  ];
+  const entries = transcriptFromHistory(history, true, { 0: { timestamp: 1000 }, 1: { timestamp: 65000, durationMs: 64000 } });
+  assert.deepEqual(entries[0], { kind: 'message', role: 'user', text: 'Question', timestamp: 1000 });
+  assert.deepEqual(entries[1], { kind: 'message', role: 'assistant', text: 'Answer', timestamp: 65000, durationMs: 64000 });
+  assert.equal('timestamp' in entries[2], false);
+  assert.equal(messageTimingLabel(), '');
+  assert.match(messageTimingLabel(65000, 64000), / · 1m 4s$/);
+  assert.match(messageTimingLabel(65000, 3660000), / · 1h 1m$/);
 });

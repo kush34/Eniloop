@@ -13,8 +13,14 @@ test('CLI defaults persist and reject invalid settings', t => {
   assert.deepEqual(loadSettings(), {});
   saveSettings({ mode: 'plan', model: 'example-model', remoteUrl: 'https://example.com', remoteEnabled: true });
   assert.deepEqual(loadSettings(), { mode: 'plan', model: 'example-model', remoteUrl: 'https://example.com', remoteEnabled: true });
+  saveSettings({ autoCollapse: false });
+  assert.equal(loadSettings().autoCollapse, false);
+  saveSettings({ autoCollapse: true, model: 'example-model' });
+  assert.equal(loadSettings().autoCollapse, true);
   const path = join(directory, 'eniloop', 'settings.json');
   assert.match(readFileSync(path, 'utf8'), /example-model/);
+  writeFileSync(path, '{"autoCollapse":"false"}');
+  assert.throws(() => loadSettings(), /Invalid CLI settings/);
   writeFileSync(path, '{"mode":"invalid"}');
   assert.throws(() => loadSettings(), /Invalid CLI settings/);
 });

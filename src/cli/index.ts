@@ -26,7 +26,7 @@ Usage:
   eniloop status             Show the signed-in GitHub account
   eniloop logout             Remove local sign-in credentials
   eniloop settings           Show saved CLI defaults
-  eniloop settings set <mode|model|remote-url> <value>  Save a default
+  eniloop settings set <mode|model|remote-url|auto-collapse> <value>  Save a default
   eniloop settings reset     Clear saved defaults
   eniloop models             List available models
   eniloop ask <prompt>       Ask a model
@@ -81,7 +81,7 @@ async function main(args: string[]) {
       const given = rest[0]?.replace(/\/+$/, '');
       const url = given ?? appUrl();
       if (!validRemoteUrl(url)) throw new Error('Use an HTTPS origin, such as https://eniloop.example.com, or a localhost HTTP origin.');
-      const clientId = await appClientId(url) ?? process.env.GITHUB_CLIENT_ID;
+      const clientId = await appClientId(url);
       if (!clientId) throw new Error(`Could not sign in through ${url}. The app is unreachable or does not support CLI sign-in yet.`);
       await login(clientId);
       if (given) saveSettings({ ...loadSettings(), remoteUrl: given });
@@ -100,17 +100,18 @@ async function main(args: string[]) {
     startThreadsMcp(); return;
   }
   if (command === 'settings') {
-    if (!rest.length) { process.stdout.write(`${JSON.stringify(loadSettings(), null, 2)}\n`); return; }
+    if (!rest.length) { const saved = loadSettings(); process.stdout.write(`${JSON.stringify({ ...saved, autoCollapse: saved.autoCollapse ?? true }, null, 2)}\n`); return; }
     if (rest.length === 1 && rest[0] === 'reset') { saveSettings({}); process.stdout.write('CLI defaults cleared.\n'); return; }
     if (rest.length === 3 && rest[0] === 'set') {
       const [, key, value] = rest;
       if (key === 'mode' && modes.includes(value as Mode)) saveSettings({ ...loadSettings(), mode: value as Mode });
       else if (key === 'model' && value.trim()) saveSettings({ ...loadSettings(), model: value.trim() });
       else if (key === 'remote-url' && validRemoteUrl(value)) saveSettings({ ...loadSettings(), remoteUrl: value });
-      else throw new Error('Use settings set mode <supervised|auto|plan>, settings set model <model>, or settings set remote-url <https-origin>.');
+      else if (key === 'auto-collapse' && ['on', 'off'].includes(value)) saveSettings({ ...loadSettings(), autoCollapse: value === 'on' });
+      else throw new Error('Use settings set mode <supervised|auto|plan>, settings set model <model>, settings set remote-url <https-origin>, or settings set auto-collapse <on|off>.');
       process.stdout.write(`Saved ${key}: ${value}\n`); return;
     }
-    throw new Error('Usage: eniloop settings [set <mode|model|remote-url> <value>|reset]');
+    throw new Error('Usage: eniloop settings [set <mode|model|remote-url|auto-collapse> <value>|reset]');
   }
   if (command && !['models', 'ask', 'agent'].includes(command)) throw new Error(`Unknown command: ${command}. Run eniloop --help.`);
   if (command === 'models' && rest.length) throw new Error('Usage: eniloop models');
@@ -163,6 +164,7 @@ async function main(args: string[]) {
 }
 
 main(process.argv.slice(2)).catch(error => {
-  console.error(error instanceof Error ? error.message : 'CLI failed.');
+  const message = error instanceof Error ? error.message : 'CLI failed.';
+  console.error(process.env.ENILOOP_CLI_WATCH === '1' ? message.replaceAll('eniloop login', 'npm run cli -- login') : message);
   process.exitCode = 1;
 });

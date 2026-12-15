@@ -3,6 +3,8 @@ import { ThreadMessages } from './thread-messages.ts';
 import { BoxRenderable, CliRenderEvents, MarkdownRenderable, RGBA, ScrollBoxRenderable, SelectRenderable, SelectRenderableEvents, SyntaxStyle, TextRenderable, createCliRenderer } from '@opentui/core';
 import type { ModelClient } from './model-client.ts';
 import { AgentCancelledError, runLocalAgent } from './agent.ts';
+import { contextUsageLabel, contextTokenLabel, type ContextUsage } from './context.ts';
+import { attachmentContent, readAttachment, type Attachment } from './attachments.ts';
 import { PromptHistory } from './prompt-history.ts';
 import { newSession, SessionStore, type SavedSession } from './sessions.ts';
 import { createPromptInput, setPromptText } from './prompt-input.ts';
@@ -11,7 +13,7 @@ import { generateSessionTitle } from './session-title.ts';
 import { createSessionSelector } from './session-selector.ts';
 import { handleEscape } from './escape-key.ts';
 import { createConfirmSelector, moveConfirmChoice, type ConfirmChoice } from './confirm-selector.ts';
-import { SessionTranscript, transcriptFromHistory, type TranscriptEntry } from './session-transcript.ts';
+import { SessionTranscript, transcriptFromHistory, messageTimingLabel, type TranscriptEntry } from './session-transcript.ts';
 import { startRemote, webThreadsRequest, type RemoteMachine, type RemoteParent } from './remote.ts';
 import { signedIn } from './auth.ts';
 import type { RemoteCommand } from './remote-commands.ts';
@@ -29,15 +31,15 @@ const colors: Record<Mode, string> = { supervised: '#e5b567', auto: '#74c99a', p
 export async function interactiveSession(client: ModelClient, initialModel: string, initialMode: Mode = 'supervised') {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Interactive mode requires a terminal.');
   const renderer = await createCliRenderer({ exitOnCtrlC: true, useMouse: true });
-  type Session = SavedSession & { idleId: string; mode: Mode; entries: TranscriptEntry[]; busy: boolean; activity: string; prompts: PromptHistory; pending?: (answer: string) => void; question?: string; questionId?: string; runId?: string; confirm?: ConfirmChoice; controller?: AbortController };
+  type Session = SavedSession & { idleId: string; mode: Mode; entries: TranscriptEntry[]; busy: boolean; activity: string; prompts: PromptHistory; attachments: Attachment[]; contextUsage?: ContextUsage; promptTokens?: number; contextModel?: string; pending?: (answer: string) => void; question?: string; questionId?: string; runId?: string; confirm?: ConfirmChoice; controller?: AbortController };
   const store = new SessionStore();
   const threadParents = new Map<string, Session>();
   let settings = loadSettings();
   let defaultMode = settings.mode ?? initialMode;
   const saveDefaults = (change: typeof settings) => { settings = { ...settings, ...change }; saveSettings(settings); };
-  const sessions: Session[] = store.load().map(item => ({ ...item, idleId: randomUUID(), mode: item.mode && modes.includes(item.mode) ? item.mode : initialMode, entries: transcriptFromHistory(item.history), busy: false, activity: 'Ready', prompts: new PromptHistory() }));
+  const sessions: Session[] = store.load().map(item => ({ ...item, idleId: randomUUID(), mode: item.mode && modes.includes(item.mode) ? item.mode : initialMode, entries: transcriptFromHistory(item.history, settings.autoCollapse !== false, item.messageTimings), busy: false, activity: 'Ready', prompts: new PromptHistory(), attachments: [] }));
   const threadMessages = new ThreadMessages(Object.fromEntries(sessions.map(session => [session.id, session.pendingMessages ?? []])));
-  const createSession = (sessionId?: string): Session => { const session: Session = { ...newSession(), ...(sessionId ? { id: sessionId } : {}), idleId: randomUUID(), mode: defaultMode, entries: [], busy: false, activity: 'Ready', prompts: new PromptHistory() }; sessions.unshift(session); return session; };
+  const createSession = (sessionId?: string): Session => { const session: Session = { ...newSession(), ...(sessionId ? { id: sessionId } : {}), idleId: randomUUID(), mode: defaultMode, entries: [], busy: false, activity: 'Ready', prompts: new PromptHistory(), attachments: [] }; sessions.unshift(session); return session; };
   // After an update, return to the session that was open.
   const resumed = !!process.env.ENILOOP_RESUME;
   // The timestamp lets the web tell a new failure from the previous one.
@@ -56,8 +58,16 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   let remoteRendered = '';
   let connectingRemote = false;
   let model = initialModel, selectingModel = false;
+  let modelInfo: Awaited<ReturnType<ModelClient['listModels']>> = [];
+  // Model metadata is optional and must never prevent the session from starting.
+  void client.listModels().then(items => { modelInfo = items; if (!closing) updateStatus(); }).catch(() => {});
+  const contextLimit = (id: string | undefined) => {
+    if (!id || id.includes('@')) return undefined; // Profiles may override the route's window.
+    const value = modelInfo.find(item => item.name === id || item.aliases?.includes(id))?.contextLength;
+    return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  };
   let remoteModelChoices: ModelChoice[] = [];
-  const persist = () => store.save(sessions.map(({ id, title, history, updatedAt, mode, modelId, parentId, receivedMessageIds }) => ({ id, title, history, updatedAt, mode, modelId, parentId, receivedMessageIds, pendingMessages: threadMessages.pending(id) })));
+  const persist = () => store.save(sessions.map(({ id, title, history, updatedAt, mode, modelId, parentId, receivedMessageIds, messageTimings, context }) => ({ id, title, history, updatedAt, mode, modelId, parentId, receivedMessageIds, messageTimings, context, pendingMessages: threadMessages.pending(id) })));
 
   let selector: BoxRenderable | undefined;
   const style = SyntaxStyle.fromStyles({
@@ -69,36 +79,38 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   const layout = new BoxRenderable(renderer, { width: '100%', height: '100%', flexDirection: 'column', paddingX: 2, paddingY: 1 });
   const transcript = new ScrollBoxRenderable(renderer, { width: '100%', flexGrow: 1, flexBasis: 0, minHeight: 0, stickyScroll: true, stickyStart: 'bottom' });
   const status = new TextRenderable(renderer, { width: '100%', height: 1, flexShrink: 0, marginTop: 1, content: '' });
+  const contextStatus = new TextRenderable(renderer, { width: '100%', height: 1, flexShrink: 0, fg: '#aab6c7', content: '' });
   const input = createPromptInput(renderer, () => submitInput());
-  layout.add(transcript); layout.add(status); layout.add(input); renderer.root.add(layout);
+  layout.add(transcript); layout.add(contextStatus); layout.add(status); layout.add(input); renderer.root.add(layout);
   const confirmSelector = createConfirmSelector(renderer);
   layout.insertBefore(confirmSelector.panel, status);
   const commandMenu = createCommandMenu(renderer, layout, status, input);
   const remoteSession = () => { const machine = remoteMachines.find(item => item.id === selectedRemote?.machineId); const session = machine?.snapshot.sessions?.find(item => item.id === selectedRemote?.sessionId); return machine && session ? { machine, session } : undefined; };
-  const updateStatus = () => { const remote = remoteSession(); if (selectedRemote) { status.content = remote ? `● ${remote.session.mode.toUpperCase()} · ${remote.machine.name} · ${remote.session.title} · ${remote.session.activity}` : 'Remote session unavailable · /sessions to switch'; status.fg = remote ? colors[remote.session.mode] : colors.supervised; return; } status.content = `● ${current.mode.toUpperCase()}  ·  ${modelLabel(current.modelId ?? model)}  ·  ${current.title} (${current.id}) · ${current.activity}  ·  Shift+Tab to switch mode`; status.fg = colors[current.mode]; };
+  const updateStatus = () => { contextStatus.content = selectedRemote ? 'Context: available on the remote machine' : contextTokenLabel(current.promptTokens, contextLimit(current.contextModel)); const remote = remoteSession(); if (selectedRemote) { status.content = remote ? `● ${remote.session.mode.toUpperCase()} · ${remote.machine.name} · ${remote.session.title} · ${remote.session.activity}` : 'Remote session unavailable · /sessions to switch'; status.fg = remote ? colors[remote.session.mode] : colors.supervised; return; } status.content = `● ${current.mode.toUpperCase()}  ·  ${modelLabel(current.modelId ?? model)}  ·  ${current.title} (${current.id}) · ${current.activity}  ·  Shift+Tab to switch mode`; status.fg = colors[current.mode]; };
   let id = 0;
   const renderNotice = (text: string) => {
     transcript.add(new TextRenderable(renderer, { id: `message-${id++}`, width: '100%', content: text, wrapMode: 'word' }));
   };
-  const renderMessage = (role: 'user' | 'assistant', text: string, modelName?: string) => {
+  const renderMessage = (role: 'user' | 'assistant', text: string, modelName?: string, timestamp?: number, durationMs?: number) => {
     const user = role === 'user';
     const block = new BoxRenderable(renderer, {
       id: `message-${id++}`, width: '100%', flexDirection: 'column',
       border: ['left'], borderColor: user ? '#73c9e8' : '#74c99a', paddingLeft: 1, marginBottom: 1
     });
-    block.add(new TextRenderable(renderer, {
-      width: '100%', content: user ? 'YOU' : `ENILOOP · ${modelLabel(modelName ?? model)}`,
-      fg: user ? '#73c9e8' : '#74c99a'
-    }));
+    const header = new BoxRenderable(renderer, { width: '100%', flexDirection: 'row', justifyContent: 'space-between' });
+    header.add(new TextRenderable(renderer, { content: user ? 'YOU' : `ENILOOP · ${modelLabel(modelName ?? model)}`, fg: user ? '#73c9e8' : '#74c99a', flexShrink: 1 }));
+    const timing = messageTimingLabel(timestamp, durationMs);
+    if (timing) header.add(new TextRenderable(renderer, { content: timing, fg: '#aab6c7', flexShrink: 0 }));
+    block.add(header);
     if (user) block.add(new TextRenderable(renderer, { width: '100%', content: text, wrapMode: 'word' }));
     else block.add(new MarkdownRenderable(renderer, { width: '100%', content: text, syntaxStyle: style, conceal: true }));
     transcript.add(block);
   };
   const transcripts = new SessionTranscript<{ entries: TranscriptEntry[] }>(current, () => {
     for (const child of transcript.getChildren()) { transcript.remove(child); child.destroyRecursively(); }
-  }, entry => { if (entry.kind === 'notice') renderNotice(entry.text); else renderMessage(entry.role, entry.text, entry.model); });
+  }, entry => { if (entry.kind === 'notice') renderNotice(entry.text); else renderMessage(entry.role, entry.text, entry.model, entry.timestamp, entry.durationMs); });
   const say = (text: string) => transcripts.append(current, { kind: 'notice', text });
-  const sayMessage = (session: Session, role: 'user' | 'assistant', text: string, modelName?: string) => transcripts.append(session, { kind: 'message', role, text, model: modelName });
+  const sayMessage = (session: Session, role: 'user' | 'assistant', text: string, timestamp: number, modelName?: string, durationMs?: number) => transcripts.append(session, { kind: 'message', role, text, model: modelName, timestamp, durationMs });
   const closeSelector = () => {
     if (!selector) return;
     const previous = selector; selector = undefined;
@@ -288,11 +300,31 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       const resolve = current.pending; current.pending = undefined; current.question = undefined; current.questionId = undefined; current.confirm = undefined; confirmSelector.update(); resolve(value); return;
     }
     if (message === '/exit' || message === '/quit') { close(); return; }
-    if (message === '/help') { say('/new  Create a session\n/sessions  Choose a session (● running)\n/switch <id>  Switch sessions\n/cancel or Esc  Cancel the current task\n/model  Select a model\n/remote  Connect or disconnect remote control\n/mode [supervised|auto|plan]  Change mode\n/clear  Clear conversation\n/update  Update Eniloop and restart\n/exit  Quit'); return; }
+    if (message === '/help') { say('/new  Create a session\n/sessions  Choose a session (● running)\n/switch <id>  Switch sessions\n/cancel or Esc  Cancel the current task\n/model  Select a model\n/attach <path>  Attach a file to the next message\n/settings auto-collapse [on|off]  Set tool call display\n/context  Show context budget and saved summary\n/remote  Connect or disconnect remote control\n/mode [supervised|auto|plan]  Change mode\n/clear  Clear conversation\n/update  Update Eniloop and restart\n/exit  Quit'); return; }
     if (updating) { say('Checking for updates. Try again in a moment.'); return; }
     if (current.busy || (selectingModel && !fromRemote)) { say('This session is running. Use /new or /switch to work in another session.'); return; }
     current.prompts.add(message);
-    if (message === '/clear') { current.history.length = 0; transcripts.clear(current); current.updatedAt = Date.now(); persist(); say('Conversation cleared.'); return; }
+    if (message === '/clear') { current.attachments = []; current.history.length = 0; current.messageTimings = {}; current.context = undefined; current.contextUsage = undefined; current.promptTokens = undefined; current.contextModel = undefined; transcripts.clear(current); current.updatedAt = Date.now(); persist(); updateStatus(); say('Conversation cleared.'); return; }
+    if (message === '/context') { say(`${contextTokenLabel(current.promptTokens, contextLimit(current.contextModel))}\n${contextUsageLabel(current.contextUsage)}\n${current.context ? `Saved summary (${current.context.through} messages compacted):\n${current.context.summary}` : 'No saved context summary yet.'}`); return; }
+    if (message === '/settings' || message.startsWith('/settings ')) {
+      const choice = message.slice(9).trim();
+      if (!choice || choice === 'auto-collapse') { say(`Auto-collapse tool calls: ${settings.autoCollapse !== false ? 'on' : 'off'}. Use /settings auto-collapse on|off to change.`); return; }
+      if (choice === 'auto-collapse on' || choice === 'auto-collapse off') {
+        const autoCollapse = choice.endsWith(' on'); saveDefaults({ autoCollapse }); say(`Auto-collapse tool calls: ${autoCollapse ? 'on' : 'off'}.`); return;
+      }
+      say('Use /settings auto-collapse [on|off].'); return;
+    }
+    if (message === '/attach' || message.startsWith('/attach ')) {
+      const path = message.slice(7).trim();
+      if (!path) { say('Use /attach <file path>.'); return; }
+      try {
+        const attachment = readAttachment(path);
+        if (current.attachments.reduce((sum, item) => sum + item.size, 0) + attachment.size > 512 * 1024) throw new Error('Attachments together must be at most 512 KiB.');
+        if (attachment.parts.some(part => part.type === 'video_url') && current.attachments.some(item => item.parts.some(part => part.type === 'video_url'))) throw new Error('Only one video can be attached per message.');
+        current.attachments.push(attachment); say(`Attached ${attachment.name} to your next message.`);
+      } catch (error) { say(`Could not attach file: ${error instanceof Error ? error.message : 'Unknown error'}`); }
+      return;
+    }
     if (message === '/model' || message.startsWith('/model ')) {
       const selected = message.slice(6).trim();
       selectingModel = true;
@@ -312,6 +344,8 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   }
   function startSessionTask(session: Session, message: string, parent?: Session, followup = false): Promise<string> {
     const chosenModel = session.modelId ?? model;
+    const startedAt = Date.now(), startedMonotonic = performance.now(), userIndex = session.history.length;
+    const attachments = session.attachments; session.attachments = [];
     session.busy = true; session.updatedAt = Date.now(); session.runId = randomUUID(); session.activity = 'Thinking…'; session.controller = new AbortController(); persist();
     if (session.title === 'New session') {
       const fallback = message.replace(/\s+/g, ' ').slice(0, 60);
@@ -320,9 +354,10 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
         if (!closing && title && session.title === fallback) { session.title = title; persist(); if (session === current) updateStatus(); }
       }).catch(error => { if (!closing) transcripts.append(session, { kind: 'notice', text: `Could not save session title: ${error instanceof Error ? error.message : 'Unknown error'}` }); });
     }
-    sayMessage(session, 'user', message); updateStatus();
-    const sessionSay = (text: string) => { if (!closing) transcripts.append(session, { kind: 'notice', text }); };
-    const promptUser = async (question: string, kind?: 'text' | 'confirm') => { session.question = question; session.questionId = randomUUID(); sessionSay(question); return new Promise<string>(resolve => { session.pending = resolve; session.confirm = kind === 'confirm' ? 'yes' : undefined; if (session === current) confirmSelector.update(session.confirm); }); };
+    sayMessage(session, 'user', message + attachments.map(item => `\n[Attached: ${item.name}]`).join(''), startedAt); updateStatus();
+    const toolEntries = new Set<TranscriptEntry>();
+    const sessionSay = (text: string, tool = false) => { if (!closing) { const entry: TranscriptEntry = { kind: 'notice', text }; if (tool) toolEntries.add(entry); transcripts.append(session, entry); } };
+    const promptUser = async (question: string, kind?: 'text' | 'confirm') => { session.question = question; session.questionId = randomUUID(); sessionSay(question, question.startsWith('Run this command?\n')); return new Promise<string>(resolve => { session.pending = resolve; session.confirm = kind === 'confirm' ? 'yes' : undefined; if (session === current) confirmSelector.update(session.confirm); }); };
     let children = 0;
     const childControllers: AbortController[] = [];
     const childResults = new Map<string, Promise<string>>();
@@ -342,7 +377,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       if (ceiling === 'supervised' || parent.mode === 'supervised' || session.mode === 'supervised') return 'supervised';
       return 'auto';
     };
-    return runLocalAgent({ client, model: chosenModel, prompt: message, getMode: effectiveMode, threadContext: { id: session.id, parentId: parent?.id ?? (session.parentId?.startsWith('web:') ? session.parentId.slice(4) : undefined) },
+    return runLocalAgent({ client, model: chosenModel, prompt: message, content: attachmentContent(message, attachments), getMode: effectiveMode, threadContext: { id: session.id, parentId: parent?.id ?? (session.parentId?.startsWith('web:') ? session.parentId.slice(4) : undefined) },
       sendThread: async (sessionId, text) => {
         const target = sessions.find(item => item.id === sessionId);
         if (!target || !target.busy || (threadParents.get(target.id) !== session && threadParents.get(session.id) !== target)) throw new Error('Target must be a running parent or child thread.');
@@ -380,16 +415,25 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
         const answers = await Promise.all(pending.map(async ([id, result]) => ({ id, answer: await result })));
         for (const { id } of answers) reportedChildren.add(id);
         return answers.map(({ id, answer }) => `Thread ${id}:\n${answer}`).join('\n\n');
-      }, history: session.history, promptUser, signal: session.controller.signal,
-      onState: state => { session.activity = ({ thinking: 'Thinking…', running: 'Running command…', waiting: 'Waiting for input', done: 'Done' })[state]; if (!closing && session === current) updateStatus(); },
-      onCommand: command => { if (session.mode !== 'supervised') sessionSay(`$ ${command}`); },
-      onCommandResult: result => sessionSay(`Command finished with exit code ${result.exitCode}.`)
+      }, history: session.history, context: session.context, onContext: value => { session.context = value; },
+      onPromptTokens: tokens => { session.promptTokens = tokens; session.contextModel = chosenModel; if (!closing && session === current) updateStatus(); },
+      onContextUsage: usage => { session.contextUsage = usage; if (!closing && session === current) updateStatus(); },
+      onCompacted: () => { session.activity = 'Thinking…'; sessionSay('Context compaction complete.'); if (!closing && session === current) updateStatus(); },
+      promptUser, signal: session.controller.signal,
+      onState: state => { if (state === 'compacting') sessionSay('Compacting conversation context…'); session.activity = ({ thinking: 'Thinking…', running: 'Running command…', waiting: 'Waiting for input', compacting: 'Compacting context…', done: 'Done' })[state]; if (!closing && session === current) updateStatus(); },
+      onCommand: command => { if (session.mode !== 'supervised') sessionSay(`$ ${command}`, true); },
+      onCommandResult: result => sessionSay(`Command finished with exit code ${result.exitCode}.`, true)
     }).then(answer => {
       if (closing) return answer;
-      session.updatedAt = Date.now(); persist();
-      sayMessage(session, 'assistant', answer, chosenModel);
+      const finishedAt = Date.now(), durationMs = Math.max(0, Math.round(performance.now() - startedMonotonic));
+      session.messageTimings ??= {};
+      session.messageTimings[userIndex] = { timestamp: startedAt };
+      session.messageTimings[session.history.length - 1] = { timestamp: finishedAt, durationMs };
+      session.updatedAt = finishedAt; persist();
+      if (settings.autoCollapse !== false) transcripts.discard(session, toolEntries);
+      sayMessage(session, 'assistant', answer, finishedAt, chosenModel, durationMs);
       return answer;
-    }).catch(error => { session.activity = error instanceof AgentCancelledError ? 'Cancelled' : 'Error'; const message = error instanceof AgentCancelledError ? 'Task cancelled.' : `Error: ${error instanceof Error ? error.message : 'Agent failed.'}`; sessionSay(message); return message; }).finally(() => { for (const controller of childControllers) controller.abort(); parentSignal?.removeEventListener('abort', cancelChild); session.busy = false; session.idleId = randomUUID(); session.pending = undefined; session.question = undefined; session.questionId = undefined; session.runId = undefined; session.confirm = undefined; session.controller = undefined; const next = !closing && (!parent || (parent.busy && !parentSignal?.aborted)) ? threadMessages.take(session.id) : undefined; persist(); if (next) void startSessionTask(session, next, parent, true); if (!closing && session === current) { confirmSelector.update(); updateStatus(); } });
+    }).catch(error => { session.attachments.unshift(...attachments); session.activity = error instanceof AgentCancelledError ? 'Cancelled' : 'Error'; const message = error instanceof AgentCancelledError ? 'Task cancelled.' : `Error: ${error instanceof Error ? error.message : 'Agent failed.'}`; sessionSay(message); return message; }).finally(() => { for (const controller of childControllers) controller.abort(); parentSignal?.removeEventListener('abort', cancelChild); session.busy = false; session.idleId = randomUUID(); session.pending = undefined; session.question = undefined; session.questionId = undefined; session.runId = undefined; session.confirm = undefined; session.controller = undefined; const next = !closing && (!parent || (parent.busy && !parentSignal?.aborted)) ? threadMessages.take(session.id) : undefined; persist(); if (next) void startSessionTask(session, next, parent, true); if (!closing && session === current) { confirmSelector.update(); updateStatus(); } });
   }
   for (const session of sessions) {
     if (session.parentId) continue;
