@@ -1,8 +1,10 @@
 import { interactiveSession } from './interactive.ts';
 import { playLaunchAnimation } from './launch-animation.ts';
 import { createModelClient, modelSource } from './model-client.ts';
+import { watchCliCrashes } from './telemetry.ts';
 import { RESTART_FOR_UPDATE } from './update.ts';
 
+watchCliCrashes();
 const model = process.argv[2];
 if (!model) throw new Error('No model was selected.');
 const client = createModelClient(modelSource());
