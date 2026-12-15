@@ -3,6 +3,7 @@ import nextEnv from '@next/env';
 import { createInterface } from 'node:readline/promises';
 import { runLocalAgent } from './agent.ts';
 import { remoteCommand } from './remote.ts';
+import { startThreadsMcp } from './threads-mcp.ts';
 import { loadSettings, saveSettings, validRemoteUrl } from './settings.ts';
 import { modes, type Mode } from './modes.ts';
 import { topModels } from './models.ts';
@@ -18,6 +19,7 @@ const help = `Eniloop CLI
 Usage:
   eniloop                    Start an interactive session
   eniloop remote <command>   Control online CLI instances
+  eniloop threads-mcp        Serve Threads MCP over standard input/output
   eniloop update             Install the latest version
   eniloop --version          Show the installed version
   eniloop login [app-url]    Sign in with GitHub to your Eniloop web app
@@ -91,6 +93,11 @@ async function main(args: string[]) {
   if (command === 'remote') {
     nextEnv.loadEnvConfig(process.cwd(), true);
     await remoteCommand(rest); return;
+  }
+  if (command === 'threads-mcp') {
+    if (rest.length) throw new Error('Usage: eniloop threads-mcp');
+    nextEnv.loadEnvConfig(process.cwd(), true);
+    startThreadsMcp(); return;
   }
   if (command === 'settings') {
     if (!rest.length) { const saved = loadSettings(); process.stdout.write(`${JSON.stringify({ ...saved, autoCollapse: saved.autoCollapse ?? true }, null, 2)}\n`); return; }

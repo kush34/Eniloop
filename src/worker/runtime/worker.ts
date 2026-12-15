@@ -2,7 +2,7 @@ import pg from 'pg';
 import { SIEClient } from '@superlinked/sie-sdk';
 import { Sandbox as E2BSandbox } from 'e2b';
 import type { Item, ScoreResult } from '@superlinked/sie-sdk';
-import { randomUUID, createDecipheriv } from 'node:crypto';
+import { randomUUID, createDecipheriv, createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { createAgentSandbox } from '../sandbox/dependencies.ts';
 import { writeSandboxContext } from '../sandbox/sandbox-context.ts';
@@ -10,6 +10,7 @@ import { checkout, WORKSPACE } from '../sandbox/checkout.ts';
 import { AgentHandoff, runAgent, type ChatClient, type ChatRequest } from '../agent/agent.ts';
 import { checkModels } from '../agent/check-models.ts';
 import { agentMode, commandDecision } from './agent-controls.ts';
+import { listCliThreads, listWebChildren, queueWebMessage, readWebChild, receiveWebMessages, sendCliThread, spawnCliChild, spawnWebThread } from './web-threads.ts';
 import { enableAutoMerge, publish } from '../github/publish.ts';
 import { runWorkflow, workspaceTree, type RunState } from '../workflows/run-workflow.ts';
 import { connectedInstallationToken } from '../github/github-app.ts';
@@ -248,7 +249,7 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
       const generated = await withinDeadline(deadline && Math.min(deadline, Date.now() + 120000), 'Planning exceeded its time budget.',
         () => generatePlan(job.issue_snapshot, inspected, sie, model));
       await event(pool, job, 'plan', generated);
-      if (job.issue_snapshot._eniloo_agent_mode && await agentMode(pool, job.run_id) === 'plan') { await event(pool, job, 'agent', generated); await finish(pool, job, 'completed'); return; }
+      if (job.issue_snapshot._eniloo_agent_mode && await agentMode(pool, job.run_id, job.issue_snapshot) === 'plan') { await event(pool, job, 'agent', generated); await finish(pool, job, 'completed'); return; }
     }
     if (!workspace && remaining() < 170000) return { phase: 'checkout' };
     if (!process.env.E2B_API_KEY) throw new Error('E2B_API_KEY is required to run the coding agent.');
@@ -266,7 +267,7 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
     if (!workspace) {
       const activeSandbox = sandbox;
       const dependencies = await withinDeadline(deadline, 'Checkout exceeded its time budget.',
-        () => checkout(activeSandbox, job.repository, job.base_sha, token, deadline, job.issue_snapshot._eniloo_agent_mode ? async () => await agentMode(pool, job.run_id) === 'auto' : undefined));
+        () => checkout(activeSandbox, job.repository, job.base_sha, token, deadline, job.issue_snapshot._eniloo_agent_mode ? async () => await agentMode(pool, job.run_id, job.issue_snapshot) === 'auto' : undefined));
       environment = dependencies;
       if (typeof dependencies === 'string') await event(pool, job, 'progress', dependencies);
       const plans = await pool.query<{ message: string }>("SELECT message FROM run_events WHERE run_id=$1 AND attempt=(SELECT attempts FROM jobs WHERE id=$2) AND kind='plan' ORDER BY id DESC LIMIT 1", [job.run_id, job.id]);
@@ -286,10 +287,30 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
       if (!result.rowCount) throw new Error('Job lease lost.');
       sandboxState.sharedSandbox = false;
     };
+    const threadTable = await pool.query<{ available: boolean; remote_available: boolean }>("SELECT to_regclass('public.web_thread_delegations') IS NOT NULL AND to_regclass('public.web_thread_inbox') IS NOT NULL AS available, to_regclass('public.web_cli_delegations') IS NOT NULL AS remote_available");
+    const threadTools = threadTable?.rows[0]?.available ? {
+      sendThread: (callId: string, childId: string, message: string) => queueWebMessage(pool, childId, job.requester, message, createHash('sha256').update(`web-message:${job.run_id}:${callId}`).digest('hex'), job),
+      sendCliThread: (callId: string, machineId: string, sessionId: string, message: string) => sendCliThread(pool, job, callId, machineId, sessionId, message),
+      listCliThreads: () => listCliThreads(pool, job),
+      receiveMessages: (callId: string) => receiveWebMessages(pool, job, callId),
+      ...(!job.issue_snapshot._eniloo_parent_run ? {
+      ...(threadTable.rows[0].remote_available ? { spawnCliThread: (callId: string, machineId: string, task: string) => spawnCliChild(pool, job, callId, machineId, task) } : {}),
+      spawnThread: async (callId: string, task: string) => {
+        const child = await spawnWebThread(pool, job, callId, task);
+        if (process.env.VERCEL === '1' && process.env.WORKER_MODE !== 'external') {
+          const { send } = await import('@vercel/queue');
+          await send(HANDOFF_QUEUE, { runId: child }, { idempotencyKey: `web-thread-${child}` });
+        }
+        return child;
+      },
+      readThread: (childId: string) => readWebChild(pool, job.run_id, childId),
+      finishThreads: () => listWebChildren(pool, job.run_id),
+      } : {}),
+    } : {};
     const summary = workspace?.summary ?? await runAgent(
       sie, sandbox, job.issue_snapshot, message => event(pool, job, 'agent_progress', message),
       job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim(), undefined, undefined, rules,
-      deadline || workspace?.checkpoint || job.issue_snapshot._eniloo_agent_mode ? { deadline: deadline ?? Infinity, checkpoint: workspace?.checkpoint, beforeCommand: beforeMutation, ...(job.issue_snapshot._eniloo_agent_mode ? { getMode: () => agentMode(pool, job.run_id), authorizeCommand: (callId: string, command: string) => commandDecision(pool, job, callId, command) } : {}) } : undefined,
+      { deadline: deadline ?? Infinity, checkpoint: workspace?.checkpoint, beforeCommand: beforeMutation, ...threadTools, ...(job.issue_snapshot._eniloo_agent_mode ? { getMode: () => agentMode(pool, job.run_id, job.issue_snapshot), authorizeCommand: (callId: string, command: string) => commandDecision(pool, job, callId, command) } : {}) },
       environment, message => event(pool, job, 'agent_diagnostic', message), message => event(pool, job, 'agent_trace', message)
     );
     if (deadline && !workspace?.summary && remaining() < 120000) {
@@ -298,7 +319,7 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
     }
     await beforeMutation();
     await event(pool, job, 'agent', summary);
-    if (job.issue_snapshot._eniloo_agent_mode && await agentMode(pool, job.run_id) === 'plan') {
+    if (job.issue_snapshot._eniloo_agent_mode && await agentMode(pool, job.run_id, job.issue_snapshot) === 'plan') {
       const patch = await collectPatch(sandbox, WORKSPACE, job.base_sha, 30000);
       if (patch.trim()) { await event(pool, job, 'diff', patch); await event(pool, job, 'progress', 'Changes made before plan mode are available in the execution activity; no pull request was created.'); }
       await finish(pool, job, 'completed'); return;
@@ -336,7 +357,7 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
     await finish(pool, job, 'completed');
   } catch (error) {
     if (error instanceof AgentHandoff && sandbox) {
-      handoff = { sandboxId: sandbox.sandboxId, checkpoint: error.checkpoint };
+      handoff = { sandboxId: sandbox.sandboxId, checkpoint: error.checkpoint, ...(error.waitingForChild ? { waitingForChild: true } : {}) };
       return handoff;
     }
     await event(pool, job, 'error', errorMessage(error) || 'Execution failed.').catch(() => {});
@@ -380,13 +401,13 @@ export async function expireJobs(pool: Pool, runId: string | null = null): Promi
 export async function saveAgentHandoff(pool: Db, job: LeaseJob, continuation: AgentContinuation): Promise<boolean> {
   const checkpoint = JSON.stringify({ agent: continuation }, (_, value) => typeof value === 'string' ? value.replaceAll('\0', '') : value);
   const result = await pool.query(`WITH released AS (
-    UPDATE jobs SET workflow_checkpoint=$3::jsonb, lease_until=NULL, lease_token=NULL
+    UPDATE jobs SET workflow_checkpoint=$3::jsonb, lease_until=CASE WHEN $4::boolean THEN now() + interval '15 seconds' ELSE NULL END, lease_token=NULL
     WHERE id=$1 AND lease_token=$2 AND lease_until > now() AND finished_at IS NULL RETURNING run_id, attempts
   ), status AS (
     UPDATE runs SET status=CASE WHEN EXISTS (SELECT 1 FROM agent_run_controls c WHERE c.run_id=runs.id AND c.pending_call_id IS NOT NULL AND c.decision IS NULL) THEN 'awaiting_approval' ELSE 'inspecting' END, updated_at=now()
     FROM released WHERE runs.id=released.run_id RETURNING runs.id, runs.status
   ) INSERT INTO run_events (run_id, attempt, kind, message)
-    SELECT released.run_id, released.attempts, 'agent_progress', CASE WHEN status.status='awaiting_approval' THEN 'Waiting for sandbox command approval.' ELSE 'Saved progress. Waiting for the next worker.' END FROM released JOIN status ON status.id=released.run_id`, [job.id, job.lease_token, checkpoint]);
+    SELECT released.run_id, released.attempts, 'agent_progress', CASE WHEN status.status='awaiting_approval' THEN 'Waiting for sandbox command approval.' WHEN $4::boolean THEN 'Waiting for a child thread.' ELSE 'Saved progress. Waiting for the next worker.' END FROM released JOIN status ON status.id=released.run_id`, [job.id, job.lease_token, checkpoint, 'waitingForChild' in continuation && continuation.waitingForChild === true]);
   return !!result.rowCount;
 }
 

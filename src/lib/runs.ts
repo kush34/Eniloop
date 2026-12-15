@@ -16,7 +16,11 @@ export async function enqueueRun(userId: string, repo: Repository, issue: { numb
       AND (runs.issue_snapshot->'_eniloo_workflow'->'id') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_workflow'->'id')
       AND ($7::boolean OR (runs.issue_snapshot->'_eniloo_workflow'->'version') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_workflow'->'version'))
       AND (runs.issue_snapshot->>'_eniloo_agent_mode') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->>'_eniloo_agent_mode')
-      AND (runs.issue_snapshot->'_eniloo_feedback'->'run') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_feedback'->'run') RETURNING id`,
+      AND (runs.issue_snapshot->'_eniloo_feedback'->'run') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->'_eniloo_feedback'->'run')
+      AND ((EXCLUDED.issue_snapshot->>'_eniloo_direct_task') IS DISTINCT FROM 'true' OR (
+        (runs.issue_snapshot->>'_eniloo_prompt') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->>'_eniloo_prompt') AND
+        (runs.issue_snapshot->>'_eniloo_model') IS NOT DISTINCT FROM (EXCLUDED.issue_snapshot->>'_eniloo_model')
+      )) RETURNING id`,
     [requestKey, userId, repo.name, issue.number, JSON.stringify({ ...issue, ...(model ? { _eniloo_model: model } : {}), _eniloo_repository_id: repo.id, ...(workflow ? { _eniloo_workflow: workflow } : {}) }), sha, automatic]);
     if (!run.rowCount) throw new Error('Run request has already been used.');
     if (issue._eniloo_agent_mode && ['auto', 'plan', 'supervised'].includes(String(issue._eniloo_agent_mode))) await client.query('INSERT INTO agent_run_controls (run_id, mode) VALUES ($1,$2) ON CONFLICT (run_id) DO NOTHING', [run.rows[0].id, issue._eniloo_agent_mode]);
@@ -76,8 +80,8 @@ export async function getRunCompletions(userId: string, repository: Repository, 
 }
 
 export async function getThreadRuns(userId: string, repository: Repository) {
-  const result = await pool.query<{ id: string; issue_number: number | null; title: string | null; status: string; created_at: Date; updated_at: Date; last_reply_id: string | null; has_pull_request: boolean; own: boolean; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null }>(`
-    SELECT r.id::text, r.issue_number, r.issue_snapshot->>'title' AS title, r.status, r.created_at, r.updated_at, r.requester=$1 AS own,
+  const result = await pool.query<{ id: string; issue_number: number | null; title: string | null; status: string; created_at: Date; updated_at: Date; last_reply_id: string | null; has_pull_request: boolean; own: boolean; parent_run_id: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null }>(`
+    SELECT r.id::text, r.issue_number, r.issue_snapshot->>'title' AS title, r.status, r.created_at, r.updated_at, r.requester=$1 AS own, r.issue_snapshot->>'_eniloo_parent_run' AS parent_run_id,
       r.issue_snapshot->'_eniloo_workflow'->>'id' AS workflow_id,
       r.issue_snapshot->'_eniloo_workflow'->>'name' AS workflow_name,
       r.issue_snapshot->'_eniloo_workflow'->>'version' AS workflow_version,
@@ -164,10 +168,14 @@ export async function retryRun(userId: string, runId: string, finishedAt: string
 }
 
 export async function stopRun(userId: string, runId: string) {
-  const result = await pool.query<{ id: string; sandbox_id: string | null }>(`WITH candidate AS (
+  const result = await pool.query<{ id: string; sandbox_id: string | null }>(`WITH parent AS (
+    SELECT runs.id FROM jobs JOIN runs ON jobs.run_id=runs.id
+    WHERE runs.id=$1 AND runs.requester=$2 AND runs.status IN ('queued', 'inspecting', 'awaiting_approval') AND jobs.finished_at IS NULL
+    FOR UPDATE OF jobs
+  ), candidate AS (
     SELECT jobs.id, jobs.workflow_checkpoint #>> '{agent,sandboxId}' AS sandbox_id
     FROM jobs JOIN runs ON jobs.run_id=runs.id
-    WHERE runs.id=$1 AND runs.requester=$2
+    WHERE (runs.id IN (SELECT id FROM parent) OR runs.issue_snapshot->>'_eniloo_parent_run' IN (SELECT id::text FROM parent)) AND runs.requester=$2
       AND runs.status IN ('queued', 'inspecting', 'awaiting_approval') AND jobs.finished_at IS NULL
     FOR UPDATE OF jobs
   ), stopped AS (
@@ -181,12 +189,12 @@ export async function stopRun(userId: string, runId: string) {
     INSERT INTO run_events (run_id, attempt, kind, message)
     SELECT run_id, attempts, 'stopped', 'Stop requested by the run owner.' FROM stopped
   ) UPDATE runs SET status='stopped', updated_at=now() FROM stopped WHERE runs.id=stopped.run_id RETURNING runs.id, stopped.sandbox_id`, [runId, userId]);
-  const sandboxId = result.rows[0]?.sandbox_id;
-  if (sandboxId) {
+  const sandboxIds = result.rows.map(row => row.sandbox_id).filter((id): id is string => !!id);
+  if (sandboxIds.length) {
     const { Sandbox } = await import('e2b');
-    await Sandbox.kill(sandboxId, { requestTimeoutMs: 5000 }).catch(error => {
+    await Promise.all(sandboxIds.map(sandboxId => Sandbox.kill(sandboxId, { requestTimeoutMs: 5000 }).catch(error => {
       console.error(`Unable to stop sandbox for run ${runId}:`, error instanceof Error ? error.message : 'unknown error');
-    });
+    })));
   }
   return !!result.rowCount;
 }

@@ -2,7 +2,7 @@
 export type ThreadTone = 'muted' | 'success' | 'danger';
 export type ThreadGroup = 'attention' | 'working' | 'settled' | 'snoozed';
 export type ThreadState = { label: string; tone: ThreadTone; group: ThreadGroup };
-export type ThreadSummary = ThreadState & { id: string; issue: number | null; title: string; age: string; chat?: boolean; model?: string; version?: string; indicator?: 'completed' | 'input' | 'working'; updatedAt?: number; remote?: { machineId: string; sessionId: string; machineName: string } };
+export type ThreadSummary = ThreadState & { id: string; issue: number | null; title: string; age: string; chat?: boolean; model?: string; parentRunId?: string; version?: string; indicator?: 'completed' | 'input' | 'working'; updatedAt?: number; remote?: { machineId: string; sessionId: string; machineName: string; parentId?: string } };
 
 export const threadHref = (thread: Pick<ThreadSummary, 'id' | 'chat' | 'remote'>) => thread.remote ? `/?tab=home&machine=${encodeURIComponent(thread.remote.machineId)}&session=${encodeURIComponent(thread.remote.sessionId)}` : thread.chat ? `/?tab=home&chat=${thread.id.replace(/^chat-/, '')}` : `/?tab=home&run=${thread.id}`;
 
@@ -35,10 +35,14 @@ export function threadAge(created: Date, now: number) {
 }
 
 export function matchesThread(thread: ThreadSummary, query: string) {
-  return `${thread.title} ${thread.issue === null ? '' : `#${thread.issue}`} ${thread.chat ? 'chat' : `run #${thread.id}`} ${thread.label} ${thread.remote?.machineName ?? 'E2B'}`.toLowerCase().includes(query.trim().toLowerCase());
+  return `${thread.title} ${thread.issue === null ? '' : `#${thread.issue}`} ${thread.chat ? 'chat' : `run #${thread.id}`} ${thread.label} ${thread.remote?.machineName ?? 'E2B'} ${thread.remote?.parentId ?? thread.parentRunId ?? ''}`.toLowerCase().includes(query.trim().toLowerCase());
 }
 
 export type ThreadDisposition = { settled?: boolean; until?: number; version?: string };
+/** Remote sessions belong to a machine, independent of the selected web repository. */
+export function threadPreferenceKey(scope: string, id: string) {
+  return id.startsWith('remote:') ? id : `${scope}:${id}`;
+}
 export function threadGroup(thread: Pick<ThreadSummary, 'group' | 'version'>, disposition: ThreadDisposition | undefined, now: number): ThreadGroup {
   if (disposition?.until && disposition.until > now) return 'snoozed';
   if (thread.group === 'working') return 'working';

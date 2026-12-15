@@ -16,7 +16,7 @@ const column = (conversation: Conversation) => 'run' in conversation ? { name: '
 
 export async function threadMessages(conversation: Conversation): Promise<ThreadMessage[]> {
   const { name, id } = column(conversation);
-  const result = await pool.query(`SELECT id::text, role, content FROM thread_messages WHERE ${name}=$1 ORDER BY id`, [id]);
+  const result = await pool.query(`SELECT id::text, role, content FROM thread_messages WHERE ${name}=$1 ORDER BY thread_messages.id`, [id]);
   return result.rows;
 }
 

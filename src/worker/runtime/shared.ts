@@ -49,6 +49,8 @@ export interface IssueSnapshot {
   _eniloo_direct_task?: boolean;
   _eniloo_publish_task?: boolean;
   _eniloo_no_pr?: boolean;
+  _eniloo_parent_run?: string;
+  _eniloo_parent_ceiling?: 'auto' | 'plan' | 'supervised';
   _eniloo_auto_merge?: boolean;
   _eniloo_workflow?: SavedWorkflow;
   _eniloo_feedback?: unknown;
@@ -61,7 +63,7 @@ export interface IssueSnapshot {
 }
 
 export type AgentWorkspaceCheckpoint = { sandboxId: string } & (
-  { checkpoint: AgentCheckpoint; summary?: never } | { summary: string; checkpoint?: never }
+  { checkpoint: AgentCheckpoint; waitingForChild?: boolean; summary?: never } | { summary: string; checkpoint?: never }
 );
 export type AgentContinuation = AgentWorkspaceCheckpoint
   | { phase: 'plan'; files: { path: string; content: string }[]; sandboxId?: never }

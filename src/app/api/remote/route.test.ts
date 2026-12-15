@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
+import pg from 'pg';
 
 // Run against a disposable database containing migrate-remote-control.sql.
 test('remote relay isolates owners and acknowledges commands', async t => {
@@ -51,6 +52,44 @@ test('remote relay isolates owners and acknowledges commands', async t => {
   assert.equal((await post({ action: 'command', id, command: { type: 'update' } }, 'other')).status, 404);
   const updateQueued = await (await post({ action: 'command', id, command: { type: 'update' } }, 'owner')).json() as { id: string };
   assert.deepEqual((await (await poll({ ack: newQueued.id })).json()).commands, [{ id: updateQueued.id, payload: { type: 'update' } }]);
+  await poll({ ack: updateQueued.id });
+  const message = { type: 'message', session: 'abcdef12', text: 'continue later' };
+  assert.equal((await post({ action: 'command', id, command: { ...message, text: '/exit' } }, 'owner')).status, 400);
+  const queuedMessage = await (await post({ action: 'command', id, command: message }, 'owner')).json() as { id: string };
+  const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  try { await db.query("UPDATE remote_commands SET created_at=now() - interval '1 minute' WHERE id=$1", [queuedMessage.id]); }
+  finally { await db.end(); }
+  assert.deepEqual((await (await poll()).json()).commands, [{ id: queuedMessage.id, payload: message }]);
+  const crossDb = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  try {
+    const parent = await crossDb.query<{ id: string }>("INSERT INTO runs (request_key,requester,repository,issue_snapshot,base_sha,status) VALUES ($1,'1','owner/repo',$2,$3,'inspecting') RETURNING id::text", [crypto.randomUUID(), JSON.stringify({ _eniloo_repository_id: 42 }), 'a'.repeat(40)]);
+    const parentId = parent.rows[0].id;
+    await crossDb.query("INSERT INTO agent_run_controls (run_id,mode) VALUES ($1,'supervised')", [parentId]);
+    await crossDb.query("INSERT INTO web_cli_delegations (parent_run_id,call_id,machine_id,session_id,task_hash) VALUES ($1,'test',$2,'fedcba98','hash')", [parentId, id]);
+    const delegate = { type: 'delegate', session: 'fedcba98', parentRunId: parentId, text: 'Inspect' };
+    assert.equal((await post({ action: 'command', id, command: delegate }, 'owner')).status, 400);
+    await crossDb.query('INSERT INTO remote_commands (machine_id,payload) VALUES ($1,$2)', [id, JSON.stringify(delegate)]);
+    const snapshot = (busy: boolean) => ({ sessions: [{ id: 'fedcba98', parentId: `web:${parentId}`, busy, activity: busy ? 'Thinking' : 'Done', entries: busy ? [] : [{ kind: 'message', role: 'assistant', text: 'Finished safely' }] }] });
+    const running = await (await post({ action: 'poll', id, secret, ack: queuedMessage.id, snapshot: snapshot(true) })).json();
+    assert.equal(running.parents[0].parent_id, parentId);
+    assert.equal(running.parents[0].mode, 'supervised');
+    assert.deepEqual(running.commands[0].payload, delegate);
+    await crossDb.query("UPDATE agent_run_controls SET mode='plan' WHERE run_id=$1", [parentId]);
+    const planned = await (await post({ action: 'poll', id, secret, ack: running.commands[0].id, snapshot: snapshot(true) })).json();
+    assert.equal(planned.parents[0].mode, 'plan');
+    await crossDb.query("UPDATE runs SET status='stopped' WHERE id=$1", [parentId]);
+    const stopped = await (await post({ action: 'poll', id, secret, snapshot: snapshot(true) })).json();
+    assert.equal(stopped.parents[0].status, 'stopped');
+    await crossDb.query("UPDATE runs SET status='inspecting' WHERE id=$1", [parentId]);
+    await post({ action: 'poll', id, secret, ack: running.commands[0].id, snapshot: snapshot(false) });
+    const result = await crossDb.query('SELECT status,result FROM web_cli_delegations WHERE parent_run_id=$1', [parentId]);
+    assert.deepEqual(result.rows[0], { status: 'completed', result: 'Finished safely' });
+    await crossDb.query("INSERT INTO web_cli_delegations (parent_run_id,call_id,machine_id,session_id,task_hash,created_at) VALUES ($1,'expired',$2,'feda1234','hash',now()-interval '2 minutes')", [parentId, id]);
+    const expired = await (await post({ action: 'poll', id, secret, snapshot: { sessions: [] } })).json();
+    assert.equal(expired.parents.some((item: { session_id: string }) => item.session_id === 'feda1234'), false);
+    assert.equal((await crossDb.query("SELECT status FROM web_cli_delegations WHERE parent_run_id=$1 AND call_id='expired'", [parentId])).rows[0].status, 'failed');
+    await crossDb.query('DELETE FROM runs WHERE id=$1', [parentId]);
+  } finally { await crossDb.end(); }
   assert.equal((await post({ action: 'disconnect', id, secret })).status, 200);
   assert.equal((await poll()).status, 404);
   await post({ action: 'disconnect', id: peer.id, secret: peer.secret });

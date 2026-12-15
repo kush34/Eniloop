@@ -7,7 +7,7 @@ import type { Mode } from './modes.ts';
 import type { ContextSummary } from './context.ts';
 
 export type MessageTiming = { timestamp: number; durationMs?: number };
-export type SavedSession = { id: string; title: string; history: ChatMessage[]; updatedAt: number; mode?: Mode; messageTimings?: Record<number, MessageTiming>; context?: ContextSummary };
+export type SavedSession = { id: string; title: string; history: ChatMessage[]; updatedAt: number; mode?: Mode; modelId?: string; parentId?: string; pendingMessages?: string[]; receivedMessageIds?: string[]; messageTimings?: Record<number, MessageTiming>; context?: ContextSummary };
 
 export class SessionStore {
   private readonly path: string;
