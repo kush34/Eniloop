@@ -123,7 +123,7 @@ Each session keeps its own permission mode. Use Shift+Tab or `/mode <name>` to c
 The npm package lives in `packages/cli` and is bundled from `src/cli`. To release, bump `version` in `packages/cli/package.json`, merge to `master`, then push a matching tag:
 
 ```bash
-git tag cli-v0.1.1 && git push origin cli-v0.1.1
+git tag cli-v0.1.2 && git push origin cli-v0.1.2
 ```
 
 `.github/workflows/publish-cli.yml` runs CI and publishes with npm trusted publishing, so the repository holds no npm token.
