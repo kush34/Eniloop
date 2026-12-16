@@ -18,3 +18,18 @@
 .messages { flex: 1; min-height: 0; overflow: auto; padding: 24px 0; }.message { margin: 0 0 24px; }.message > span { color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .08em; }.message p { margin: 7px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; font-size: 14px; }.message[data-role='activity'] p { color: var(--muted); font-size: 13px; }.question { border: 1px solid var(--border); border-radius: 8px; padding: 14px; font-size: 13px; }.question pre { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 0; }
 .newTask { display: block; width: 100%; resize: vertical; min-height: 96px; padding: 18px; border: 0; outline: 0; background: transparent; color: var(--foreground); font: inherit; }.newTask:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: -2px; border-radius: 10px; }.reply { border: 1px solid var(--border-strong); border-radius: 12px; background: var(--secondary); padding: 14px; }.reply { margin-bottom: 20px; }.reply textarea { display: block; width: 100%; resize: vertical; min-height: 52px; border: 0; outline: none; background: transparent; color: var(--foreground); font: inherit; font-size: 14px; }.composerFooter { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }.composerFooter button { display: flex; align-items: center; gap: 7px; padding: 8px 12px; border: 0; border-radius: 7px; cursor: pointer; }.composerFooter button:disabled { opacity: .4; cursor: default; }
 @media (max-width: 700px) { .page { padding: 24px 16px; }.heading h1 { font-size: 22px; }.machineRow { padding: 15px; flex-wrap: wrap; }.machineRow > div { flex-basis: calc(100% - 54px); }.machineState { margin-left: auto; }.threadHeader { flex-wrap: wrap; } }
+
+.liveActivity { color: var(--muted); font-size: 13px; }
+.thread { position: relative; }
+.messages { overscroll-behavior: contain; overflow-wrap: anywhere; }
+.userMessage { display: flex; flex-direction: column; align-items: flex-end; margin: 0 0 24px auto; max-width: min(80%, 720px); }
+.userMessage p { margin: 0; padding: 12px 16px; border-radius: 16px; background: var(--secondary); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; font-size: 14px; }
+.userMessage > span { margin: 5px 5px 0; color: var(--muted); font-size: 11px; }
+.assistantMessage { width: 100%; margin: 0 0 24px; line-height: 1.65; font-size: 14px; }
+.assistantMessage :global(.run-markdown) { overflow-wrap: anywhere; }
+.activity { display: flex; align-items: flex-start; gap: 9px; margin: 12px 0; color: var(--muted); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.activity svg { flex: none; margin-top: 2px; }
+.scrollBottom { position: absolute; right: 12px; bottom: 170px; z-index: 2; display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--secondary); color: var(--foreground); cursor: pointer; box-shadow: 0 4px 16px #0003; }
+.composerFooter .composerSpacer { flex: 1; }
+.composerFooter .iconButton { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; flex: none; }
+@media (max-width: 700px) { .userMessage { max-width: 90%; }.composerFooter { gap: 6px; }.composerFooter > span:not(.composerSpacer) { display: none; } }

@@ -8,7 +8,7 @@ import type { TranscriptEntry } from './session-transcript.ts';
 import type { Mode } from './modes.ts';
 
 export type RemoteSession = { parentId?: string; modelId?: string; id: string; title: string; mode: Mode; activity: string; busy: boolean; updatedAt?: number; idleId?: string; questionId?: string; question?: string; runId?: string; entries: TranscriptEntry[] };
-export type RemoteMachine = { id: string; name: string; online: boolean; snapshot: { sessions?: RemoteSession[]; project?: string; models?: { id: string; name: string }[] } };
+export type RemoteMachine = { id: string; name: string; device_id?: string | null; online: boolean; snapshot: { sessions?: RemoteSession[]; project?: string; models?: { id: string; name: string }[] } };
 export type RemoteParent = { session_id: string; parent_id: string; status: string; mode: Mode; repository_id?: string };
 type Machine = RemoteMachine;
 

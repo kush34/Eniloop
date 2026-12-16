@@ -30,6 +30,15 @@ test('thread organization is shared with pool filtering', async () => {
   assert.equal((await callThreadTool('list_threads', { pool: 'attention' }, request, preferences) as unknown[]).length, 1);
   await assert.rejects(callThreadTool('organize_thread', { machine_id: 'machine', session_id: 'child', action: 'snooze', until: 1 }, request, preferences), /snooze/);
 });
+test('CLI preferences survive a relay reconnect on the same device', async () => {
+  const data = structuredClone(snapshot) as typeof snapshot & { machines: { device_id: string }[] };
+  data.machines[0].device_id = 'device';
+  const saved: Record<string, unknown> = {};
+  const preferences = async (body?: unknown) => { if (body) { const value = body as { key: string; disposition: unknown }; saved[value.key] = value.disposition; } return { dispositions: saved }; };
+  await callThreadTool('organize_thread', { machine_id: 'machine', session_id: 'child', action: 'settle' }, async () => data, preferences);
+  data.machines[0].id = 'new-relay';
+  assert.equal((await callThreadTool('list_threads', { pool: 'settled' }, async () => data, preferences) as unknown[]).length, 1);
+});
 test('web thread organization uses the same scoped key as the web app', async () => {
   const saved: Record<string, unknown> = {};
   const preferences = async (body?: unknown) => {

@@ -18,7 +18,7 @@ type Shown = ThreadMessage & { status?: StreamingResponseStatus };
  * Server history refreshes while idle, and a reply in progress stays visible.
  * `opening` is sent once after the server confirms there is no history yet.
  */
-export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions, onChanged, model, models, notification, workingKey, aboveInput, children }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[]; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void; model?: string; models?: string[]; notification?: { title: string; href: string; id: string }; workingKey: string; aboveInput?: ReactNode; children?: ReactNode }) {
+export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions, onChanged, model, models, notification, workingKey, aboveInput, composerAction, children }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[]; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void; model?: string; models?: string[]; notification?: { title: string; href: string; id: string }; workingKey: string; aboveInput?: ReactNode; composerAction?: ReactNode; children?: ReactNode }) {
   const { setThreadWorking } = useHomeCache();
   const [messages, setMessages] = useState<Shown[]>(initial);
   const [selectedModel, setSelectedModel] = useState(model ?? '');
@@ -116,7 +116,7 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
     </div>
     {aboveInput}
     <div className="home-prompt"><PromptBox value={value} onValueChange={setValue} onSubmit={prompt => void ask(prompt)} status={busy ? 'streaming' : 'idle'} onStop={() => abort.current?.abort()}
-      actions={!!models?.length && <ModelPicker className="home-model-picker thread-model-picker" iconOnly={!!messages.length || !!opening} models={models.map(name => ({ id: name, name: modelLabel(name), icon: <ProviderLogo name={name}/> }))} value={selectedModel} onChange={next => void changeModel(next)} disabled={switchingModel}/>}
+      actions={<>{composerAction}{!!models?.length && <ModelPicker className="home-model-picker thread-model-picker" iconOnly={!!messages.length || !!opening} models={models.map(name => ({ id: name, name: modelLabel(name), icon: <ProviderLogo name={name}/> }))} value={selectedModel} onChange={next => void changeModel(next)} disabled={switchingModel}/>}</>}
       efforts={[{ id: 'ask', label: 'Ask' }]} hint={null} placeholder={messages.length ? 'Ask a follow-up…' : suggestions}
       inputProps={{ 'aria-label': title }}/></div>
   </section>;

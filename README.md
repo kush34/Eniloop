@@ -1,8 +1,10 @@
-# Eniloop — From GitHub issues to working code
-
 <p align="center">
-  <img src="public/brand/logo.png" alt="Eniloop logo" width="160">
+  <img src="public/brand/logo.png" alt="Eniloop logo" width="140">
 </p>
+
+<h1 align="center">Eniloop</h1>
+
+<p align="center">From a GitHub issue to a change you can review.</p>
 
 <p align="center">
   <a href="https://github.com/kush34/Eniloop/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kush34/Eniloop/ci.yml?style=flat-square&label=ci" alt="CI status"></a>
@@ -12,7 +14,7 @@
 
 Eniloop helps you turn a GitHub issue or task into a code change. Give its coding agent a task, follow its progress, and review the resulting changes or pull request.
 
-[Setup guide](docs/SETUP.md) · [Architecture](docs/system-diagram.md) · [How SIE is used](#how-eniloop-uses-superlinked-sie) · [Demo](#try-it-out)
+**[Get started](#getting-started)** · **[CLI](packages/cli/README.md)** · **[Superlinked](#how-eniloop-uses-superlinked-sie)** · **[Architecture](docs/system-diagram.md)** · **[Setup guide](docs/SETUP.md)**
 
 ## What you can do
 
@@ -27,16 +29,36 @@ Eniloop needs a GitHub App, PostgreSQL, an E2B account, and a Superlinked SIE se
 
 Once connected, start a task from **Home**, or open **Loops** to create and run a workflow.
 
-## CLI
+## How Eniloop uses Superlinked SIE
+
+[Superlinked SIE](https://superlinked.com/docs/quickstart) serves the models Eniloop uses for ranking and generation:
+
+| Task | How Eniloop uses SIE |
+| --- | --- |
+| Find relevant files | Scores eligible repository paths against an issue and inspects up to five of the best matches. Ranking fails if a repository has more than 500 eligible files. The default ranker is `Qwen/Qwen3-Reranker-0.6B` (`SIE_MODEL`). |
+| Plan and write code | Uses a generation model to plan the work and direct the coding agent's tools in an E2B sandbox. |
+| Draft workflows | Turns a description into a workflow for you to review in the editor. |
+| Chat | Streams responses in direct chats and answers questions about runs. |
+
+SIE provides inference; Eniloop handles the agent loop, tool execution, permissions, and run state. For web runs, commands execute in E2B. The CLI executes commands locally, subject to its selected permission mode.
+
+Set `SIE_BASE_URL` to your SIE server and `SIE_API_KEY` if authentication is required. Set `SIE_CODE_MODEL` to a deployed generation model that supports tool calling; the [sample configuration](.env.sample) uses `Qwen/Qwen3.5-4B`. Runs can use their selected generation model; workflow drafts and runs started from Loops use `SIE_CODE_MODEL`. Older runs without a saved model also use it for chat. At startup, Eniloop checks that the server provides the required scoring and generation capabilities. See the [SIE cookbook](https://github.com/superlinked/cookbook) for more examples.
+
+## Use Eniloop in your terminal
 
 Install the published CLI with npm:
 
 ```bash
-npm install -g eniloop --allow-scripts=bun
+npm install -g eniloop
 eniloop
 ```
 
-`--allow-scripts=bun` lets the bundled Bun runtime finish installing; npm 12 blocks install scripts by default, and the interactive screen needs it.
+See the [CLI guide](packages/cli/README.md) for interactive commands, remote machines, and MCP integration.
+
+<details>
+<summary>More CLI and development details</summary>
+
+### Updates and sign-in
 
 Update a global install with `eniloop update`, or enter `/update` in an interactive session to install the latest version, restart and return to that session. When a machine is connected with `/remote` and a newer version is available, its row on the web app's **Machines** page offers **Update**, which does the same. You can update once no session is running, and a failed install restarts the current version and reports the error. The restarted CLI registers as a new machine, so links to its earlier remote threads show it as offline. Source checkouts update with `git pull`.
 
@@ -68,7 +90,11 @@ npm run cli -- agent --mode supervised "Inspect this project and suggest a fix"
 
 CLI sign-in uses the same GitHub App as the web app, so enable Device Flow in its GitHub App settings. `login` uses the bundled GitHub client ID for the default app; custom deployments provide their own client ID. Login displays a code to enter at GitHub; credentials are stored in the user’s configuration directory. Sign in with the same GitHub account used on the web. CLI sign-in identifies the account for model access and remote control.
 
+### Agent modes
+
 For new E2B agent runs, choose **Agent**, **Plan**, or **Supervised** in the composer or on the active thread. Press Shift+Tab while focused in either view to cycle modes. Agent runs sandbox commands automatically; Plan produces a plan without executing agent shell commands or publishing changes; Supervised asks for approval before each agent-requested sandbox command and skips automatic dependency installation. Changing mode does not approve a pending command. A supervised run keeps its sandbox for up to 30 minutes while waiting. Existing runs keep their original behavior. For an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-agent-modes.sql`.
+
+### Session settings and context
 
 Tool calls automatically collapse after a successful response. Set `/settings auto-collapse off` inside a session or `eniloop settings set auto-collapse off` to keep them visible; use `on` to enable collapsing again.
 
@@ -76,11 +102,13 @@ The CLI shows the last request’s prompt tokens below the transcript, along wit
 
 The CLI saves your selected `/mode` and `/model` as defaults for future sessions and CLI invocations. Use `eniloop settings` to inspect them, `eniloop settings set mode plan` or `eniloop settings set model <model>` to change them, and `eniloop settings reset` to clear them. Settings are stored in `$XDG_CONFIG_HOME/eniloop/settings.json` (or `~/.config/eniloop/settings.json`). A saved model takes precedence over `SIE_CODE_MODEL`; `agent --mode` overrides the saved mode for that invocation. Existing sessions retain their own modes.
 
+### Remote machines
+
 To control a machine remotely, sign in with `eniloop login` and enter `/remote` in an interactive CLI. That CLI must stay open while it is controlled. Use `/remote` again to disconnect. The web app address is the saved one, then `ENILOOP_URL` from your shell, then `https://eniloop.vercel.app`. Remote mode stays enabled across CLI restarts until you enter `/remote` again. On the web, Machines lists connected computers; choose a machine on Home to start a thread, and open its sessions from the Home thread list. In the CLI, `/sessions` includes sessions on other connected machines. From another signed-in CLI configured with the same app URL, use `eniloop remote machines` to list machines and sessions, then `eniloop remote new <machine-id>`, `eniloop remote send <machine-id> <session-id> <text>`, `eniloop remote cancel <machine-id> <session-id>`, or `eniloop remote mode <machine-id> <session-id> <supervised|plan|auto>`. Send `yes` or `no` when a supervised command requests approval. New sessions appear in the thread list after the next refresh.
 
-Machine presence runs as a per-user background service after CLI sign-in (systemd on Linux, launchd on macOS, or Task Scheduler on Windows). Existing installations enable it when starting the interactive CLI, or can run `eniloop presence install`. Presence requires a logged-in user and a connection to the Eniloop app; an online machine still needs an interactive CLI with `/remote` enabled to accept thread commands. On existing databases, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-machine-presence.sql` before upgrading the CLI.
+Machine presence runs as a per-user background service after CLI sign-in (systemd on Linux, launchd on macOS, or Task Scheduler on Windows). Existing CLI installations enable it when starting the interactive CLI, or can run `eniloop presence install`. Presence requires a logged-in user and a connection to the Eniloop app; an online machine still needs an interactive CLI with `/remote` enabled to accept thread commands. On existing databases, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-machine-presence.sql` before upgrading the CLI. Remote control is opt-in per running CLI and uses the signed-in GitHub account. The app relays recent session activity and tasks through its database; only connect machines to an app you trust. Remote controllers can change modes and approve local commands. The web and CLI show the 30 most recent sessions and up to 20 recent entries per session, subject to a shared snapshot size limit. For an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-remote-control.sql` before using this feature.
 
-Remote control is opt-in per running CLI and uses the signed-in GitHub account. The app relays recent session activity and tasks through its database; only connect machines to an app you trust. Remote controllers can change modes and approve local commands. The web and CLI show the 30 most recent sessions and up to 20 recent entries per session, subject to a shared snapshot size limit. For an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-remote-control.sql` before using this feature.
+### Working from a checkout
 
 If `npm run cli:dev` reports an invalid sign-in, run `npm run cli -- login` from the checkout, complete GitHub device authorization, and retry.
 
@@ -107,18 +135,7 @@ One-time setup. Trusted publishers are added from a package's settings page on n
 
 A new trusted publisher expires unless it publishes successfully within 2 days, so add it when the next release is ready.
 
-## How Eniloop uses Superlinked SIE
-
-[Superlinked SIE](https://superlinked.com/docs/quickstart) serves the models Eniloop uses for ranking and generation:
-
-| Task | How Eniloop uses SIE |
-| --- | --- |
-| Find relevant files | Scores up to 500 eligible repository paths against an issue and inspects up to five of the best matches. The default ranker is `Qwen/Qwen3-Reranker-0.6B` (`SIE_MODEL`). |
-| Plan and write code | Uses a generation model to plan the work and direct the coding agent's tools in an E2B sandbox. |
-| Draft workflows | Turns a description into a workflow for you to review in the editor. |
-| Chat | Streams responses in direct chats and answers questions about runs. |
-
-Set `SIE_BASE_URL` to your SIE server and `SIE_API_KEY` if authentication is required. Set `SIE_CODE_MODEL` to a deployed generation model that supports tool calling; the [sample configuration](.env.sample) uses `Qwen/Qwen3.5-4B`. Runs can use their selected generation model; workflow drafts and runs started from Loops use `SIE_CODE_MODEL`. Older runs without a saved model also use it for chat. At startup, Eniloop checks that the server provides the required scoring and generation capabilities. See the [SIE cookbook](https://github.com/superlinked/cookbook) for more examples.
+</details>
 
 ## Telemetry
 

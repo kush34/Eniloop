@@ -33,3 +33,14 @@ test('sandbox approvals render before the thread input', async () => {
   })));
   assert.ok(html.indexOf('Permission requested') < html.indexOf('data-slot="prompt-box-input"'));
 });
+
+test('remote transcript shows icons and switches between send and stop controls', () => {
+  const session = { ...machine.snapshot.sessions![0], busy: true, confirm: false, question: undefined, questionId: undefined, runId: 'run-1', entries: [{ kind: 'message', role: 'user', text: 'Check it' }, { kind: 'notice', text: 'npm test', tool: 'shell' }, { kind: 'message', role: 'assistant', text: 'Done' }] };
+  const html = renderToStaticMarkup(createElement(RemoteThread, { machine: { ...machine, snapshot: { sessions: [session] } }, sessionId: session.id, csrf: 'csrf', loaded: true }));
+  assert.match(html, /Run command: npm test/);
+  assert.doesNotMatch(html, />ACTIVITY</);
+  assert.match(html, /aria-label="Stop response"/);
+  assert.doesNotMatch(html, /aria-label="Send message"/);
+  const idle = renderToStaticMarkup(createElement(RemoteThread, { machine: { ...machine, snapshot: { sessions: [{ ...session, busy: false }] } }, sessionId: session.id, csrf: 'csrf', loaded: true }));
+  assert.match(idle, /aria-label="Send message"/);
+});

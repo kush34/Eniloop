@@ -31,7 +31,7 @@ const colors: Record<Mode, string> = { supervised: '#e5b567', auto: '#74c99a', p
 export async function interactiveSession(client: ModelClient, initialModel: string, initialMode: Mode = 'supervised') {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Interactive mode requires a terminal.');
   const renderer = await createCliRenderer({ exitOnCtrlC: true, useMouse: true });
-  type Session = SavedSession & { handoffFrom?: string; idleId: string; mode: Mode; entries: TranscriptEntry[]; busy: boolean; activity: string; prompts: PromptHistory; attachments: Attachment[]; contextUsage?: ContextUsage; promptTokens?: number; contextModel?: string; pending?: (answer: string) => void; question?: string; questionId?: string; runId?: string; confirm?: ConfirmChoice; controller?: AbortController };
+  type Session = SavedSession & { handoffFrom?: string; liveText?: string; idleId: string; mode: Mode; entries: TranscriptEntry[]; busy: boolean; activity: string; prompts: PromptHistory; attachments: Attachment[]; contextUsage?: ContextUsage; promptTokens?: number; contextModel?: string; pending?: (answer: string) => void; question?: string; questionId?: string; runId?: string; confirm?: ConfirmChoice; controller?: AbortController };
   const store = new SessionStore();
   const threadParents = new Map<string, Session>();
   let settings = loadSettings();
@@ -180,7 +180,6 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   };
   const setMode = (mode: Mode) => {
     current.mode = mode; defaultMode = mode; saveDefaults({ mode }); current.updatedAt = Date.now(); persist(); updateStatus();
-    say(`Mode: ${mode}${current.busy ? ' (applies to upcoming actions; running commands and pending approvals remain in effect)' : ''}`);
   };
   if (resumed) transcripts.switchTo(current);
   say('Eniloop · /help for commands'); updateStatus(); input.focus();
@@ -306,7 +305,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
     }
     if (current.pending && message !== '/model' && !message.startsWith('/model ')) {
       if (current.confirm && !/^(y|yes|n|no)$/i.test(message)) { say('Choose Yes or No with the arrow keys, or enter yes or no.'); return; }
-      const resolve = current.pending; current.pending = undefined; current.question = undefined; current.questionId = undefined; current.confirm = undefined; confirmSelector.update(); resolve(value); return;
+      const resolve = current.pending; current.pending = undefined; current.question = undefined; current.questionId = undefined; current.confirm = undefined; sayMessage(current, 'user', value, Date.now()); confirmSelector.update(); resolve(value); return;
     }
     if (message === '/exit' || message === '/quit') { close(); return; }
     if (message === '/help') { say('/new  Create a session\n/sessions  Choose a session (● running)\n/switch <id>  Switch sessions\n/cancel or Esc  Cancel the current task\n/model  Select a model\n/attach <path>  Attach a file to the next message\n/settings auto-collapse [on|off]  Set tool call display\n/context  Show context budget and saved summary\n/remote  Connect or disconnect remote control\n/mode [supervised|auto|plan]  Change mode\n/clear  Clear conversation\n/update  Update Eniloop and restart\n/exit  Quit'); return; }
@@ -366,7 +365,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
     }
     sayMessage(session, 'user', message + attachments.map(item => `\n[Attached: ${item.name}]`).join(''), startedAt); updateStatus();
     const toolEntries = new Set<TranscriptEntry>();
-    const sessionSay = (text: string, tool = false) => { if (!closing) { const entry: TranscriptEntry = { kind: 'notice', text }; if (tool) toolEntries.add(entry); transcripts.append(session, entry); } };
+    const sessionSay = (text: string, tool = false) => { if (!closing) { const entry: TranscriptEntry = { kind: 'notice', text, ...(tool ? { localOnly: true } : {}) }; if (tool) toolEntries.add(entry); transcripts.append(session, entry); } };
     const promptUser = async (question: string, kind?: 'text' | 'confirm') => { session.question = question; session.questionId = randomUUID(); sessionSay(question, question.startsWith('Run this command?\n')); return new Promise<string>(resolve => { session.pending = resolve; session.confirm = kind === 'confirm' ? 'yes' : undefined; if (session === current) confirmSelector.update(session.confirm); }); };
     let children = 0;
     const childControllers: AbortController[] = [];
@@ -430,10 +429,13 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       onContextUsage: usage => { session.contextUsage = usage; if (!closing && session === current) updateStatus(); },
       onCompacted: () => { session.activity = 'Thinking…'; sessionSay('Context compaction complete.'); if (!closing && session === current) updateStatus(); },
       promptUser, signal: session.controller.signal,
+      onStreamText: text => { session.liveText = text; },
+      onTool: name => { if (!closing && name !== 'shell') transcripts.append(session, { kind: 'notice', text: name.replaceAll('_', ' '), tool: name, remoteOnly: true }); },
       onState: state => { if (state === 'compacting') sessionSay('Compacting conversation context…'); session.activity = ({ thinking: 'Thinking…', running: 'Running command…', waiting: 'Waiting for input', compacting: 'Compacting context…', done: 'Done' })[state]; if (!closing && session === current) updateStatus(); },
-      onCommand: command => { if (session.mode !== 'supervised') sessionSay(`$ ${command}`, true); },
+      onCommand: command => { if (!closing) transcripts.append(session, { kind: 'notice', text: command, tool: 'shell', remoteOnly: true }); if (session.mode !== 'supervised') sessionSay(`$ ${command}`, true); },
       onCommandResult: result => sessionSay(`Command finished with exit code ${result.exitCode}.`, true)
     }).then(answer => {
+      session.liveText = undefined;
       if (closing) return answer;
       const finishedAt = Date.now(), durationMs = Math.max(0, Math.round(performance.now() - startedMonotonic));
       session.messageTimings ??= {};
@@ -443,7 +445,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       if (settings.autoCollapse !== false) transcripts.discard(session, toolEntries);
       sayMessage(session, 'assistant', answer, finishedAt, session.modelId ?? model, durationMs);
       return answer;
-    }).catch(error => { session.attachments.unshift(...attachments); session.activity = error instanceof AgentCancelledError ? 'Cancelled' : 'Error'; const message = error instanceof AgentCancelledError ? 'Task cancelled.' : `Error: ${error instanceof Error ? error.message : 'Agent failed.'}`; sessionSay(message); return message; }).finally(() => { for (const controller of childControllers) controller.abort(); parentSignal?.removeEventListener('abort', cancelChild); session.busy = false; session.idleId = randomUUID(); session.pending = undefined; session.question = undefined; session.questionId = undefined; session.runId = undefined; session.confirm = undefined; session.controller = undefined; const next = !closing && (!parent || (parent.busy && !parentSignal?.aborted)) ? threadMessages.take(session.id) : undefined; persist(); if (next) void startSessionTask(session, next, parent, true); if (!closing && session === current) { confirmSelector.update(); updateStatus(); } });
+    }).catch(error => { session.liveText = undefined; session.attachments.unshift(...attachments); session.activity = error instanceof AgentCancelledError ? 'Cancelled' : 'Error'; const message = error instanceof AgentCancelledError ? 'Task cancelled.' : `Error: ${error instanceof Error ? error.message : 'Agent failed.'}`; sessionSay(message); return message; }).finally(() => { for (const controller of childControllers) controller.abort(); parentSignal?.removeEventListener('abort', cancelChild); session.busy = false; session.idleId = randomUUID(); session.pending = undefined; session.question = undefined; session.questionId = undefined; session.runId = undefined; session.confirm = undefined; session.controller = undefined; const next = !closing && (!parent || (parent.busy && !parentSignal?.aborted)) ? threadMessages.take(session.id) : undefined; persist(); if (next) void startSessionTask(session, next, parent, true); if (!closing && session === current) { confirmSelector.update(); updateStatus(); } });
   }
   for (const session of sessions) {
     if (session.parentId) continue;

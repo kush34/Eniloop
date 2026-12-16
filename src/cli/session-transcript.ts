@@ -1,7 +1,7 @@
 import type { ChatMessage } from '@superlinked/sie-sdk';
 import type { MessageTiming } from './sessions.ts';
 
-export type TranscriptEntry = { kind: 'notice'; text: string } | { kind: 'message'; role: 'user' | 'assistant'; text: string; model?: string; timestamp?: number; durationMs?: number };
+export type TranscriptEntry = { kind: 'notice'; text: string; remoteOnly?: boolean; localOnly?: boolean; tool?: string } | { kind: 'message'; role: 'user' | 'assistant'; text: string; model?: string; timestamp?: number; durationMs?: number };
 
 export function transcriptFromHistory(history: ChatMessage[], autoCollapse = true, timings: Record<number, MessageTiming> = {}): TranscriptEntry[] {
   const commands = new Set<string>();
@@ -47,11 +47,11 @@ export class SessionTranscript<T extends { entries: TranscriptEntry[] }> {
   switchTo(session: T) {
     this.current = session;
     this.reset();
-    for (const entry of session.entries) this.render(entry);
+    for (const entry of session.entries) if (!(entry.kind === 'notice' && entry.remoteOnly)) this.render(entry);
   }
   append(session: T, entry: TranscriptEntry) {
     session.entries.push(entry);
-    if (session === this.current) this.render(entry);
+    if (session === this.current && !(entry.kind === 'notice' && entry.remoteOnly)) this.render(entry);
   }
   /** Remove completed tool activity without affecting other messages or sessions. */
   discard(session: T, entries: ReadonlySet<TranscriptEntry>) {

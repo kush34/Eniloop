@@ -1,7 +1,17 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { mergeThreads, remoteThreadId, remoteThreads } from './remote-threads.ts';
-import { matchesThread, threadHref } from './threads.ts';
+import { matchesThread, threadGroup, threadHref, threadPreferenceKey } from './threads.ts';
+
+test('CLI settlement follows the device and session across reconnects', () => {
+  const session = { id: 'abcd1234', title: 'Task', activity: 'Done', busy: false, updatedAt: 123 };
+  const first = remoteThreads([{ id: 'relay-one', device_id: 'device', name: 'Laptop', online: true, snapshot: { sessions: [session] } }])[0];
+  const second = remoteThreads([{ id: 'relay-two', device_id: 'device', name: 'Laptop', online: true, snapshot: { sessions: [{ ...session, activity: 'Ready' }] } }])[0];
+  const key = (thread: typeof first) => threadPreferenceKey('1:42', thread.id, thread.remote?.deviceId);
+  assert.equal(key(first), key(second));
+  assert.equal(threadGroup(second, { settled: true, version: first.version }, Date.now()), 'settled');
+  assert.equal(threadGroup({ ...second, version: '124:false::Ready' }, { settled: true, version: first.version }, Date.now()), 'attention');
+});
 
 test('machine sessions join normal threads with searchable machine names and stable links', () => {
   const now = Date.parse('2026-01-01T12:00:00Z');
