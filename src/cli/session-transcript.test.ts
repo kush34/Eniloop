@@ -93,3 +93,15 @@ test('message timing survives reconstruction without appearing on old messages o
   assert.match(messageTimingLabel(65000, 64000), / · 1m 4s$/);
   assert.match(messageTimingLabel(65000, 3660000), / · 1h 1m$/);
 });
+
+test('remote-only tool activity stays in the snapshot without appearing in the CLI', () => {
+  const session: { entries: TranscriptEntry[] } = { entries: [] };
+  let rendered: TranscriptEntry[] = [];
+  const transcripts = new SessionTranscript(session, () => { rendered = []; }, entry => rendered.push(entry));
+  transcripts.append(session, { kind: 'notice', text: 'npm test', tool: 'shell', remoteOnly: true });
+  transcripts.append(session, { kind: 'message', role: 'assistant', text: 'Done' });
+  assert.deepEqual(rendered.map(entry => entry.text), ['Done']);
+  transcripts.switchTo(session);
+  assert.deepEqual(rendered.map(entry => entry.text), ['Done']);
+  assert.equal(session.entries.length, 2);
+});

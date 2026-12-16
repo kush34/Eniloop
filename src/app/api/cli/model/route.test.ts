@@ -20,7 +20,8 @@ test('CLI model access needs a valid sign-in and a connected repository', async 
     ] });
     assert.equal(String(url), 'http://sie.test/v1/chat/completions');
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer server-key');
-    forwarded.push(JSON.parse(String(init?.body)));
+    const input = JSON.parse(String(init?.body)); forwarded.push(input);
+    if (input.stream) return new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
     return Response.json({ choices: [{ message: { role: 'assistant', content: 'Ready' } }] });
   };
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
@@ -48,8 +49,12 @@ test('CLI model access needs a valid sign-in and a connected repository', async 
   assert.equal((await post({ model: 'embedder', messages })).status, 400);
   assert.equal((await post({ model: 'coder', messages: [{ role: 'user', content: 'x'.repeat(1024 * 1024) }] })).status, 413);
   assert.equal(forwarded.length, 0);
-  const reply = await post({ model: 'coder', messages, max_completion_tokens: 10_000_000, stream: true, base_url: 'http://attacker.invalid' });
+  const reply = await post({ model: 'coder', messages, max_completion_tokens: 10_000_000, base_url: 'http://attacker.invalid' });
   assert.equal(reply.status, 200);
   assert.equal((await reply.json()).choices[0].message.content, 'Ready');
   assert.deepEqual(forwarded, [{ model: 'coder', messages, max_completion_tokens: 32000, stream: false }]);
+  const stream = await post({ model: 'coder', messages, stream: true });
+  assert.equal(stream.headers.get('content-type'), 'text/event-stream');
+  assert.equal(await stream.text(), 'data: [DONE]\n\n');
+  assert.equal(forwarded[1].stream, true);
 });

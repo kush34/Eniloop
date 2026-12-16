@@ -45,22 +45,26 @@ export async function POST(request: NextRequest) {
     try { body = JSON.parse(raw); } catch { return reply({ error: 'Invalid request.' }, 400); }
     if (!isObject(body)) return reply({ error: 'Invalid request.' }, 400);
     // Only these fields reach the model server; the URL and key are always the app's own.
-    const { model, messages, tools, parallel_tool_calls, max_completion_tokens } = body;
+    const { model, messages, tools, parallel_tool_calls, max_completion_tokens, stream } = body;
     if (typeof model !== 'string' || !Array.isArray(messages) || !messages.length || !messages.every(isObject)
       || (tools !== undefined && !Array.isArray(tools)) || (parallel_tool_calls !== undefined && typeof parallel_tool_calls !== 'boolean')
-      || (max_completion_tokens !== undefined && (!Number.isSafeInteger(max_completion_tokens) || Number(max_completion_tokens) < 1))) return reply({ error: 'Invalid request.' }, 400);
+      || (stream !== undefined && typeof stream !== 'boolean') || (max_completion_tokens !== undefined && (!Number.isSafeInteger(max_completion_tokens) || Number(max_completion_tokens) < 1))) return reply({ error: 'Invalid request.' }, 400);
     if (!modelNames(await models()).includes(model)) return reply({ error: `${model} is not available. Choose another with /model or eniloop settings set model <model>.` }, 400);
     const key = process.env.SIE_API_KEY;
     let response: Response;
     try {
       response = await fetch(`${process.env.SIE_BASE_URL!.trim().replace(/\/$/, '')}/v1/chat/completions`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-        body: JSON.stringify({ model, messages, tools, parallel_tool_calls, max_completion_tokens: max_completion_tokens === undefined ? undefined : Math.min(Number(max_completion_tokens), maxTokens), stream: false }),
+        body: JSON.stringify({ model, messages, tools, parallel_tool_calls, max_completion_tokens: max_completion_tokens === undefined ? undefined : Math.min(Number(max_completion_tokens), maxTokens), stream: stream === true }),
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(120000)]), redirect: 'error', cache: 'no-store',
       });
     } catch { return reply({ error: 'The model did not respond. Try again shortly.' }, 504); }
     if (response.status === 202 || response.status === 503) return reply({ error: 'The model is still warming up. Try again shortly.' }, 503);
     if (!response.ok) return reply({ error: `The model server could not handle this request (HTTP ${response.status}).` }, 502);
+    if (stream === true) {
+      if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) return reply({ error: 'The model server did not provide a stream.' }, 502);
+      return new Response(response.body, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'private, no-store' } });
+    }
     return reply(await response.json());
   } catch { return reply({ error: 'Model request failed.' }, 500); }
 }

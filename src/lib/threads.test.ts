@@ -1,6 +1,20 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { isPullRequestUrl, liveSeconds, matchesThread, threadAge, threadGroup, threadState } from './threads.ts';
+import { isPullRequestUrl, liveSeconds, matchesThread, threadAge, threadDescendants, threadGroup, threadParentId, threadState, type ThreadSummary } from './threads.ts';
+
+test('finds descendants across web and CLI threads without following cycles', () => {
+  const base: ThreadSummary = { id: '42', title: 'Parent', issue: null, age: 'now', label: 'Done', tone: 'muted', group: 'attention', parentRunId: '43' };
+  const threads: ThreadSummary[] = [base, { ...base, id: '43', parentRunId: '42' }, { ...base, id: 'remote:a:child', parentRunId: undefined, remote: { machineId: 'a', sessionId: 'child', machineName: 'Laptop', parentId: 'web:42' } }, { ...base, id: 'remote:a:grandchild', parentRunId: undefined, remote: { machineId: 'a', sessionId: 'grandchild', machineName: 'Laptop', parentId: 'child' } }, { ...base, id: 'other', parentRunId: undefined }];
+  assert.deepEqual(threadDescendants(threads, '42').map(thread => thread.id), ['43', 'remote:a:child', 'remote:a:grandchild']);
+});
+
+test('identifies web and machine parents without mixing machine sessions', () => {
+  const base: ThreadSummary = { id: 'child', title: 'Child', issue: null, age: 'now', label: 'Running', tone: 'muted', group: 'working' };
+  assert.equal(threadParentId({ ...base, parentRunId: '42' }), '42');
+  assert.equal(threadParentId({ ...base, remote: { machineId: 'a', sessionId: 'child', machineName: 'Laptop', parentId: 'parent' } }), 'remote:a:parent');
+  assert.equal(threadParentId({ ...base, remote: { machineId: 'a', sessionId: 'child', machineName: 'Laptop', parentId: 'web:42' } }), '42');
+  assert.equal(threadParentId(base), undefined);
+});
 
 test('groups runs into attention, working and settled threads', () => {
   const state = (status: string, kinds: string[] = []) => threadState({ status, events: kinds.map(kind => ({ kind })) });
