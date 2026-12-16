@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { SettingsGroup, SettingsRow } from '../components/ui';
-import type { ThreadDisposition as Disposition } from '../lib/threads';
+import { threadVersionMatches, type ThreadDisposition as Disposition } from '../lib/threads';
 
 type Presets = { evening: string; morning: string; hours: number };
 const defaults: Presets = { evening: '18:00', morning: '09:00', hours: 1 };
@@ -24,7 +24,28 @@ async function refreshShared() {
     const response = await fetch('/api/thread-dispositions', { cache: 'no-store' });
     if (response.status === 401) { csrfToken = undefined; shared = {}; changed(); return; }
     if (!response.ok) throw new Error('Shared thread preferences are unavailable.');
-    const data = await response.json() as { dispositions: Record<string, Disposition>; csrf?: string };
+    let data = await response.json() as { dispositions: Record<string, Disposition>; csrf?: string; owner: string };
+    // Import only entries belonging to this account, without overwriting newer shared state.
+    const local = read<Record<string, Disposition>>(stateKey, emptyDispositions);
+    const migrated: string[] = [];
+    if (data.csrf && local && typeof local === 'object' && !Array.isArray(local)) {
+      for (const [key, disposition] of Object.entries(local)) {
+        if (!key.startsWith(`${data.owner}:`)) continue;
+        const sharedKey = key.replace(/^[^:]+:[^:]+:(remote:)/, '$1');
+        const result = await fetch('/api/thread-dispositions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf: data.csrf, key: sharedKey, disposition, ifAbsent: true }) });
+        if (result.ok) migrated.push(key);
+      }
+    }
+    if (migrated.length) {
+      const latest = await fetch('/api/thread-dispositions', { cache: 'no-store' });
+      if (!latest.ok) throw new Error('Shared thread preferences are unavailable.');
+      data = await latest.json() as typeof data;
+      try {
+        const remaining = read<Record<string, Disposition>>(stateKey, emptyDispositions);
+        for (const key of migrated) if (JSON.stringify(remaining[key]) === JSON.stringify(local[key])) delete remaining[key];
+        localStorage.setItem(stateKey, JSON.stringify(remaining));
+      } catch { /* Retry migration if browser storage is unavailable. */ }
+    }
     if (started === revision) { shared = data.dispositions; csrfToken = data.csrf; changed(); }
   })().finally(() => { refresh = undefined; });
   return refresh;
@@ -74,7 +95,7 @@ export function ThreadActions({ id, legacyId, naturallySettled, version, compact
   const { values, now } = useDispositions();
   const presets = useStored<Presets>(settingsKey, defaults);
   const saved = values[id] ?? (legacyId ? values[legacyId] : undefined);
-  const disposition = saved?.version && saved.version !== version && !saved.until ? undefined : saved;
+  const disposition = !threadVersionMatches(saved?.version, version) && !saved?.until ? undefined : saved;
   const [custom, setCustom] = useState('');
   const [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);

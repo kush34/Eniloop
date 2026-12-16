@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { dispositionRequest, remoteRequest, webThreadsRequest, type RemoteMachine } from './remote.ts';
-import { threadGroup, type ThreadDisposition, type ThreadSummary } from '../lib/threads.ts';
+import { threadGroup, threadPreferenceKey, type ThreadDisposition, type ThreadSummary } from '../lib/threads.ts';
 
 const tools = [
   { name: 'list_machines', description: 'List connected machines, their online state, projects, and available models.', properties: {} },
@@ -88,7 +88,8 @@ export async function callThreadTool(name: string, args: Record<string, unknown>
     const dispositions = (data.dispositions ?? {}) as Record<string, ThreadDisposition>;
     return machines.filter(machine => !args.machine_id || machine.id === args.machine_id).flatMap(machine => (machine.snapshot.sessions ?? []).filter(session => `${session.id} ${session.title} ${session.parentId ?? ''}`.toLowerCase().includes(query)).map(session => {
       const version = `${session.updatedAt ?? ''}:${session.busy}:${session.questionId ?? ''}:${session.activity}`;
-      const pool = threadGroup({ group: session.question ? 'attention' : session.busy ? 'working' : 'attention', version }, dispositions[`remote:${machine.id}:${session.id}`], Date.now());
+      const id = `remote:${machine.id}:${session.id}`;
+      const pool = threadGroup({ group: session.question ? 'attention' : session.busy ? 'working' : 'attention', version }, dispositions[threadPreferenceKey('', id, machine.device_id)] ?? dispositions[id], Date.now());
       return { machine_id: machine.id, machine_name: machine.name, online: machine.online, id: session.id, parent_id: session.parentId, title: session.title, busy: session.busy, activity: session.activity, mode: session.mode, model: session.modelId, pool };
     })).filter(session => !args.pool || session.pool === args.pool);
   }
@@ -114,7 +115,7 @@ export async function callThreadTool(name: string, args: Record<string, unknown>
   if (name === 'organize_thread') {
     const version = `${session.updatedAt ?? ''}:${session.busy}:${session.questionId ?? ''}:${session.activity}`;
     const disposition = dispositionFor(args, version);
-    await preferences({ key: `remote:${machineId}:${sessionId}`, disposition });
+    await preferences({ key: threadPreferenceKey('', `remote:${machineId}:${sessionId}`, machine.device_id), disposition });
     return { status: 'saved', disposition };
   }
   if (!machine.online) throw new Error('Machine is offline.');

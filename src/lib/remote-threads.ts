@@ -1,6 +1,6 @@
 import { threadAge, type ThreadSummary } from './threads.ts';
 
-type Machine = { id: string; name: string; online: boolean; seen_at?: string; snapshot: { sessions?: { parentId?: string; id: string; title: string; activity: string; busy: boolean; updatedAt?: number; questionId?: string; question?: string }[] } };
+type Machine = { id: string; name: string; device_id?: string | null; online: boolean; seen_at?: string; snapshot: { sessions?: { parentId?: string; id: string; title: string; activity: string; busy: boolean; updatedAt?: number; questionId?: string; question?: string }[] } };
 
 export function remoteThreadId(machineId: string, sessionId: string) { return `remote:${machineId}:${sessionId}`; }
 
@@ -11,7 +11,7 @@ export function remoteThreads(machines: Machine[], now = Date.now()): ThreadSumm
     const awaiting = !!session.question;
     return {
       id: remoteThreadId(machine.id, session.id), issue: null, title: session.title, age: threadAge(new Date(at), now), updatedAt: at,
-      remote: { machineId: machine.id, sessionId: session.id, machineName: machine.name, parentId: session.parentId },
+      remote: { machineId: machine.id, sessionId: session.id, machineName: machine.name, deviceId: machine.device_id, parentId: session.parentId },
       label: awaiting ? 'Input needed' : session.busy ? 'Running' : session.activity,
       tone: 'muted' as const, group: awaiting || !session.busy ? 'attention' as const : 'working' as const,
       indicator: awaiting ? 'input' as const : session.busy ? 'working' as const : undefined,

@@ -180,7 +180,6 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   };
   const setMode = (mode: Mode) => {
     current.mode = mode; defaultMode = mode; saveDefaults({ mode }); current.updatedAt = Date.now(); persist(); updateStatus();
-    say(`Mode: ${mode}${current.busy ? ' (applies to upcoming actions; running commands and pending approvals remain in effect)' : ''}`);
   };
   if (resumed) transcripts.switchTo(current);
   say('Eniloop · /help for commands'); updateStatus(); input.focus();
