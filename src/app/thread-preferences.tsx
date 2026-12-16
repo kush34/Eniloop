@@ -91,7 +91,7 @@ function nextTime(value: string) {
   if (date.getTime() <= Date.now()) date.setDate(date.getDate() + 1);
   return date.getTime();
 }
-export function ThreadActions({ id, legacyId, naturallySettled, version, compact = false }: { id: string; legacyId?: string; naturallySettled: boolean; version?: string; compact?: boolean }) {
+export function ThreadActions({ id, legacyId, naturallySettled, version, settleChildren = [], needsChildSettlement = false, compact = false }: { id: string; legacyId?: string; naturallySettled: boolean; version?: string; settleChildren?: { id: string; version?: string }[]; needsChildSettlement?: boolean; compact?: boolean }) {
   const { values, now } = useDispositions();
   const presets = useStored<Presets>(settingsKey, defaults);
   const saved = values[id] ?? (legacyId ? values[legacyId] : undefined);
@@ -99,19 +99,20 @@ export function ThreadActions({ id, legacyId, naturallySettled, version, compact
   const [custom, setCustom] = useState('');
   const [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
-  function update(value: Disposition) { void updateShared(id, { ...value, version }).then(() => setError('')).catch(() => setError('Unable to save shared thread state. Check the connection and database migration.')); }
+  function update(value: Disposition) { void (async () => { if (value.settled === true) for (const child of settleChildren) await updateShared(child.id, { settled: true, version: child.version }); await updateShared(id, { ...value, version }); })().then(() => setError('')).catch(() => setError('Unable to save shared thread state. Check the connection and database migration.')); }
   function snooze(until: number) { if (!Number.isFinite(until) || until <= Date.now()) { setError('Choose a future date and time.'); return; } update({ until }); dialog.current?.close(); }
   const snoozed = !!disposition?.until && disposition.until > now;
+  const settled = (disposition?.settled ?? naturallySettled) && !needsChildSettlement;
   if (compact) return <div className="thread-card-actions">
     {snoozed ? <button type="button" title="Wake thread" aria-label="Wake thread" onClick={() => update({})}>◷</button> : <button type="button" title="Snooze thread" aria-label="Snooze thread" onClick={() => dialog.current?.showModal()}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button>}
-    <button type="button" title={(disposition?.settled ?? naturallySettled) ? 'Reopen thread' : 'Settle thread'} onClick={() => update((disposition?.settled ?? naturallySettled) ? { settled: false } : { settled: true })}><span aria-hidden="true">✓</span> {(disposition?.settled ?? naturallySettled) ? 'Reopen' : 'Settle'}</button>
+    <button type="button" title={settled ? 'Reopen thread' : 'Settle thread'} onClick={() => update(settled ? { settled: false } : { settled: true })}><span aria-hidden="true">✓</span> {settled ? 'Reopen' : 'Settle'}</button>
     <dialog ref={dialog} className="thread-snooze-dialog" onClick={event => event.stopPropagation()}><div className="snooze-dialog-heading"><strong>Snooze thread</strong><button type="button" aria-label="Close" onClick={() => dialog.current?.close()}>×</button></div><div className="snooze-dialog-options">
       <button type="button" onClick={() => snooze(Date.now() + presets.hours * 3600000)}>For {presets.hours} {presets.hours === 1 ? 'hour' : 'hours'}</button><button type="button" onClick={() => snooze(nextTime(presets.evening))}>Next {presets.evening}</button><button type="button" onClick={() => snooze(nextTime(presets.morning))}>Next {presets.morning}</button>
       <label>Choose date and time<input type="datetime-local" value={custom} onChange={event => setCustom(event.target.value)}/></label><button type="button" onClick={() => snooze(new Date(custom).getTime())}>Snooze until selected time</button>{error && <p role="alert">{error}</p>}
     </div></dialog>{error && <span role="alert" className="thread-card-error">{error}</span>}
   </div>;
   return <div className="thread-disposition">
-    <div className="thread-action-buttons"><button type="button" className="secondary" onClick={() => update((disposition?.settled ?? naturallySettled) ? { settled: false } : { settled: true })}>{(disposition?.settled ?? naturallySettled) ? 'Reopen thread' : 'Settle thread'}</button>
+    <div className="thread-action-buttons"><button type="button" className="secondary" onClick={() => update(settled ? { settled: false } : { settled: true })}>{settled ? 'Reopen thread' : 'Settle thread'}</button>
     {snoozed ? <button type="button" className="secondary" onClick={() => update({})}>Wake thread</button> : <details><summary className="button secondary">Snooze</summary><div className="snooze-menu">
       <button type="button" onClick={() => snooze(Date.now() + presets.hours * 3600000)}>For {presets.hours} {presets.hours === 1 ? 'hour' : 'hours'}</button>
       <button type="button" onClick={() => snooze(nextTime(presets.evening))}>Next {presets.evening}</button><button type="button" onClick={() => snooze(nextTime(presets.morning))}>Next {presets.morning}</button>

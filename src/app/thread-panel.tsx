@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { matchesThread, threadGroup, threadHref, threadPreferenceKey, type ThreadSummary } from '../lib/threads';
+import { matchesThread, threadDescendants, threadGroup, threadHref, threadParentId, threadPreferenceKey, type ThreadSummary } from '../lib/threads';
 import { CheckCircle2, CircleHelp, LoaderCircle } from 'lucide-react';
 import { Icon } from './sidebar';
 import { ThreadActions, useDispositions } from './thread-preferences';
@@ -12,14 +12,16 @@ import { ProviderLogo, StatusPill } from '../components/ui';
 type Fold = 'working' | 'settled' | 'snoozed';
 const storageKey = 'eniloo-thread-folds';
 
-function ThreadCard({ thread, repository, active, scope, naturallySettled }: { thread: ThreadSummary; repository: string; active: boolean; scope: string; naturallySettled: boolean }) {
+function ThreadCard({ thread, repository, active, scope, naturallySettled, descendants, child = false }: { thread: ThreadSummary; repository: string; active: boolean; scope: string; naturallySettled: boolean; descendants: ThreadSummary[]; child?: boolean }) {
   const href = threadHref(thread);
+  if (child) return <div className="thread-card-wrap thread-child-wrap"><WorkspaceLink className="thread-card thread-child-card" href={href} aria-current={active ? 'page' : undefined} title={thread.title}>
+    <strong className="thread-title">{thread.title}</strong><span className="thread-child-meta"><span className={`thread-status tone-${thread.tone}`}>{thread.label}</span><span aria-hidden="true">·</span><span>{thread.age}</span></span>
+  </WorkspaceLink><ThreadActions id={threadPreferenceKey(scope, thread.id, thread.remote?.deviceId)} legacyId={`${scope}:${thread.id}`} naturallySettled={naturallySettled} version={thread.version} settleChildren={descendants.map(item => ({ id: threadPreferenceKey(scope, item.id, item.remote?.deviceId), version: item.version }))} needsChildSettlement={descendants.some(item => item.group === 'attention')} compact/></div>;
   return <div className="thread-card-wrap"><WorkspaceLink className="thread-card" href={href} aria-current={active ? 'page' : undefined} title={thread.title}>
     <span className="thread-row thread-row-top"><span className="thread-repo">{thread.remote ? thread.remote.machineName : [repository.split('/').pop(), 'E2B'].filter(Boolean).join(' · ')}</span><span className="thread-age">{thread.age}</span></span>
     <strong className="thread-title">{thread.title}</strong>
-    {(thread.remote?.parentId || thread.parentRunId) && <span className="thread-repo">Parent: {thread.remote?.parentId ?? thread.parentRunId}</span>}
     <span className="thread-row"><span className="thread-repo">{thread.remote ? 'Thread' : thread.chat ? 'Chat' : `Run #${thread.id}`}</span><span className="thread-row-status">{thread.chat && thread.model ? <span className="thread-card-model" role="img" aria-label={thread.label} title={thread.label}><ProviderLogo name={thread.model}/></span> : <StatusPill tone={thread.tone === 'success' ? 'success' : thread.tone === 'danger' ? 'danger' : 'neutral'}>{thread.label}</StatusPill>}{thread.indicator === 'completed' ? <CheckCircle2 className="thread-indicator thread-indicator-completed" size={16} role="img" aria-label="Completed"/> : thread.indicator === 'working' ? <LoaderCircle className="thread-indicator thread-indicator-working" size={16} role="img" aria-label="Working"/> : thread.indicator === 'input' ? <CircleHelp className="thread-indicator thread-indicator-input" size={16} role="img" aria-label="Input needed"/> : null}</span></span>
-  </WorkspaceLink><ThreadActions id={threadPreferenceKey(scope, thread.id, thread.remote?.deviceId)} legacyId={`${scope}:${thread.id}`} naturallySettled={naturallySettled} version={thread.version} compact/></div>;
+  </WorkspaceLink><ThreadActions id={threadPreferenceKey(scope, thread.id, thread.remote?.deviceId)} legacyId={`${scope}:${thread.id}`} naturallySettled={naturallySettled} version={thread.version} settleChildren={descendants.map(item => ({ id: threadPreferenceKey(scope, item.id, item.remote?.deviceId), version: item.version }))} needsChildSettlement={descendants.some(item => item.group === 'attention')} compact/></div>;
 }
 
 // `message` replaces the list when there is nothing to show yet (signed out, not connected, load error).
@@ -32,7 +34,15 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
     const group = threadGroup(current, state, now);
     return { ...current, group };
   });
-  const activeGroup = displayed.find(thread => thread.id === activeId)?.group;
+  const byId = new Map(displayed.map(thread => [thread.id, thread]));
+  const parentOf = (thread: ThreadSummary) => { const id = threadParentId(thread); return id && id !== thread.id ? byId.get(id) : undefined; };
+  const groupOf = (thread: ThreadSummary) => {
+    if (thread.group === 'snoozed') return thread.group;
+    const groups = [thread.group, ...displayed.filter(child => threadParentId(child) === thread.id).map(child => child.group)];
+    return groups.includes('attention') ? 'attention' : groups.includes('working') ? 'working' : thread.group;
+  };
+  const activeThread = displayed.find(thread => thread.id === activeId);
+  const activeGroup = activeThread && groupOf(parentOf(activeThread) ?? activeThread);
   const [query, setQuery] = useState('');
   const [folds, setFolds] = useState<Record<Fold, boolean>>({ working: true, settled: activeGroup === 'settled', snoozed: activeGroup === 'snoozed' });
 
@@ -55,14 +65,18 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
 
   const searching = query.trim() !== '';
   const matches = displayed.filter(thread => matchesThread(thread, query));
-  const attention = matches.filter(thread => thread.group === 'attention');
-  const card = (thread: ThreadSummary) => <ThreadCard key={thread.id} thread={thread} repository={repository} active={thread.id === activeId} scope={scope} naturallySettled={threads.find(item => item.id === thread.id)?.group === 'settled'}/>;
+  const visible = new Set(matches.map(thread => thread.id));
+  if (searching) for (const thread of matches) { const parent = parentOf(thread); if (parent) visible.add(parent.id); }
+  const roots = displayed.filter(thread => !threadParentId(thread)).filter(thread => visible.has(thread.id));
+  const attention = roots.filter(thread => groupOf(thread) === 'attention');
+  const card = (thread: ThreadSummary, child = false) => { const descendants = threadDescendants(displayed, thread.id); return <ThreadCard key={thread.id} thread={thread} repository={repository} active={thread.id === activeId || descendants.some(item => item.id === activeId)} scope={scope} naturallySettled={threads.find(item => item.id === thread.id)?.group === 'settled'} descendants={descendants} child={child}/>; };
+  const tree = (thread: ThreadSummary) => card(thread);
   const group = (fold: Fold, label: string) => {
-    const list = matches.filter(thread => thread.group === fold);
+    const list = roots.filter(thread => groupOf(thread) === fold);
     // A search opens both groups so that no match stays hidden.
     return <details className="side-group" open={searching || folds[fold]}>
       <summary onClick={event => { event.preventDefault(); if (!searching) toggle(fold); }}>{label}<span>{list.length}</span></summary>
-      {list.map(card)}
+      {list.map(tree)}
     </details>;
   };
 
@@ -73,7 +87,7 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
     </div>
     <div className="side-runs">
       {message || !threads.length ? <p className="thread-empty">{message ?? 'No threads yet.'}</p> : searching && !matches.length ? <p className="thread-empty" role="status">No matching threads.</p> : <>
-        <section className="attention-threads" aria-label="Threads needing attention">{attention.length ? attention.map(card) : !searching && <p className="thread-empty">You’re all caught up.</p>}</section>
+        <section className="attention-threads" aria-label="Threads needing attention">{attention.length ? attention.map(tree) : !searching && <p className="thread-empty">You’re all caught up.</p>}</section>
         <div className="side-bottom">{group('working', 'Working')}{group('snoozed', 'Snoozed')}{group('settled', 'Settled')}</div>
       </>}
     </div>

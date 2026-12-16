@@ -6,6 +6,30 @@ export type ThreadSummary = ThreadState & { id: string; issue: number | null; ti
 
 export const threadHref = (thread: Pick<ThreadSummary, 'id' | 'chat' | 'remote'>) => thread.remote ? `/?tab=home&machine=${encodeURIComponent(thread.remote.machineId)}&session=${encodeURIComponent(thread.remote.sessionId)}` : thread.chat ? `/?tab=home&chat=${thread.id.replace(/^chat-/, '')}` : `/?tab=home&run=${thread.id}`;
 
+export function threadParentId(thread: ThreadSummary): string | undefined {
+  if (!thread.remote) return thread.parentRunId;
+  const parent = thread.remote.parentId;
+  if (!parent) return undefined;
+  return parent.startsWith('web:') ? parent.slice(4) : `remote:${thread.remote.machineId}:${parent}`;
+}
+
+export function threadDescendants(threads: ThreadSummary[], parentId: string): ThreadSummary[] {
+  const seen = new Set([parentId]);
+  const descendants: ThreadSummary[] = [];
+  const pending = [parentId];
+  while (pending.length) {
+    const parent = pending.shift();
+    for (const thread of threads) {
+      if (!seen.has(thread.id) && threadParentId(thread) === parent) {
+        seen.add(thread.id);
+        descendants.push(thread);
+        pending.push(thread.id);
+      }
+    }
+  }
+  return descendants;
+}
+
 export const isPullRequestUrl = (value: string) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(value);
 
 export function threadState(run: { status: string; events: { kind: string }[] }): ThreadState {
