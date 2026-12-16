@@ -7,8 +7,6 @@ import { SquarePen } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isPullRequestUrl, threadState } from '../lib/threads';
-import { modelLabel } from '../lib/model-options';
-import { ProviderLogo } from '../components/ui';
 import { LoadingIndicator } from '../components/loading-indicator';
 import type { HomeResponse, HomeRun } from '../lib/home-data';
 import type { ThreadMessage } from '../lib/thread-chat';
@@ -126,11 +124,11 @@ async function requestHome(params: URLSearchParams, signal: AbortSignal): Promis
   return response.json();
 }
 
-export function HomeView({ csrfToken }: { csrfToken?: string }) {
+export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remoteData: ReturnType<typeof useRemoteMachines> }) {
   const params = useSearchParams();
   const remoteMachineId = params.get('machine'), remoteSessionId = params.get('session');
   const remoteThread = !!(remoteMachineId && remoteSessionId);
-  const { machines, loaded: machinesLoaded } = useRemoteMachines(!!csrfToken);
+  const { machines, loaded: machinesLoaded } = remoteData;
   const machineThreads = remoteThreads(machines);
   const remoteActiveId = remoteThread ? remoteThreadId(remoteMachineId!, remoteSessionId!) : undefined;
   const remoteView = remoteThread && csrfToken ? <RemoteThread key={`${remoteMachineId}:${remoteSessionId}`} machine={machines.find(machine => machine.id === remoteMachineId)} sessionId={remoteSessionId!} csrf={csrfToken} loaded={machinesLoaded}/> : null;
@@ -203,7 +201,7 @@ export function HomeView({ csrfToken }: { csrfToken?: string }) {
     };
   }, [chatId, runId, key, revision, store]);
 
-  const needsComposer = !!workspace && !key && !remoteThread;
+  const needsComposer = !!workspace && !remoteThread && (!key || !!chatId);
   const workspaceScope = workspace?.scope;
   const csrf = workspace?.csrf;
   const [composerError, setComposerError] = useState(false);
@@ -253,9 +251,9 @@ export function HomeView({ csrfToken }: { csrfToken?: string }) {
     if (detail?.kind === 'chat') {
       const { chat: current, messages } = detail;
       return <div className="thread-chat" key={key}>
-        <div className="thread-header"><div><h1>{current.title}</h1><p>Chat · <span className="thread-model"><ProviderLogo name={current.model}/>{modelLabel(current.model)}</span></p></div><div className="thread-actions"><NewThreadIcon/></div></div>
+        <div className="thread-header"><div><h1>{current.title}</h1><p>Chat</p></div><div className="thread-actions"><NewThreadIcon/></div></div>
         <ThreadChat endpoint={`/api/chats/${current.id}/messages`} title="Chat" suggestions={['Ask a follow-up…']} csrf={workspace.csrf} initial={messages} workingKey={`${workspace.scope}:${key}`}
-          opening={result.key === key && !result.error ? current.prompt : undefined} onChanged={refreshMessages} model={current.model} notification={{ title: current.title, href: `/?tab=home&chat=${current.id}`, id: `chat-${current.id}` }}/>
+          opening={result.key === key && !result.error ? current.prompt : undefined} onChanged={refreshMessages} model={current.model} models={options?.models} notification={{ title: current.title, href: `/?tab=home&chat=${current.id}`, id: `chat-${current.id}` }}/>
       </div>;
     }
     if (detail?.kind === 'run') {

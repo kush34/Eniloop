@@ -3,11 +3,12 @@ import nextEnv from '@next/env';
 import { createInterface } from 'node:readline/promises';
 import { runLocalAgent } from './agent.ts';
 import { remoteCommand } from './remote.ts';
+import { ensurePresence, installPresence, runPresence, uninstallPresence } from './presence.ts';
 import { startThreadsMcp } from './threads-mcp.ts';
 import { loadSettings, saveSettings, validRemoteUrl } from './settings.ts';
 import { modes, type Mode } from './modes.ts';
 import { topModels } from './models.ts';
-import { login, logout, status } from './auth.ts';
+import { login, logout, signedIn, status } from './auth.ts';
 import { appClientId, appUrl, createModelClient, DEFAULT_APP_URL, modelSource } from './model-client.ts';
 import { assertCanUpdate, availableUpdate, cliVersion, installLatest, RESTART_FOR_UPDATE, shellEnv } from './update.ts';
 import { reportCliError, watchCliCrashes } from './telemetry.ts';
@@ -19,6 +20,7 @@ const help = `Eniloop CLI
 
 Usage:
   eniloop                    Start an interactive session
+  eniloop presence install  Enable background machine presence
   eniloop remote <command>   Control online CLI instances
   eniloop threads-mcp        Serve Threads MCP over standard input/output
   eniloop update             Install the latest version
@@ -86,10 +88,18 @@ async function main(args: string[]) {
       const clientId = await appClientId(url);
       if (!clientId) throw new Error(`Could not sign in through ${url}. The app is unreachable or does not support CLI sign-in yet.`);
       await login(clientId);
-      if (given) saveSettings({ ...loadSettings(), remoteUrl: given });
+      saveSettings({ ...loadSettings(), remoteUrl: url });
+      try { await installPresence(fileURLToPath(import.meta.url)); process.stdout.write('Background machine presence enabled.\n'); }
+      catch { process.stderr.write('Could not start background presence. Run eniloop presence install to retry.\n'); }
     }
-    else if (command === 'logout') await logout();
+    else if (command === 'logout') { await uninstallPresence(); await logout(); }
     else await status();
+    return;
+  }
+  if (command === 'presence') {
+    if (rest.length !== 1 || !['install', 'run'].includes(rest[0])) throw new Error('Usage: eniloop presence install');
+    if (rest[0] === 'install') { await installPresence(fileURLToPath(import.meta.url)); process.stdout.write('Background machine presence enabled.\n'); }
+    else await runPresence();
     return;
   }
   if (command === 'remote') {
@@ -141,6 +151,10 @@ async function main(args: string[]) {
     ? 'Your Eniloop app has no model that can run this right now. Try again shortly, or pick one with eniloop settings set model <model>.'
     : 'Set SIE_CODE_MODEL to a generation model or save one with eniloop settings set model <model>.');
   if (!command) {
+    if (signedIn()) {
+      try { await ensurePresence(fileURLToPath(import.meta.url)); }
+      catch { process.stderr.write('Background presence is unavailable. Run eniloop presence install to retry.\n'); }
+    }
     const bun = createRequire(import.meta.url).resolve('bun/bin/bun.exe');
     const child = spawn(bun, [...(process.env.ENILOOP_CLI_WATCH === '1' ? ['--watch'] : []), fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './interactive-entry.ts' : './interactive-entry.js', import.meta.url)), model], { stdio: 'inherit', env: { ...process.env, ENILOOP_SHELL_ENV: JSON.stringify(shellEnv) } });
     let code = await exitCode(child);

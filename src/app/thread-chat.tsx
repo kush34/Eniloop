@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PromptBox } from '../components/prompt-box';
+import { ProviderLogo } from '../components/ui';
+import { ModelPicker } from '../components/model-picker';
+import { modelLabel } from '../lib/model-options';
 import { SieModelBadge } from '../components/sie-model-badge';
 import { StreamingResponse, type StreamingResponseStatus } from '../components/streaming-response';
 import type { ThreadMessage } from '../lib/thread-chat';
@@ -15,9 +18,22 @@ type Shown = ThreadMessage & { status?: StreamingResponseStatus };
  * Server history refreshes while idle, and a reply in progress stays visible.
  * `opening` is sent once after the server confirms there is no history yet.
  */
-export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions, onChanged, model, notification, workingKey, aboveInput, children }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[]; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void; model?: string; notification?: { title: string; href: string; id: string }; workingKey: string; aboveInput?: ReactNode; children?: ReactNode }) {
+export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions, onChanged, model, models, notification, workingKey, aboveInput, children }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[]; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void; model?: string; models?: string[]; notification?: { title: string; href: string; id: string }; workingKey: string; aboveInput?: ReactNode; children?: ReactNode }) {
   const { setThreadWorking } = useHomeCache();
   const [messages, setMessages] = useState<Shown[]>(initial);
+  const [selectedModel, setSelectedModel] = useState(model ?? '');
+  const [handoffs, setHandoffs] = useState<{ at: number; from: string; to: string; applied: boolean }[]>([]);
+  const [switchingModel, setSwitchingModel] = useState(false);
+  async function changeModel(next: string) {
+    setSwitchingModel(true); setError('');
+    try {
+      const response = await fetch(endpoint, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf, model: next }) });
+      if (!response.ok) throw new Error(await response.text());
+      if (messages.length) setHandoffs(current => [...current, { at: messages.length, from: selectedModel, to: next, applied: false }]);
+      setSelectedModel(next); onChanged();
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Unable to change model.'); }
+    finally { setSwitchingModel(false); }
+  }
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -42,7 +58,7 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
 
   async function ask(question: string) {
     question = question.trim();
-    if (!question || busy) return;
+    if (!question || busy || switchingModel) return;
     const key = `${Date.now()}-${++sequence.current}`;
     const userId = `local-u${key}`, replyId = `local-a${key}`;
     setValue(''); setError(''); setBusy(true); setThreadWorking(workingKey, true);
@@ -55,6 +71,7 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
     try {
       const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf, question }), signal: controller.signal });
       if (!response.ok || !response.body) throw new Error(response.status === 500 || !response.body ? 'Unable to answer right now. Please try again.' : await response.text());
+      setHandoffs(current => current.map(handoff => handoff.at <= messages.length && handoff.to === selectedModel ? { ...handoff, applied: true } : handoff));
       const reader = response.body.getReader(), decoder = new TextDecoder();
       for (;;) {
         const { done, value: chunk } = await reader.read();
@@ -87,17 +104,19 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
     {children}
     <h2 id={headingId} className="thread-ask-title">{title}</h2>
     {!!messages.length && <div className="thread-ask-log" role="log" aria-live="polite">
-      {messages.map((message, index) => message.role === 'user'
+      {messages.map((message, index) => <div className="thread-message-group" key={message.id}>{handoffs.filter(handoff => handoff.at === index).map((handoff, i) => <p className="thread-handoff" role="status" key={i}>Context handoff: {modelLabel(handoff.from)} → {modelLabel(handoff.to)}{handoff.applied ? '' : ' · Applies to the next reply'}</p>)}{message.role === 'user'
         ? <p key={message.id} className="thread-ask-question">{message.content}</p>
         : <StreamingResponse key={message.id} className="thread-ask-answer" text={message.content} status={message.status ?? 'done'}
-            caretContent={model ? <SieModelBadge model={model}/> : undefined}
-            onRetry={index === messages.length - 1 && !busy && lastQuestion ? () => void ask(lastQuestion) : undefined}/>)}
+            caretContent={selectedModel ? <SieModelBadge model={selectedModel}/> : undefined}
+            onRetry={index === messages.length - 1 && !busy && lastQuestion ? () => void ask(lastQuestion) : undefined}/>}</div>)}
+      {handoffs.filter(handoff => handoff.at >= messages.length).map((handoff, i) => <p className="thread-handoff" role="status" key={i}>Context handoff: {modelLabel(handoff.from)} → {modelLabel(handoff.to)}{handoff.applied ? '' : ' · Applies to the next reply'}</p>)}
       <div ref={end}/>
     </div>}
     {error && <p className="notice" role="alert">{error}</p>}
     </div>
     {aboveInput}
     <div className="home-prompt"><PromptBox value={value} onValueChange={setValue} onSubmit={prompt => void ask(prompt)} status={busy ? 'streaming' : 'idle'} onStop={() => abort.current?.abort()}
+      actions={!!models?.length && <ModelPicker className="home-model-picker thread-model-picker" iconOnly={!!messages.length || !!opening} models={models.map(name => ({ id: name, name: modelLabel(name), icon: <ProviderLogo name={name}/> }))} value={selectedModel} onChange={next => void changeModel(next)} disabled={switchingModel}/>}
       efforts={[{ id: 'ask', label: 'Ask' }]} hint={null} placeholder={messages.length ? 'Ask a follow-up…' : suggestions}
       inputProps={{ 'aria-label': title }}/></div>
   </section>;

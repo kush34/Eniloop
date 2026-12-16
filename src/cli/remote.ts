@@ -1,4 +1,5 @@
 import { hostname } from 'node:os';
+import { machineId } from './presence.ts';
 import { credentialsForRemote } from './auth.ts';
 import type { RemoteCommand } from './remote-commands.ts';
 import { appUrl } from './model-client.ts';
@@ -67,7 +68,7 @@ export async function remoteCommand(args: string[]) {
 
 export async function startRemote(snapshot: () => unknown, handle: (command: RemoteCommand, commandId: string) => void | Promise<void>, onError: (message: string) => void, onMachines: (machines: RemoteMachine[]) => void = () => {}, onParents: (parents: RemoteParent[]) => void = () => {}) {
   const token = (await credentialsForRemote()).accessToken;
-  const registration = await request({ action: 'register', name: hostname() }, token);
+  const registration = await request({ action: 'register', name: hostname(), deviceId: await machineId() }, token);
   const id = String(registration.id), secret = String(registration.secret);
   let closed = false, failed = false, ack: string | undefined, timer: ReturnType<typeof setTimeout> | undefined;
   const poll = async () => {

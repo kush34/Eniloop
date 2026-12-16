@@ -20,6 +20,8 @@ To update, run `eniloop update`, or `/update` inside a session, which installs t
 
 Run `eniloop --help` for all commands. Full documentation is in the [repository](https://github.com/kush34/Eniloop#cli).
 
+Machine presence runs as a per-user background service after sign-in on Linux, macOS, and Windows. Existing installations can run `eniloop presence install` or restart the interactive CLI. An online machine still needs an interactive CLI with `/remote` enabled to accept thread commands. The service requires a logged-in user and connectivity to the Eniloop app. Self-hosted installations must apply `src/worker/db/migrate-machine-presence.sql`.
+
 ## Threads MCP
 
 After signing in, connect an MCP client to the stdio command `eniloop threads-mcp`. Enable `/remote` in the interactive CLI on each machine you want to use, and keep those sessions open. For example, an MCP client that accepts a JSON server configuration can use:

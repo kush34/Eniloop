@@ -103,6 +103,7 @@ export type ModelPickerProps = Omit<React.ComponentProps<'div'>, 'onChange' | 'd
     defaultValue?: string
     onChange?: (id: string) => void
     searchable?: boolean
+    iconOnly?: boolean
     disabled?: boolean
 }
 
@@ -112,6 +113,7 @@ function ModelPicker({
     defaultValue,
     onChange,
     searchable = true,
+    iconOnly = false,
     disabled = false,
     className,
     ...props
@@ -464,14 +466,14 @@ function ModelPicker({
                         </motion.span>
                     </AnimatePresence>
                 </span>
-                <RollingText text={selected.name} roll={roll} />
-                <motion.span
+                {!iconOnly && <RollingText text={selected.name} roll={roll} />}
+                {!iconOnly && <motion.span
                     className="grid place-items-center"
                     animate={{ opacity: phase === 'closed' ? 0.45 : 0 }}
                     transition={reduced || phase !== 'closed' ? INSTANT : { duration: 0.25 }}
                 >
                     <ChevronsUpDown className="size-3.5" />
-                </motion.span>
+                </motion.span>}
             </button>
 
             {phase !== 'closed' && (

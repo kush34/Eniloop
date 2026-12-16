@@ -287,12 +287,23 @@ END $$;
 DROP TRIGGER IF EXISTS whatsapp_run_notification ON runs;
 CREATE TRIGGER whatsapp_run_notification AFTER UPDATE OF status ON runs FOR EACH ROW EXECUTE FUNCTION whatsapp_queue_run_notification();
 
+-- Physical machines report presence independently of interactive CLI sessions.
+CREATE TABLE machine_presence (
+  id uuid NOT NULL,
+  owner text NOT NULL,
+  name text NOT NULL,
+  seen_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (owner, id)
+);
+CREATE INDEX machine_presence_owner_seen ON machine_presence (owner, seen_at);
+
 -- Online CLI instances and their account-scoped remote control queues.
 CREATE TABLE remote_machines (
   id uuid PRIMARY KEY,
   owner text NOT NULL,
   secret_hash text NOT NULL,
   name text NOT NULL,
+  device_id uuid,
   snapshot jsonb NOT NULL DEFAULT '{}'::jsonb,
   seen_at timestamptz NOT NULL DEFAULT now()
 );

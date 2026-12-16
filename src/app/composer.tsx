@@ -26,6 +26,7 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   const { refresh: refreshExecutions, reset: resetExecutions } = useExecutionCache();
   const request = useRef<{ prompt: string; model: string; publish: boolean; agentMode: AgentMode; key: string } | null>(null);
   const [model, setModel] = useState(models.includes(defaultModel) ? defaultModel : models[0] ?? '');
+  const [remoteModel, setRemoteModel] = useState('');
   const [pending, setPending] = useState(false);
   const [mode, setMode] = useState('agent');
   const [agentMode, setAgentMode] = useState<AgentMode>('auto');
@@ -55,7 +56,7 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
       const search = window.location.search;
       setPending(true); setError('');
       try {
-        const session = await startRemoteThread(csrf, machine.id, prompt);
+        const session = await startRemoteThread(csrf, machine.id, prompt, machine.snapshot.models?.some(item => item.id === remoteModel) ? remoteModel : machine.snapshot.models?.[0]?.id);
         if (window.location.search === search) navigateWorkspace(`/?tab=home&machine=${encodeURIComponent(machine.id)}&session=${session}`);
       } catch (failure) { setError(failure instanceof Error ? failure.message : 'Unable to start thread.'); }
       finally { setPending(false); }
@@ -118,11 +119,11 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     <div className="composer-box">
       <label htmlFor="home-issue" className="sr-only">Describe a task or chat with the model</label>
       <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={remote ? [] : issues} files={remote ? [] : files} repository={repository.name} disabled={pending || !!switching} describedBy="issue-help" placeholder={remote ? 'Describe a task for this machine' : 'Describe a task, or include #123 to work on an issue'}/>
-      <p id="issue-help" className="composer-hint">{remote ? 'Uses the workspace and model selected in the machine’s CLI.' : <>Describe a task or type <b className="hint-issue">#</b> to select an issue · <b className="hint-file">@</b> to mention a file{!chatting && ' · Shift+Tab to switch agent mode'}</>}</p>
+      <p id="issue-help" className="composer-hint">{remote ? 'Uses the workspace selected in the machine’s CLI.' : <>Describe a task or type <b className="hint-issue">#</b> to select an issue · <b className="hint-file">@</b> to mention a file{!chatting && ' · Shift+Tab to switch agent mode'}</>}</p>
       <div className="composer-bar">
     <div className="composer-selects">
       <Picker label="Repository" value={String(repository.id)} disabled={pending || !!switching || remote} onChange={switchRepository} options={repositories.map(repo => ({ value: String(repo.id), label: repo.name }))}/>
-      {models.length ? <ModelPicker className="home-model-picker" models={models.map(name => ({ id: name, name: modelLabel(name), provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={model} onChange={setModel} disabled={pending || !!switching || remote}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>}
+      {(remote ? machine?.snapshot.models?.length : models.length) ? <ModelPicker className="home-model-picker" models={remote ? machine!.snapshot.models!.map(item => ({ id: item.id, name: item.name })) : models.map(name => ({ id: name, name: modelLabel(name), provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={remote ? (machine?.snapshot.models?.some(item => item.id === remoteModel) ? remoteModel : machine?.snapshot.models?.[0]?.id ?? '') : model} onChange={remote ? setRemoteModel : setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>}
       <MachinePicker machines={machines} value={destination} disabled={pending || !!switching} onChange={value => { setDestination(value); if (value !== 'e2b') setMode('agent'); }}/>
       {!remote && !chatting && <AgentModePicker mode={agentMode} disabled={pending || !!switching} onChange={setAgentMode}/>}
     </div>

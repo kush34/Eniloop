@@ -1302,3 +1302,13 @@ a.workflow-template-card:hover .template-arrow { color: var(--text); transform: 
     .loops-list { padding: 20px 16px; }
 }
 
+
+/* The picker opens above the composer without clipping its menu. */
+.thread-ask .home-prompt [data-slot="prompt-box"], .thread-ask .home-prompt [data-slot="prompt-box-actions"] { overflow: visible; }
+.thread-ask .home-prompt [data-slot="prompt-box-actions"] { justify-content: flex-end; }
+.thread-model-picker { flex: none; }
+.thread-model-picker > button { width: auto; }
+.thread-handoff { margin: 4px 0; color: var(--muted); font-size: 12px; text-align: center; }
+.thread-message-group { display: contents; }
+.remote-model-picker { flex: none; margin-left: auto; }
+.remote-model-picker > button { width: auto; }
