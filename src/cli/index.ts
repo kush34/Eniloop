@@ -13,7 +13,7 @@ import { appClientId, appUrl, createModelClient, DEFAULT_APP_URL, modelSource } 
 import { assertCanUpdate, availableUpdate, cliVersion, installLatest, RESTART_FOR_UPDATE, shellEnv } from './update.ts';
 import { reportCliError, watchCliCrashes } from './telemetry.ts';
 import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { findBun } from './bun-runtime.ts';
 import { fileURLToPath } from 'node:url';
 
 const help = `Eniloop CLI
@@ -155,7 +155,7 @@ async function main(args: string[]) {
       try { await ensurePresence(fileURLToPath(import.meta.url)); }
       catch { process.stderr.write('Background presence is unavailable. Run eniloop presence install to retry.\n'); }
     }
-    const bun = createRequire(import.meta.url).resolve('bun/bin/bun.exe');
+    const bun = findBun();
     const child = spawn(bun, [...(process.env.ENILOOP_CLI_WATCH === '1' ? ['--watch'] : []), fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './interactive-entry.ts' : './interactive-entry.js', import.meta.url)), model], { stdio: 'inherit', env: { ...process.env, ENILOOP_SHELL_ENV: JSON.stringify(shellEnv) } });
     let code = await exitCode(child);
     if (code === RESTART_FOR_UPDATE) code = await updateAndRestart();

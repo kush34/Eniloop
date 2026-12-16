@@ -26,7 +26,20 @@
   "dependencies": {
     "@next/env": "^15.5.0",
     "@opentui/core": "^0.9.17",
-    "@superlinked/sie-sdk": "^0.11.6",
-    "bun": "^1.4.5"
+    "@superlinked/sie-sdk": "^0.11.6"
+  },
+  "optionalDependencies": {
+    "@oven/bun-darwin-aarch64": "1.4.5",
+    "@oven/bun-darwin-x64": "1.4.5",
+    "@oven/bun-linux-aarch64": "1.4.5",
+    "@oven/bun-linux-x64": "1.4.5",
+    "@oven/bun-linux-aarch64-musl": "1.4.5",
+    "@oven/bun-linux-x64-musl": "1.4.5",
+    "@oven/bun-linux-aarch64-android": "1.4.5",
+    "@oven/bun-linux-x64-android": "1.4.5",
+    "@oven/bun-freebsd-aarch64": "1.4.5",
+    "@oven/bun-freebsd-x64": "1.4.5",
+    "@oven/bun-windows-x64": "1.4.5",
+    "@oven/bun-windows-aarch64": "1.4.5"
   }
 }
