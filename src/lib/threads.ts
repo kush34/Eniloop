@@ -2,9 +2,33 @@
 export type ThreadTone = 'muted' | 'success' | 'danger';
 export type ThreadGroup = 'attention' | 'working' | 'settled' | 'snoozed';
 export type ThreadState = { label: string; tone: ThreadTone; group: ThreadGroup };
-export type ThreadSummary = ThreadState & { id: string; issue: number | null; title: string; age: string; chat?: boolean; model?: string; parentRunId?: string; version?: string; indicator?: 'completed' | 'input' | 'working'; updatedAt?: number; remote?: { machineId: string; sessionId: string; machineName: string; parentId?: string } };
+export type ThreadSummary = ThreadState & { id: string; issue: number | null; title: string; age: string; chat?: boolean; model?: string; parentRunId?: string; version?: string; indicator?: 'completed' | 'input' | 'working'; updatedAt?: number; remote?: { machineId: string; sessionId: string; machineName: string; deviceId?: string | null; parentId?: string } };
 
 export const threadHref = (thread: Pick<ThreadSummary, 'id' | 'chat' | 'remote'>) => thread.remote ? `/?tab=home&machine=${encodeURIComponent(thread.remote.machineId)}&session=${encodeURIComponent(thread.remote.sessionId)}` : thread.chat ? `/?tab=home&chat=${thread.id.replace(/^chat-/, '')}` : `/?tab=home&run=${thread.id}`;
+
+export function threadParentId(thread: ThreadSummary): string | undefined {
+  if (!thread.remote) return thread.parentRunId;
+  const parent = thread.remote.parentId;
+  if (!parent) return undefined;
+  return parent.startsWith('web:') ? parent.slice(4) : `remote:${thread.remote.machineId}:${parent}`;
+}
+
+export function threadDescendants(threads: ThreadSummary[], parentId: string): ThreadSummary[] {
+  const seen = new Set([parentId]);
+  const descendants: ThreadSummary[] = [];
+  const pending = [parentId];
+  while (pending.length) {
+    const parent = pending.shift();
+    for (const thread of threads) {
+      if (!seen.has(thread.id) && threadParentId(thread) === parent) {
+        seen.add(thread.id);
+        descendants.push(thread);
+        pending.push(thread.id);
+      }
+    }
+  }
+  return descendants;
+}
 
 export const isPullRequestUrl = (value: string) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(value);
 
@@ -40,13 +64,21 @@ export function matchesThread(thread: ThreadSummary, query: string) {
 
 export type ThreadDisposition = { settled?: boolean; until?: number; version?: string };
 /** Remote sessions belong to a machine, independent of the selected web repository. */
-export function threadPreferenceKey(scope: string, id: string) {
-  return id.startsWith('remote:') ? id : `${scope}:${id}`;
+export function threadPreferenceKey(scope: string, id: string, deviceId?: string | null) {
+  if (id.startsWith('remote:')) return deviceId ? `remote-device:${deviceId}:${id.split(':').slice(2).join(':')}` : id;
+  return `${scope}:${id}`;
+}
+export function threadVersionMatches(saved: string | undefined, current: string | undefined) {
+  if (!saved || saved === current) return true;
+  // Older CLI versions included the transient activity label, which changes on reconnect.
+  const cliVersion = /^(\d+:(?:true|false):[^:]*):/;
+  const oldCli = saved.match(cliVersion), newCli = current?.match(cliVersion);
+  return !!oldCli && !!newCli && oldCli[1] === newCli[1];
 }
 export function threadGroup(thread: Pick<ThreadSummary, 'group' | 'version'>, disposition: ThreadDisposition | undefined, now: number): ThreadGroup {
   if (disposition?.until && disposition.until > now) return 'snoozed';
   if (thread.group === 'working') return 'working';
-  const current = !disposition?.version || disposition.version === thread.version;
+  const current = threadVersionMatches(disposition?.version, thread.version);
   if (current && disposition?.settled === true) return 'settled';
   if (current && (disposition?.settled === false || (disposition?.until && disposition.until <= now))) return 'attention';
   return thread.group;

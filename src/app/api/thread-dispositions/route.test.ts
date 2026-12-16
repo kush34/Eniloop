@@ -32,4 +32,10 @@ test('thread preferences isolate accounts and enforce browser CSRF', async t => 
   assert.equal((await post({ key, disposition: { settled: 'yes' } }, { Authorization: 'Bearer owner' })).status, 400);
   assert.equal((await post({ key, disposition: { until: Date.now() + 60000 } }, { Authorization: 'Bearer other' })).status, 200);
   assert.equal((await (await get('owner')).json()).dispositions[key].settled, true);
+  assert.equal((await post({ key, disposition: { settled: false }, ifAbsent: true }, { Authorization: 'Bearer owner' })).status, 200);
+  assert.equal((await (await get('owner')).json()).dispositions[key].settled, true);
+  const migratedKey = `${key}:migrated`;
+  assert.equal((await post({ key: migratedKey, disposition: { until: 123 }, ifAbsent: true }, { Authorization: 'Bearer owner' })).status, 200);
+  assert.deepEqual((await (await get('owner')).json()).dispositions[migratedKey], { until: 123 });
+  assert.equal((await post({ key, disposition: {}, ifAbsent: 'yes' }, { Authorization: 'Bearer owner' })).status, 400);
 });

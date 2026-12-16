@@ -1,4 +1,4 @@
-import { SIEClient, type ChatCompletionRequest, type ChatMessage } from '@superlinked/sie-sdk';
+import { SIEClient, type ChatCompletionChunk, type ChatCompletionRequest, type ChatMessage } from '@superlinked/sie-sdk';
 import type { ModelSummary } from '../worker/agent/check-models.ts';
 import { currentCredentials, signedIn } from './auth.ts';
 import { loadSettings, validRemoteUrl } from './settings.ts';
@@ -7,6 +7,7 @@ import { shellEnv } from './update.ts';
 export type ModelClient = {
   listModels(): Promise<ModelSummary[]>;
   chatCompletions(request: ChatCompletionRequest): Promise<{ choices?: { message?: ChatMessage }[]; usage?: { prompt_tokens?: number } }>;
+  streamChatCompletions?(request: ChatCompletionRequest, signal?: AbortSignal): AsyncIterable<ChatCompletionChunk>;
   /** The web app's own default. Direct SIE connections have none. */
   defaultModel?(): Promise<string | undefined>;
 };
@@ -44,6 +45,36 @@ function appClient(url: string): ModelClient {
     listModels: async () => (await request<List>()).models,
     defaultModel: async () => (await request<List>()).default,
     chatCompletions: body => request(body),
+    async *streamChatCompletions(body, signal) {
+      const { accessToken } = await currentCredentials();
+      const response = await fetch(`${url}/api/cli/model`, { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }), signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(130000)]), redirect: 'error' });
+      if (!response.ok) { const data = await response.json().catch(() => ({})) as { error?: string }; throw new Error(data.error || `Eniloop request failed (HTTP ${response.status}).`); }
+      // Older app deployments return the complete JSON response even when streaming was requested.
+      if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+        const result = await response.json() as { choices?: { message?: ChatMessage }[]; usage?: ChatCompletionChunk['usage'] };
+        const message = result.choices?.[0]?.message;
+        if (!message) throw new Error('The model returned an empty response.');
+        yield { choices: [{ index: 0, delta: { content: typeof message.content === 'string' ? message.content : undefined, tool_calls: message.tool_calls?.map((call, index) => ({ index, ...call })) }, finish_reason: message.tool_calls?.length ? 'tool_calls' : 'stop', logprobs: null }], usage: result.usage } as ChatCompletionChunk;
+        return;
+      }
+      if (!response.body) throw new Error('The model stream is unavailable.');
+      const reader = response.body.getReader(), decoder = new TextDecoder();
+      let buffer = '', done = false;
+      try {
+        while (!done) {
+          const part = await reader.read();
+          buffer += decoder.decode(part.value, { stream: !part.done });
+          const events = buffer.split(/\r?\n\r?\n/); buffer = events.pop() ?? '';
+          for (const event of events) {
+            const data = event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+            if (data === '[DONE]') { done = true; break; }
+            if (data) yield JSON.parse(data) as ChatCompletionChunk;
+          }
+          if (part.done) { if (!done) throw new Error('The model stream ended unexpectedly.'); break; }
+          if (buffer.length > 1024 * 1024) throw new Error('The model stream event is too large.');
+        }
+      } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+    },
   };
 }
 

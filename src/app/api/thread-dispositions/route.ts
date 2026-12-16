@@ -22,8 +22,15 @@ export async function GET(request: NextRequest) {
   try {
     const auth = await authenticate(request);
     if (!auth) return reply({ error: 'Unauthorized.' }, 401);
-    const rows = await pool.query('SELECT thread_key, disposition FROM thread_dispositions WHERE owner=$1', [auth.user]);
-    return reply({ dispositions: Object.fromEntries(rows.rows.map(row => [row.thread_key, row.disposition])), csrf: auth.csrf });
+    const rows = await pool.query(`SELECT d.thread_key, d.disposition, m.device_id FROM thread_dispositions d
+      LEFT JOIN remote_machines m ON m.owner=d.owner AND m.id::text=split_part(d.thread_key, ':', 2) AND d.thread_key LIKE 'remote:%'
+      WHERE d.owner=$1 ORDER BY d.updated_at`, [auth.user]);
+    const dispositions: Record<string, unknown> = {};
+    for (const row of rows.rows) {
+      dispositions[row.thread_key] = row.disposition;
+      if (row.device_id) dispositions[`remote-device:${row.device_id}:${row.thread_key.split(':').slice(2).join(':')}`] = row.disposition;
+    }
+    return reply({ dispositions, csrf: auth.csrf, owner: auth.user });
   } catch { return reply({ error: 'Unable to load thread preferences.' }, 500); }
 }
 
@@ -34,14 +41,14 @@ export async function POST(request: NextRequest) {
     if (Buffer.byteLength(raw) > 4096) return reply({ error: 'Request too large.' }, 413);
     const body: unknown = JSON.parse(raw);
     if (!body || typeof body !== 'object' || Array.isArray(body)) return reply({ error: 'Invalid request.' }, 400);
-    const { csrf, key, disposition } = body as Record<string, unknown>;
+    const { csrf, key, disposition, ifAbsent } = body as Record<string, unknown>;
     const auth = await authenticate(request, csrf);
     if (!auth) return reply({ error: 'Unauthorized.' }, 401);
-    if (typeof key !== 'string' || !key || key.length > 300 || !disposition || typeof disposition !== 'object' || Array.isArray(disposition)) return reply({ error: 'Invalid preference.' }, 400);
+    if (typeof key !== 'string' || !key || key.length > 300 || (ifAbsent !== undefined && typeof ifAbsent !== 'boolean') || !disposition || typeof disposition !== 'object' || Array.isArray(disposition)) return reply({ error: 'Invalid preference.' }, 400);
     const value = disposition as Record<string, unknown>;
     if (Object.keys(value).some(field => !['settled', 'until', 'version'].includes(field)) || (value.settled !== undefined && typeof value.settled !== 'boolean') || (value.until !== undefined && (typeof value.until !== 'number' || !Number.isSafeInteger(value.until) || value.until < 0)) || (value.version !== undefined && (typeof value.version !== 'string' || value.version.length > 500))) return reply({ error: 'Invalid preference.' }, 400);
     await pool.query(`INSERT INTO thread_dispositions (owner, thread_key, disposition) VALUES ($1,$2,$3)
-      ON CONFLICT (owner, thread_key) DO UPDATE SET disposition=EXCLUDED.disposition, updated_at=now()`, [auth.user, key, JSON.stringify(value)]);
+      ON CONFLICT (owner, thread_key) ${ifAbsent ? 'DO NOTHING' : 'DO UPDATE SET disposition=EXCLUDED.disposition, updated_at=now()'}`, [auth.user, key, JSON.stringify(value)]);
     return reply({ ok: true });
   } catch { return reply({ error: 'Unable to save thread preferences.' }, 500); }
 }
