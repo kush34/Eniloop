@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { ExecutionsView } from './executions-view';
 import { HomeView } from './home';
 import { SidebarSettings, WorkspaceHeader } from './sidebar';
-import { RemoteMachines } from './remote-machines';
+import { RemoteMachines, useRemoteMachines } from './remote-machines';
 import { ErrorBoundary } from '../components/error-boundary';
 
 export function WorkspaceView({ csrfToken, loops, loopsDetail, tickets, ticketsDetail, rules, connectors, connectorsDetail }: {
@@ -13,13 +13,14 @@ export function WorkspaceView({ csrfToken, loops, loopsDetail, tickets, ticketsD
   rules: ReactNode; connectors: ReactNode; connectorsDetail?: ReactNode;
 }) {
   const params = useSearchParams();
+  const remoteData = useRemoteMachines(!!csrfToken);
   const tab = params.get('tab') ?? 'home';
   const name = tab === 'settings' ? 'Settings' : tab === 'machines' ? 'Machines' : tab === 'home' ? 'Home'
     : tab === 'loops' ? 'Loops' : tab === 'tickets' ? 'Tickets' : tab === 'rules' ? 'Rules' : 'Connectors';
   const body = tab === 'settings' ? <div className="panel"><SidebarSettings csrfToken={csrfToken}/></div>
-    : tab === 'machines' ? <RemoteMachines csrf={csrfToken}/>
+    : tab === 'machines' ? <RemoteMachines csrf={csrfToken} data={remoteData}/>
       : tab === 'executions' ? <ExecutionsView/>
-        : tab === 'home' ? <HomeView csrfToken={csrfToken}/>
+        : tab === 'home' ? <HomeView csrfToken={csrfToken} remoteData={remoteData}/>
           : tab === 'loops' ? (params.has('workflow') ? loopsDetail : loops)
             : tab === 'tickets' ? (params.has('repo') ? ticketsDetail : tickets)
               : tab === 'rules' ? rules

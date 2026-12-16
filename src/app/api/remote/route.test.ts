@@ -23,7 +23,13 @@ test('remote relay isolates owners and acknowledges commands', async t => {
   const get = (token: string) => GET(new NextRequest('http://localhost:3000/api/remote', { headers: { Authorization: `Bearer ${token}` } }));
   const post = (body: object, token?: string) => POST(new NextRequest('http://localhost:3000/api/remote', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }));
   assert.equal((await get('invalid')).status, 401);
-  const registered = await (await post({ action: 'register', name: 'test machine' }, 'owner')).json() as { id: string; secret: string };
+  const deviceId = crypto.randomUUID();
+  assert.equal((await post({ action: 'heartbeat', id: deviceId, name: 'Physical machine' }, 'owner')).status, 200);
+  assert.equal((await (await get('other')).json()).devices.length, 0);
+  const device = (await (await get('owner')).json()).devices.find((item: { id: string }) => item.id === deviceId);
+  assert.equal(device.online, true);
+  assert.equal(device.shelved, false);
+  const registered = await (await post({ action: 'register', name: 'test machine', deviceId }, 'owner')).json() as { id: string; secret: string };
   const { id, secret } = registered;
   const peer = await (await post({ action: 'register', name: 'second machine' }, 'owner')).json() as { id: string; secret: string };
   const outsider = await (await post({ action: 'register', name: 'other account' }, 'other')).json() as { id: string; secret: string };
@@ -91,7 +97,22 @@ test('remote relay isolates owners and acknowledges commands', async t => {
     await crossDb.query('DELETE FROM runs WHERE id=$1', [parentId]);
   } finally { await crossDb.end(); }
   assert.equal((await post({ action: 'disconnect', id, secret })).status, 200);
-  assert.equal((await poll()).status, 404);
+  const offline = (await (await get('owner')).json()).machines.find((item: { id: string }) => item.id === id);
+  assert.equal(offline.online, false);
+  assert.equal(offline.shelved, false);
+  const presenceDb = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  try {
+    await presenceDb.query("UPDATE machine_presence SET seen_at=now()-interval '31 days' WHERE id=$1", [deviceId]);
+    assert.equal((await (await get('owner')).json()).devices.find((item: { id: string }) => item.id === deviceId).shelved, true);
+    await presenceDb.query("UPDATE remote_machines SET seen_at=now()-interval '31 days' WHERE id=$1", [id]);
+    const shelved = (await (await get('owner')).json()).machines.find((item: { id: string }) => item.id === id);
+    assert.equal(shelved.shelved, true);
+    assert.equal((await poll()).status, 200);
+    const reconnected = (await (await get('owner')).json()).machines.find((item: { id: string }) => item.id === id);
+    assert.equal(reconnected.online, true);
+    assert.equal(reconnected.shelved, false);
+    assert.equal((await (await get('owner')).json()).devices.find((item: { id: string }) => item.id === deviceId).online, true);
+  } finally { await presenceDb.end(); }
   await post({ action: 'disconnect', id: peer.id, secret: peer.secret });
   await post({ action: 'disconnect', id: outsider.id, secret: outsider.secret });
 });

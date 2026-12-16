@@ -195,3 +195,25 @@ test('child instructions include thread identity for messaging', async () => {
   await runLocalAgent({ client: client([final], requests), model: 'model', prompt: 'Inspect', mode: 'auto', threadContext: { id: 'child', parentId: 'parent' } });
   assert.match(String(requests[0].messages[0].content), /thread ID is child.*parent thread ID is parent/);
 });
+
+
+test('hands an active task and tool results to the newly selected model', async () => {
+  const requests: ChatCompletionRequest[] = [];
+  let selected = 'first';
+  const backend = client([{ role: 'assistant', content: null, tool_calls: [call('shell', { command: 'pwd' })] }, final], requests);
+  const modelRequests: string[] = [];
+  const result = await runLocalAgent({ client: backend, model: selected, getModel: () => selected, onModelRequest: model => modelRequests.push(model), prompt: 'Inspect', mode: 'auto', execute: async () => { selected = 'second'; return { exitCode: 0, stdout: '/tmp', stderr: '' }; } });
+  assert.equal(result, 'Finished.');
+  assert.deepEqual(requests.map(request => request.model), ['first', 'second']);
+  assert.deepEqual(modelRequests, ['first', 'second']);
+  assert.ok(requests[1].messages.some(message => message.role === 'tool' && String(message.content).includes('/tmp')));
+});
+
+test('hands off a final response when the model changes during a request', async () => {
+  const requests: ChatCompletionRequest[] = [];
+  let selected = 'first';
+  const backend = { chatCompletions: async (request: ChatCompletionRequest) => { requests.push(structuredClone(request)); if (requests.length === 1) { selected = 'second'; return { choices: [{ message: { role: 'assistant' as const, content: 'First answer' } }] }; } return { choices: [{ message: final }] }; } };
+  await runLocalAgent({ client: backend, model: selected, getModel: () => selected, prompt: 'Work' });
+  assert.deepEqual(requests.map(request => request.model), ['first', 'second']);
+  assert.ok(requests[1].messages.some(message => message.content === 'First answer'));
+});

@@ -49,12 +49,11 @@ export async function assertCanUpdate() {
   try { matches = realpathSync(globalRoot) === realpathSync(installedIn); } catch { /* No global packages yet. */ }
   if (!matches) throw new Error('Self-update needs a global npm install. Update Eniloop the same way you installed it.');
   try { accessSync(globalRoot, constants.W_OK); }
-  catch { throw new Error('No permission to update the global install. Run: sudo npm install -g eniloop@latest --allow-scripts=bun'); }
+  catch { throw new Error('No permission to update the global install. Run: sudo npm install -g eniloop@latest'); }
 }
 
 export function installLatest() {
-  // npm 12 blocks install scripts unless allowed, and Bun needs its own to finish installing.
-  const child = spawn(npmCommand, ['install', '-g', 'eniloop@latest', '--allow-scripts=bun'], { ...npmOptions(), stdio: 'inherit' });
+  const child = spawn(npmCommand, ['install', '-g', 'eniloop@latest'], { ...npmOptions(), stdio: 'inherit' });
   return new Promise<void>((resolve, reject) => {
     child.on('error', reject);
     child.on('exit', code => code === 0 ? resolve() : reject(new Error(`npm install failed${code === null ? '' : ` with exit code ${code}`}.`)));

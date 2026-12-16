@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 (cd packages/cli && npm pack --pack-destination "$dir")
-npm install --prefix "$dir/app" "$dir"/eniloop-*.tgz
+npm install --ignore-scripts --prefix "$dir/app" "$dir"/eniloop-*.tgz
 cd "$dir"
 export XDG_CONFIG_HOME="$dir/config"
 eniloop="$dir/app/node_modules/.bin/eniloop"

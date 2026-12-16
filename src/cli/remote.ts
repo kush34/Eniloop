@@ -1,4 +1,5 @@
 import { hostname } from 'node:os';
+import { machineId } from './presence.ts';
 import { credentialsForRemote } from './auth.ts';
 import type { RemoteCommand } from './remote-commands.ts';
 import { appUrl } from './model-client.ts';
@@ -7,7 +8,7 @@ import type { TranscriptEntry } from './session-transcript.ts';
 import type { Mode } from './modes.ts';
 
 export type RemoteSession = { parentId?: string; modelId?: string; id: string; title: string; mode: Mode; activity: string; busy: boolean; updatedAt?: number; idleId?: string; questionId?: string; question?: string; runId?: string; entries: TranscriptEntry[] };
-export type RemoteMachine = { id: string; name: string; online: boolean; snapshot: { sessions?: RemoteSession[]; project?: string; models?: { id: string; name: string }[] } };
+export type RemoteMachine = { id: string; name: string; device_id?: string | null; online: boolean; snapshot: { sessions?: RemoteSession[]; project?: string; models?: { id: string; name: string }[] } };
 export type RemoteParent = { session_id: string; parent_id: string; status: string; mode: Mode; repository_id?: string };
 type Machine = RemoteMachine;
 
@@ -67,7 +68,7 @@ export async function remoteCommand(args: string[]) {
 
 export async function startRemote(snapshot: () => unknown, handle: (command: RemoteCommand, commandId: string) => void | Promise<void>, onError: (message: string) => void, onMachines: (machines: RemoteMachine[]) => void = () => {}, onParents: (parents: RemoteParent[]) => void = () => {}) {
   const token = (await credentialsForRemote()).accessToken;
-  const registration = await request({ action: 'register', name: hostname() }, token);
+  const registration = await request({ action: 'register', name: hostname(), deviceId: await machineId() }, token);
   const id = String(registration.id), secret = String(registration.secret);
   let closed = false, failed = false, ack: string | undefined, timer: ReturnType<typeof setTimeout> | undefined;
   const poll = async () => {

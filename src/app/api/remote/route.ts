@@ -22,10 +22,11 @@ export async function GET(request: NextRequest) {
   try {
     const user = await owner(request);
     if (!user) return reply({ error: 'Unauthorized' }, 401);
-    await pool.query("DELETE FROM remote_machines WHERE owner=$1 AND seen_at < now() - interval '1 day'", [user]);
-    const rows = await pool.query(`SELECT id, name, snapshot, seen_at, seen_at > now() - interval '20 seconds' AS online
+    const rows = await pool.query(`SELECT id, name, device_id, snapshot, seen_at, seen_at > now() - interval '20 seconds' AS online, seen_at < now() - interval '30 days' AS shelved
       FROM remote_machines WHERE owner=$1 ORDER BY seen_at DESC LIMIT 100`, [user]);
-    return reply({ machines: rows.rows });
+    const devices = await pool.query(`SELECT id, name, seen_at, seen_at > now() - interval '90 seconds' AS online, seen_at < now() - interval '30 days' AS shelved
+      FROM machine_presence WHERE owner=$1 ORDER BY seen_at DESC LIMIT 100`, [user]);
+    return reply({ machines: rows.rows, devices: devices.rows });
   } catch { return reply({ error: 'Unable to load remote machines.' }, 500); }
 }
 
@@ -38,15 +39,16 @@ export async function POST(request: NextRequest) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return reply({ error: 'Invalid request.' }, 400);
     if (body.action === 'poll' || body.action === 'disconnect') {
       if (typeof body.id !== 'string' || !uuid.test(body.id) || typeof body.secret !== 'string' || !/^[a-f0-9]{64}$/.test(body.secret)) return reply({ error: 'Invalid machine.' }, 400);
-      const machine = await pool.query('SELECT id, owner FROM remote_machines WHERE id=$1 AND secret_hash=$2', [body.id, digest(body.secret)]);
+      const machine = await pool.query('SELECT id, owner, device_id, name FROM remote_machines WHERE id=$1 AND secret_hash=$2', [body.id, digest(body.secret)]);
       if (!machine.rowCount) return reply({ error: 'Machine not found.' }, 404);
-      if (body.action === 'disconnect') { await pool.query('DELETE FROM remote_machines WHERE id=$1 AND secret_hash=$2', [body.id, digest(body.secret)]); return reply({ ok: true }); }
+      if (body.action === 'disconnect') { await pool.query("UPDATE remote_machines SET seen_at=LEAST(seen_at, now() - interval '21 seconds'), snapshot='{}'::jsonb WHERE id=$1 AND secret_hash=$2", [body.id, digest(body.secret)]); return reply({ ok: true }); }
       if (!body.snapshot || typeof body.snapshot !== 'object' || Array.isArray(body.snapshot)) return reply({ error: 'Invalid snapshot.' }, 400);
       if (body.ack !== undefined && (typeof body.ack !== 'string' || !/^\d{1,18}$/.test(body.ack))) return reply({ error: 'Invalid acknowledgment.' }, 400);
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
         await client.query('UPDATE remote_machines SET seen_at=now(), snapshot=$2 WHERE id=$1', [body.id, JSON.stringify(body.snapshot)]);
+        if (machine.rows[0].device_id) await client.query('INSERT INTO machine_presence (id, owner, name) VALUES ($1,$2,$3) ON CONFLICT (owner,id) DO UPDATE SET name=EXCLUDED.name, seen_at=now()', [machine.rows[0].device_id, machine.rows[0].owner, machine.rows[0].name]);
         if (body.ack) await client.query('DELETE FROM remote_commands WHERE machine_id=$1 AND id <= $2', [body.id, body.ack]);
         const commands = await client.query("SELECT id::text, payload FROM remote_commands WHERE machine_id=$1 AND (created_at > now() - interval '30 seconds' OR (payload->>'type' IN ('message','delegate') AND created_at > now() - interval '1 day')) ORDER BY id LIMIT 100", [body.id]);
         await client.query("DELETE FROM remote_commands WHERE machine_id=$1 AND created_at <= now() - interval '30 seconds' AND (COALESCE(payload->>'type','') NOT IN ('message','delegate') OR created_at <= now() - interval '1 day')", [body.id]);
@@ -75,10 +77,16 @@ export async function POST(request: NextRequest) {
     }
     const user = await owner(request, body.csrf);
     if (!user) return reply({ error: 'Unauthorized' }, 401);
+    if (body.action === 'heartbeat') {
+      if (typeof body.id !== 'string' || !uuid.test(body.id) || typeof body.name !== 'string' || !body.name.trim() || body.name.length > 200) return reply({ error: 'Invalid machine.' }, 400);
+      await pool.query('INSERT INTO machine_presence (id, owner, name) VALUES ($1,$2,$3) ON CONFLICT (owner,id) DO UPDATE SET name=EXCLUDED.name, seen_at=now()', [body.id, user, body.name.trim()]);
+      return reply({ ok: true });
+    }
     if (body.action === 'register') {
       if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 200) return reply({ error: 'Invalid name.' }, 400);
+      if (body.deviceId !== undefined && (typeof body.deviceId !== 'string' || !uuid.test(body.deviceId))) return reply({ error: 'Invalid machine.' }, 400);
       const id = randomUUID(), secret = randomBytes(32).toString('hex');
-      await pool.query('INSERT INTO remote_machines (id, owner, secret_hash, name) VALUES ($1,$2,$3,$4)', [id, user, digest(secret), body.name.trim()]);
+      await pool.query('INSERT INTO remote_machines (id, owner, secret_hash, name, device_id) VALUES ($1,$2,$3,$4,$5)', [id, user, digest(secret), body.name.trim(), body.deviceId ?? null]);
       return reply({ id, secret });
     }
     if (body.action === 'command') {
@@ -87,7 +95,7 @@ export async function POST(request: NextRequest) {
       if (command.type === 'new' && ((command.model !== undefined && (typeof command.model !== 'string' || !command.model.trim() || command.model.length > 300)) || (command.project !== undefined && (typeof command.project !== 'string' || !command.project || command.project.length > 4096 || command.project.includes('\0'))))) return reply({ error: 'Invalid command.' }, 400);
       if (command.type === 'message' && ((command.ceiling !== undefined && !['auto', 'supervised'].includes(String(command.ceiling))) || (command.messageId !== undefined && (typeof command.messageId !== 'string' || !/^[a-f0-9]{64}$/.test(command.messageId))))) return reply({ error: 'Invalid command.' }, 400);
       if (command.type === 'new' && ((command.session !== undefined && (typeof command.session !== 'string' || !/^[a-f0-9]{8}$/.test(command.session))) || (command.text !== undefined && (typeof command.session !== 'string' || typeof command.text !== 'string' || !command.text.trim() || command.text.trim().startsWith('/') || command.text.length > 16000)))) return reply({ error: 'Invalid command.' }, 400);
-      if (!['new', 'input', 'message', 'cancel', 'mode', 'update'].includes(String(command.type)) || (command.type === 'update' && Object.keys(command).length !== 1) || (!['new', 'update'].includes(String(command.type)) && (typeof command.session !== 'string' || !/^[a-f0-9]{8}$/.test(command.session))) || (['input', 'message'].includes(String(command.type)) && (typeof command.text !== 'string' || !command.text.trim() || command.text.length > 16000 || command.text.trim().startsWith('/'))) || (['input', 'cancel'].includes(String(command.type)) && (typeof command.expected !== 'string' || !uuid.test(command.expected))) || (command.type === 'mode' && !['supervised', 'plan', 'auto'].includes(String(command.mode)))) return reply({ error: 'Invalid command.' }, 400);
+      if (!['new', 'input', 'message', 'cancel', 'mode', 'model', 'update'].includes(String(command.type)) || (command.type === 'update' && Object.keys(command).length !== 1) || (!['new', 'update'].includes(String(command.type)) && (typeof command.session !== 'string' || !/^[a-f0-9]{8}$/.test(command.session))) || (['input', 'message'].includes(String(command.type)) && (typeof command.text !== 'string' || !command.text.trim() || command.text.length > 16000 || command.text.trim().startsWith('/'))) || (['input', 'cancel'].includes(String(command.type)) && (typeof command.expected !== 'string' || !uuid.test(command.expected))) || (command.type === 'model' && (typeof command.model !== 'string' || !command.model.trim() || command.model.length > 300)) || (command.type === 'mode' && !['supervised', 'plan', 'auto'].includes(String(command.mode)))) return reply({ error: 'Invalid command.' }, 400);
       const result = await pool.query(`INSERT INTO remote_commands (machine_id, payload)
         SELECT id, $3 FROM remote_machines WHERE id=$1 AND owner=$2 AND seen_at > now() - interval '20 seconds' RETURNING id::text`, [body.id, user, JSON.stringify(command)]);
       if (!result.rowCount) return reply({ error: 'Machine is offline or unavailable.' }, 404);

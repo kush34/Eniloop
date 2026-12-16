@@ -1,24 +1,57 @@
 # Eniloop CLI
 
-Interactive coding agent for your terminal, powered by [Superlinked SIE](https://superlinked.com/docs/quickstart).
+A coding agent that works in your terminal and keeps you in control of its commands. Use it with the Eniloop web app or connect directly to your own [Superlinked Inference Engine (SIE)](https://superlinked.com/docs/quickstart) server.
+
+[Get started](#get-started) · [Commands](#working-in-a-session) · [Superlinked](#how-the-cli-uses-superlinked) · [Remote machines](#remote-machines) · [Threads MCP](#threads-mcp)
+
+## Get started
+
+Requires Node.js 22 or newer.
 
 ```bash
-npm install -g eniloop --allow-scripts=bun
+npm install -g eniloop
 eniloop login
 eniloop
 ```
 
-Requires Node 22 or newer. `--allow-scripts=bun` lets the bundled Bun runtime finish installing; npm 12 blocks install scripts by default. Sign in with the GitHub account you use on [eniloop.vercel.app](https://eniloop.vercel.app), after connecting a repository there. The CLI uses the built-in GitHub client ID and starts an interactive agent when you run `eniloop`. The app makes the model calls for you, so there are no server settings or keys to set up. If you host your own copy of the app, sign in with `eniloop login <app-url>` instead.
+Sign in with the GitHub account you use on [eniloop.vercel.app](https://eniloop.vercel.app), after connecting a repository there. The CLI uses the built-in GitHub client ID and starts an interactive agent when you run `eniloop`. The app makes the model calls for you, so there are no server settings or keys to set up. If you host your own copy of the app, sign in with `eniloop login <app-url>` instead.
+
+## How the CLI uses Superlinked
+
+Superlinked SIE serves the generation model behind the CLI agent. The model responds to your requests and proposes tool calls; the CLI runs the agent loop and executes local commands according to your permission mode. The CLI also uses a text model to name sessions and summarizes older context during long tasks.
+
+When signed in, the CLI sends the conversation, including file contents and command output the agent reads, through your Eniloop app to its SIE server. Your files and commands stay on your machine. A repository must be connected in the web app.
 
 To use your own SIE server instead, set `SIE_BASE_URL` (plus `SIE_CODE_MODEL` and, when needed, `SIE_API_KEY`). A `SIE_BASE_URL` set in your shell overrides your sign-in. When you're signed out, these can also go in a `.env` file in the directory you run `eniloop` from.
+
+## Working in a session
+
+| Command | What it does |
+| --- | --- |
+| `/new` | Start a local session. |
+| `/sessions` | Browse sessions; select one with the arrow keys and Enter. |
+| `/model` | Choose a model. |
+| `/mode <name>` | Choose `supervised`, `plan`, or `auto`; Shift+Tab also cycles modes. |
+| `/cancel` | Stop the current task; Esc also cancels when no menu is open. |
+| `/exit` | Leave the CLI. |
+
+`supervised` asks before shell commands, `auto` runs them with your user account's permissions, and `plan` returns a plan without tools or filesystem inspection. Sessions are saved per working directory. See the [full CLI reference](https://github.com/kush34/Eniloop#use-eniloop-in-your-terminal) for settings and source-checkout commands.
 
 In an interactive session, use `/attach <file path>` to add a UTF-8 text file, image, or supported video to your next message. Attachments are limited to 512 KiB total; images and video require a model that supports them. Attached content is sent to the model and saved in the local session history.
 
 Tool calls collapse after a successful response by default. Use `/settings auto-collapse off` in a session or `eniloop settings set auto-collapse off` to keep them visible; use `on` to enable collapsing.
 
+### Updates
+
 To update, run `eniloop update`, or `/update` inside a session, which installs the latest version and restarts where you were. A machine connected with `/remote` can also be updated from the web app's Machines page. Self-update works with a global npm install; `eniloop --version` shows what you have.
 
 Run `eniloop --help` for all commands. Full documentation is in the [repository](https://github.com/kush34/Eniloop#cli).
+
+## Remote machines
+
+Sign in and enter `/remote` in an interactive CLI to allow remote control. Keep that CLI open; enter `/remote` again to disconnect. From the web app, use **Machines** to find connected computers. Remote controllers can change modes and approve local commands, so connect only to an app you trust.
+
+Machine presence runs as a per-user background service after sign-in on Linux, macOS, and Windows. Existing installations can run `eniloop presence install` or restart the interactive CLI. An online machine still needs an interactive CLI with `/remote` enabled to accept thread commands. The service requires a logged-in user and connectivity to the Eniloop app. Self-hosted installations must apply `src/worker/db/migrate-machine-presence.sql`.
 
 ## Threads MCP
 
