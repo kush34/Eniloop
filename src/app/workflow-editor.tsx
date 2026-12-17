@@ -1,8 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { stepLabels, stepOutputs, validateWorkflow, type Port, type SavedWorkflow, type Step, type StepType, type Workflow } from '../worker/workflows/workflows.ts';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { parseClassifyPolicy, parseIssueLabels, stepLabels, stepOutputs, validateWorkflow, type ClassifyPolicy, type Port, type SavedWorkflow, type Step, type StepType, type Workflow } from '../worker/workflows/workflows.ts';
+import type { PostHogIssue } from '../worker/posthog/issues';
+import { callPostHog, type PostHogPage } from './posthog-issue-panel';
 import { ReactFlowProvider, useReactFlow, useViewport } from '@xyflow/react';
 import { Icon } from './sidebar';
 import { SieModelBadge } from '../components/sie-model-badge';
@@ -18,12 +20,14 @@ const assistantSuggestions = [
   'Prepare a regression test from review feedback and request approval.'
 ];
 const stepHints: Record<StepType, string> = {
-  trigger: 'Start manually, on a GitHub issue, or from a trusted webhook integration.',
+  trigger: 'Start manually, on a GitHub issue, from a PostHog error, or from a trusted webhook integration.',
+  classify: 'Assess a PostHog error with the SIE model. Simple errors continue on pass; the classifier also decides whether a person is needed and whether auto-merge is allowed.',
+  'github-issue': 'Create a GitHub issue from the selected PostHog error. When the classifier approves auto-merge, the PR step’s auto-merge label is added to the new issue.',
   agent: 'Give the coding agent instructions for this step. It also receives the last three results from earlier steps on this run’s path.',
   check: 'Commands run in the offline checkout. Exit code zero follows the pass connection.',
   replay: 'Enter the buggy commit SHA, fixed commit SHA, expected failure text, and then the test command, in that order on separate lines.',
   approval: 'Tell the repository maintainer what to review before resuming this run.',
-  pr: 'Publish a pull request. Auto-merge requires the specified issue label and a passing verification step.'
+  pr: 'Publish a pull request. Auto-merge requires the specified issue label and a passing verification step. A PostHog classification can also block auto-merge.'
 };
 
 const blank = (): Workflow => ({
@@ -85,7 +89,37 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
   useEffect(() => { if (panel) setSide('step'); }, [panel, selected]);
   const picked = draft.nodes.find(step => step.id === selected);
   const autoMergeLabel = picked?.type === 'pr' && picked.config.startsWith('auto-merge:') ? picked.config.slice(11) : '';
+  const issueLabels = picked?.type === 'github-issue' ? parseIssueLabels(picked.config) : [];
+  const classifyPolicy = picked?.type === 'classify' ? parseClassifyPolicy(picked.config) : undefined;
+  const triggerKind = picked?.type === 'trigger' ? ['github:opened', 'webhook:task', 'posthog:issue'].find(kind => picked.config.startsWith(kind)) ?? '' : '';
   const dirty = draft !== baseline;
+  const posthogWorkflow = draft.nodes.some(node => node.type === 'trigger' && node.config.startsWith('posthog:issue'));
+  const savedKey = saved ? `${saved.id}:${saved.version}` : '';
+  const [posthog, setPosthog] = useState<Omit<PostHogPage, 'issues' | 'hasMore'>>();
+  const [posthogErrors, setPosthogErrors] = useState<(PostHogIssue & { offset: number })[]>([]);
+  const [posthogNext, setPosthogNext] = useState<number | null>(null);
+  const [posthogState, setPosthogState] = useState<'loading' | 'ready' | 'disconnected' | 'failed'>('loading');
+  const [posthogProblem, setPosthogProblem] = useState('');
+  const [pickedPosthog, setPickedPosthog] = useState<PostHogIssue & { offset: number }>();
+  const loadPosthog = useCallback(async (offset: number) => {
+    setPosthogState('loading'); setPosthogProblem('');
+    if (!offset) setPickedPosthog(undefined);
+    try {
+      const { issues: found, hasMore, ...source }: PostHogPage = await callPostHog(csrf, { action: 'list', offset });
+      setPosthog(source);
+      setPosthogErrors(current => [...(offset ? current : []), ...found.filter(issue => issue.status === 'active' && (!offset || !current.some(item => item.id === issue.id))).map(issue => ({ ...issue, offset }))]);
+      setPosthogNext(hasMore ? offset + 50 : null);
+      setPosthogState('ready');
+    } catch (failure) {
+      const disconnected = (failure as { status?: number }).status === 404;
+      setPosthogState(disconnected ? 'disconnected' : 'failed');
+      if (!disconnected) setPosthogProblem(failure instanceof Error && failure.message ? failure.message : 'Please try again.');
+    }
+  }, [csrf]);
+  useEffect(() => {
+    if (panel !== 'run' || !posthogWorkflow || !savedKey || dirty || !repository) return;
+    void loadPosthog(0);
+  }, [panel, posthogWorkflow, savedKey, dirty, repository, loadPosthog]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -123,6 +157,17 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
 
   function updateStep(id: string, fields: Partial<Step>) {
     change(current => ({ ...current, nodes: current.nodes.map(step => step.id === id ? { ...step, ...fields } : step) }));
+  }
+
+  function updateClassify(fields: Partial<ClassifyPolicy>) {
+    if (!picked || picked.type !== 'classify') return;
+    const next = { ...parseClassifyPolicy(picked.config), ...fields };
+    updateStep(picked.id, { config: `max_complexity=${next.maxComplexity}\nauto_merge=${next.autoMerge}` });
+  }
+
+  function setIssueLabels(labels: string[]) {
+    if (!picked || picked.type !== 'github-issue') return;
+    updateStep(picked.id, { config: labels.join(', ') });
   }
 
   function fit() {
@@ -281,8 +326,33 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
             {panel === 'step' && picked && <>
               <p>{stepHints[picked.type]}</p>
               <label>Step name<input value={picked.name} maxLength={80} readOnly={historical} onChange={event => updateStep(picked.id, { name: event.target.value })}/></label>
-              {picked.type === 'trigger' && <label>Start workflow<select value={picked.config.startsWith('github:opened') ? 'github:opened' : picked.config.startsWith('webhook:task') ? 'webhook:task' : ''} disabled={historical} onChange={event => updateStep(picked.id, { config: event.target.value })}><option value="">Manually</option><option value="github:opened">When a GitHub issue is opened</option><option value="webhook:task">When an integration sends a task</option></select></label>}
-              {!['trigger', 'pr'].includes(picked.type) && <label>{picked.type === 'check' ? 'Commands' : picked.type === 'replay' ? 'Replay settings' : 'Instructions'}
+              {picked.type === 'trigger' && <label>Start workflow<select value={triggerKind} disabled={historical} onChange={event => updateStep(picked.id, { config: event.target.value })}><option value="">Manually</option><option value="github:opened">When a GitHub issue is opened</option><option value="posthog:issue">From a selected PostHog error</option><option value="webhook:task">When an integration sends a task</option></select></label>}
+              {picked.type === 'classify' && classifyPolicy && <>
+                <label>Maximum complexity
+                  <select value={classifyPolicy.maxComplexity} disabled={historical} onChange={event => updateClassify({ maxComplexity: Number(event.target.value) })}>
+                    <option value={1}>1 · Tiny, obvious fix</option><option value={2}>2 · Small, focused fix</option><option value={3}>3 · Moderate change</option><option value={4}>4 · Larger change</option><option value={5}>5 · Complex or risky</option>
+                  </select>
+                </label>
+                <label className="workflow-check"><input type="checkbox" checked={classifyPolicy.autoMerge} disabled={historical} onChange={event => updateClassify({ autoMerge: event.target.checked })}/> Allow auto-merge when the classifier says no human input is needed</label>
+                <p className="muted">Errors above this complexity or needing human input pause for review and do not create a GitHub issue. Complexity asks the model for an integer from 1 to 5.</p>
+              </>}
+              {picked.type === 'github-issue' && <>
+                <label>Labels
+                  <select value="" disabled={historical || !labels?.length || issueLabels.length >= 20 || issueLabels.length === labels.length}
+                    onChange={event => setIssueLabels([...issueLabels, event.target.value])}>
+                    <option value="" disabled>{!labels ? 'Labels unavailable' : !labels.length ? 'No repository labels' : 'Add a label'}</option>
+                    {labels?.filter(label => !issueLabels.includes(label)).map(label => <option key={label} value={label}>{label}</option>)}
+                  </select>
+                </label>
+                {!!issueLabels.length && <div className="ui-chips" aria-label="Issue labels" role="group">
+                  {issueLabels.map(label => <button className="ui-chip" type="button" key={label} disabled={historical} aria-label={`Remove label ${label}`}
+                    onClick={() => setIssueLabels(issueLabels.filter(item => item !== label))}>{label} <span aria-hidden="true">×</span></button>)}
+                </div>}
+                {!historical && <p className="muted">{!repository ? <>Check GitHub App access in <Link href="/?tab=connectors">Connectors</Link> to choose labels.</>
+                  : !labels ? 'Unable to load GitHub labels. Refresh to try again.'
+                    : !labels.length ? `No labels found in ${repository.name}.` : `Labels from ${repository.name}. The PR’s auto-merge label is added when the classifier approves auto-merge.`}</p>}
+              </>}
+              {!['trigger', 'pr', 'classify', 'github-issue'].includes(picked.type) && <label>{picked.type === 'check' ? 'Commands' : picked.type === 'replay' ? 'Replay settings' : 'Instructions'}
                 <textarea value={picked.config} maxLength={4000} rows={6} readOnly={historical} onChange={event => updateStep(picked.id, { config: event.target.value })}/>
               </label>}
               {picked.type === 'pr' && <>
@@ -329,8 +399,28 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
               <label>Time limit per attempt (minutes)<input type="number" value={draft.minutes} min={1} max={30} readOnly={historical} onChange={event => change({ ...draft, minutes: Number(event.target.value) })}/></label>
               {historical && <Link href={`${loops}&workflow=${saved?.id}`}>Open latest version</Link>}
             </>}
-            {panel === 'run' && (!saved || dirty ? <p>Save your changes before starting a run.</p> : issueError ? <p role="alert">Unable to load GitHub issues. Refresh and try again.</p>
+            {panel === 'run' && (!saved || dirty ? <p>Save your changes before starting a run.</p>
               : !repository ? <p>Check GitHub App access in <Link href="/?tab=connectors">Connectors</Link> to choose an issue.</p>
+              : posthogWorkflow ? <>
+                <p>{repository.name} · v{saved.version}</p>
+                {!posthogErrors.length && posthogState === 'loading' ? <p role="status">Loading PostHog errors…</p>
+                  : posthogState === 'disconnected' ? <p>Connect PostHog in <Link href="/?tab=connectors">Connectors</Link> to choose an active error.</p>
+                  : posthogState === 'failed' ? <p role="alert">Unable to load PostHog errors. {posthogProblem} <button type="button" className="workflow-quiet" onClick={() => loadPosthog(posthogErrors.length ? posthogNext ?? 0 : 0)}>Try again</button></p>
+                  : !posthogErrors.length ? <p role="status">No active PostHog errors found. {posthogNext !== null && <button type="button" className="workflow-quiet" onClick={() => loadPosthog(posthogNext)}>Load more</button>}</p>
+                  : <form method="post" action="/api/runs">
+                    <input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="repository" value={repository.id}/>
+                    <input type="hidden" name="request_key" value={runKey}/><input type="hidden" name="workflow" value={saved.id}/>
+                    <input type="hidden" name="workflow_version" value={saved.version}/>
+                    <input type="hidden" name="posthog_offset" value={pickedPosthog?.offset ?? 0}/>
+                    <label>PostHog error<select name="posthog_issue" required value={pickedPosthog?.id ?? ''} onChange={event => setPickedPosthog(posthogErrors.find(issue => issue.id === event.target.value))}>
+                      <option value="" disabled>Select an active PostHog error</option>
+                      {posthogErrors.map(issue => <option key={issue.id} value={issue.id}>{issue.name} — {issue.description.slice(0, 80) || 'No description'}</option>)}
+                    </select></label>
+                    {posthogNext !== null && <button type="button" className="workflow-quiet" disabled={posthogState === 'loading'} onClick={() => loadPosthog(posthogNext)}>{posthogState === 'loading' ? 'Loading…' : 'Load more PostHog errors'}</button>}
+                    {posthog?.host && posthog?.projectId && <p className="muted">PostHog project {posthog.projectId} · the classifier runs before any GitHub issue is created.</p>}
+                    <button disabled={!pickedPosthog}>Start run</button>
+                  </form>}
+              </> : issueError ? <p role="alert">Unable to load GitHub issues. Refresh and try again.</p>
               : !issues.length && !sources.length ? <p>No open issues or previous executions found in {repository.name}.</p>
               : <form method="post" action="/api/runs">
                 <input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="repository" value={repository.id}/>

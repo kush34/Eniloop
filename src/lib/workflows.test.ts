@@ -3,10 +3,21 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { type Workflow } from '../worker/workflows/workflows.ts';
+import { validateWorkflow, type Workflow } from '../worker/workflows/workflows.ts';
+import { createWorkflowTemplate } from '../app/workflow-templates.ts';
 // The worker is JavaScript and has its own package.
 const workerPath = '../worker/runtime/worker.ts';
 const runtimePath = '../worker/workflows/run-workflow.ts';
+
+test('PostHog crash template is valid and connects classification, issue creation, and publishing', () => {
+  const template = createWorkflowTemplate('posthog-crash');
+  assert.ok(template);
+  assert.deepEqual(validateWorkflow(template), []);
+  assert.deepEqual(template.nodes.map(node => node.type), ['trigger', 'classify', 'github-issue', 'agent', 'check', 'pr', 'approval']);
+  assert.ok(template.nodes.some(node => node.type === 'trigger' && node.config === 'posthog:issue'));
+  assert.ok(template.nodes.some(node => node.type === 'classify' && node.config.includes('max_complexity=')));
+  assert.equal(createWorkflowTemplate('unknown'), undefined);
+});
 
 test('workflow versions stay pinned through a durable, single-use approval', { skip: !process.env.TEST_DATABASE_URL }, async t => {
   assert.equal(process.env.DATABASE_URL, process.env.TEST_DATABASE_URL);

@@ -17,6 +17,7 @@ const softwareDetails = [
   { icon: Bug, steps: ['Issue', 'Fix + test', 'Verify', 'Draft PR'] },
   { icon: UserRoundCheck, steps: ['Plan', 'Approval', 'Implement', 'Draft PR'] },
   { icon: FileText, steps: ['Issue', 'Update docs', 'Verify', 'Draft PR'] },
+  { icon: Bug, steps: ['PostHog error', 'Classify', 'Create issue', 'Implement', 'Verify', 'Draft PR'] },
 ];
 const businessIcons = [MessageCircle, CalendarDays, CircleDollarSign, Headset, ReceiptText];
 

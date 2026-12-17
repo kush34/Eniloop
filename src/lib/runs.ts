@@ -4,7 +4,7 @@ import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
 import { chooseReplayCommits, isReplayOutOfDate, loadCommitInputs, type ReplayResult } from '../worker/feedback/replay.ts';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
-export async function enqueueRun(userId: string, repo: Repository, issue: { number: number | null; _eniloo_installation_id?: number; _eniloo_agent_mode?: string }, sha: string, requestKey: string, model?: string, workflow?: SavedWorkflow, automatic = false, verifiedRepository = false) {
+export async function enqueueRun(userId: string, repo: Repository, issue: { number: number | null; _eniloo_installation_id?: number | string; _eniloo_agent_mode?: string }, sha: string, requestKey: string, model?: string, workflow?: SavedWorkflow, automatic = false, verifiedRepository = false) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

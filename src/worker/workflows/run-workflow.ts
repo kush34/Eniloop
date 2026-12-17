@@ -9,7 +9,9 @@ import { loadRules, rulesPrompt } from '../feedback/rules.ts';
 import { autoMergeIssueMatches, enableAutoMerge, publish } from '../github/publish.ts';
 import { executeWorkflow, outputExcerpt, replayRegression } from './workflow-runner.ts';
 import { collectPatch, dig, errorField, errorMessage, type CommandSandbox, type Job, type Pool, type Sandbox } from '../runtime/shared.ts';
-import { validateWorkflow } from './workflows.ts';
+import { parseClassifyPolicy, parseIssueLabels, validateWorkflow } from './workflows.ts';
+import { classifyDecision, classifyIssue } from '../posthog/classifier.ts';
+import { createPostHogIssue } from '../posthog/github-issue.ts';
 
 export type RunState = { sandbox: Sandbox | null; lost: boolean };
 export type RunLog = (kind: string, message: string) => Promise<unknown>;
@@ -121,6 +123,54 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
     return await executeWorkflow(workflow, checkpoint, {
       assertActive,
       event,
+      async classify(step) {
+        const posthog = issue._eniloo_posthog_issue;
+        if (!posthog) throw new Error('This workflow needs a PostHog error. Start it from a PostHog error trigger.');
+        if (!process.env.SIE_BASE_URL) throw new Error('SIE_BASE_URL is required.');
+        const selectedModel = model || process.env.SIE_CODE_MODEL?.trim();
+        if (!selectedModel) throw new Error('SIE_CODE_MODEL is required.');
+        const client = new SIEClient(process.env.SIE_BASE_URL, {
+          apiKey: process.env.SIE_API_KEY, timeoutMs: Math.min(120000, remaining()), waitForCapacity: false
+        });
+        const assessment = await classifyIssue({ id: posthog.id, name: posthog.name, description: posthog.description, status: 'active' }, job.repository, client, selectedModel);
+        const outcome = classifyDecision(assessment, parseClassifyPolicy(step.config));
+        await event('classify', `Verdict: ${outcome.verdict} · complexity ${outcome.complexity}/5 · human input: ${outcome.humanInput}\n${outcome.reason}${outcome.missing.length ? `\nMissing: ${outcome.missing.join(', ')}` : ''}\n${outcome.pass ? (outcome.autoMerge ? 'Simple enough: create an issue and let the agent fix it; auto-merge is allowed if verification passes.' : 'Simple enough for the agent, but a person should review the pull request before merge.') : 'Needs human input before the agent starts.'}`);
+        return outcome;
+      },
+      async createIssue(step, _upstream, classification) {
+        const posthog = issue._eniloo_posthog_issue;
+        if (!posthog) throw new Error('Create GitHub issue requires a PostHog error trigger.');
+        if (issue._eniloo_created_issue) {
+          const existing = issue._eniloo_created_issue;
+          if (!Number.isSafeInteger(existing.number) || existing.number < 1 || typeof existing.url !== 'string') throw new Error('Invalid created GitHub issue.');
+          job.issue_number = existing.number;
+          issue.number = existing.number;
+          issue.html_url = existing.url;
+          await event('github-issue', `GitHub issue #${existing.number} already exists: ${existing.url}`);
+          return { number: existing.number, url: existing.url };
+        }
+        const labels = parseIssueLabels(step.config);
+        if (classification?.autoMerge) {
+          const autoLabels = [...new Set(workflow.nodes.filter(node => node.type === 'pr' && node.config.startsWith('auto-merge:')).map(node => node.config.slice(11)))];
+          if (autoLabels.length === 1) labels.push(autoLabels[0]!);
+        }
+        const actionToken = issue._eniloo_github_requester ? await connectedInstallationToken(pool, job) : token;
+        const created = await createPostHogIssue(job.repository, posthog, [...new Set(labels)], actionToken, fetch, classification);
+        // shortcut: a crash between GitHub creating the issue and this run update can duplicate it on retry; add a marker search if that happens in practice.
+        await assertActive();
+        const saved = await pool.query(`UPDATE runs SET issue_number=$3,
+          issue_snapshot=jsonb_set(issue_snapshot,'{_eniloo_created_issue}',$4::jsonb,true), updated_at=now()
+          WHERE id=$1 AND EXISTS (SELECT 1 FROM jobs WHERE run_id=$1 AND id=$2 AND lease_token=$5 AND lease_until > now() AND finished_at IS NULL)`,
+        [job.run_id, job.id, created.number, JSON.stringify(created), job.lease_token]);
+        if (!saved.rowCount) throw new Error('Job lease lost.');
+        job.issue_number = created.number;
+        job.issue_snapshot._eniloo_created_issue = created;
+        issue.number = created.number;
+        issue.html_url = created.url;
+        issue._eniloo_created_issue = created;
+        await event('github-issue', `Created GitHub issue #${created.number}: ${created.url}`);
+        return created;
+      },
       async beginStep(step) {
         const client = await pool.connect();
         try {
@@ -186,7 +236,7 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
         [job.id, job.lease_token, JSON.stringify({ ...resume, patch }), `${step.name}\n${step.config}`]);
         if (!result.rowCount) throw new Error('Job lease lost.');
       },
-      async publish(step, verified) {
+      async publish(step, verified, classification) {
         const patch = await snapshot();
         if (!patch.trim()) throw new Error('The workflow produced no changes to publish.');
         await event('diff', patch);
@@ -199,6 +249,10 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
             return true;
           }
           try {
+            if (issue._eniloo_posthog_issue && (!classification || !classification.autoMerge)) {
+              await event('progress', 'Auto-merge skipped: the classifier did not approve automatic merge.');
+              return true;
+            }
             if (!await autoMergeIssueMatches(job, token, step.config.slice(11))) {
               await event('progress', 'Auto-merge skipped: the issue does not match the configured label.');
               return true;

@@ -36,7 +36,7 @@ export interface Sandbox extends CommandSandbox, FileSandbox {
 }
 
 export interface IssueSnapshot {
-  number?: number;
+  number?: number | null;
   title?: string;
   body?: string | null;
   html_url?: string;
@@ -60,6 +60,8 @@ export interface IssueSnapshot {
   _eniloo_referenced_issues?: { number: number; title: string; body: string }[];
   _eniloo_review?: { path: string; line?: number; hunk?: string };
   _eniloo_github_requester?: { id: number; login: string };
+  _eniloo_posthog_issue?: { id: string; name: string; description: string; url: string; host?: string; projectId?: string; firstSeen?: string };
+  _eniloo_created_issue?: { number: number; url: string };
 }
 
 export type AgentWorkspaceCheckpoint = { sandboxId: string } & (
