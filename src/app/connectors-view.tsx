@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ensureConnection } from '../lib/connections';
 import { config, displayedRepositories, getSession, githubAppInstallUrl, type Repository, type Session } from '../lib/github';
 import pg from 'pg';
+import { PostHogConnector, type PostHogSummary } from './posthog-connector';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
@@ -16,7 +17,6 @@ const soon: { name: string; text: string; categories: Category[]; mono?: boolean
   { name: 'Discord', text: 'Follow runs in your server', categories: ['software'] },
   { name: 'Telegram', text: 'Customer conversations and updates', categories: ['software', 'business'] },
   { name: 'WhatsApp Business', text: 'Customer conversations, quotes and orders', categories: ['business'], slug: 'whatsapp' },
-  { name: 'PostHog', text: 'Product analytics on what runs change', categories: ['software'], mono: true },
   { name: 'Sentry', text: 'Start runs from new errors', categories: ['software'], mono: true },
   { name: 'Gmail', text: 'Handle inquiries, quotes and follow-ups', categories: ['business'] },
   { name: 'Google Calendar', text: 'Check availability and book appointments', categories: ['business'] },
@@ -31,7 +31,7 @@ const filters: { value: Filter; label: string }[] = [
 ];
 
 export async function ConnectorsView({ refresh = false, category }: { refresh?: boolean; category?: string }) {
-  let error: string | undefined, installUrl: string | undefined, repos: Repository[] = [], session: Session | null = null, whatsappPhone: string | undefined;
+  let error: string | undefined, installUrl: string | undefined, repos: Repository[] = [], session: Session | null = null, whatsappPhone: string | undefined, posthog: PostHogSummary | undefined;
   try {
     const { appSlug } = config();
     session = await getSession((await cookies()).get('eniloo')?.value);
@@ -39,6 +39,8 @@ export async function ConnectorsView({ refresh = false, category }: { refresh?: 
       installUrl = githubAppInstallUrl(appSlug);
       repos = await displayedRepositories(session.token, refresh);
       session.selected = await ensureConnection(session, repos);
+      // Never select the credential here. A missing table must not break the other connectors.
+      posthog = await pool.query<PostHogSummary>('SELECT host, project_id AS "projectId" FROM posthog_connections WHERE github_user_id=$1', [session.userId]).then(result => result.rows[0], () => undefined);
       if (process.env.WHATSAPP_APP_SECRET) {
         const linked = await pool.query<{ phone: string }>('SELECT phone FROM whatsapp_links WHERE github_user_id=$1', [session.userId]);
         whatsappPhone = linked.rows[0]?.phone;
@@ -48,14 +50,14 @@ export async function ConnectorsView({ refresh = false, category }: { refresh?: 
   const saved = session?.selected;
   const selected = saved && repos.find(r => r.id === saved.id && r.installation === saved.installation && r.name === saved.name);
   const whatsappNumber = process.env.WHATSAPP_PUBLIC_NUMBER;
-  return <ConnectorsContent error={error} session={session} repos={repos} selected={selected || undefined} installUrl={installUrl} manageUrl={(selected ?? repos[0])?.manageUrl} category={category} whatsappPhone={whatsappPhone} whatsappNumber={whatsappNumber && /^[1-9]\d{4,14}$/.test(whatsappNumber) ? whatsappNumber : undefined}/>;
+  return <ConnectorsContent error={error} session={session} repos={repos} selected={selected || undefined} installUrl={installUrl} manageUrl={(selected ?? repos[0])?.manageUrl} category={category} posthog={posthog} whatsappPhone={whatsappPhone} whatsappNumber={whatsappNumber && /^[1-9]\d{4,14}$/.test(whatsappNumber) ? whatsappNumber : undefined}/>;
 }
 
 export function ConnectorsLoading({ category }: { category?: string }) {
   return <ConnectorsContent session={null} repos={[]} loading category={category}/>;
 }
 
-function ConnectorsContent({ error, session, repos, selected, installUrl, manageUrl, whatsappPhone, whatsappNumber, loading = false, category }: { error?: string; session: Session | null; repos: Repository[]; selected?: Repository; installUrl?: string; manageUrl?: string; whatsappPhone?: string; whatsappNumber?: string; loading?: boolean; category?: string }) {
+function ConnectorsContent({ error, session, repos, selected, installUrl, manageUrl, posthog, whatsappPhone, whatsappNumber, loading = false, category }: { error?: string; session: Session | null; repos: Repository[]; selected?: Repository; installUrl?: string; manageUrl?: string; posthog?: PostHogSummary; whatsappPhone?: string; whatsappNumber?: string; loading?: boolean; category?: string }) {
   const signedIn = !!session?.token;
   const filter: Filter = category === 'business' || category === 'software' ? category : 'all';
   return <Page>
@@ -89,6 +91,7 @@ function ConnectorsContent({ error, session, repos, selected, installUrl, manage
         {whatsappNumber && <div className="connector-actions"><ButtonLink href={`https://wa.me/${whatsappNumber}`} external>Open WhatsApp ↗</ButtonLink></div>}
       </div>
     </Card>
+    {filter !== 'business' && <PostHogConnector signedIn={signedIn} csrf={session?.csrf} connection={posthog} loading={loading}/>}
     <section><h2 className="ui-section-title">Coming soon</h2>
       <div className="connector-grid">{soon.filter(item => filter === 'all' || item.categories.includes(filter)).map(item => <div className="connector-soon" key={item.name}>
         <IconTile><BrandMark slug={item.slug ?? item.name.toLowerCase().replaceAll(' ', '')} mono={item.mono}/></IconTile>

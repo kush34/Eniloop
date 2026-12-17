@@ -109,3 +109,8 @@
   .ticket-labels, .ticket-date { margin-left: 28px; }
   .ticket-labels:empty { display: none; }
 }
+
+.platform-posthog { color:var(--text); }
+.ticket-date small { display:block; font-size:11px; color:var(--faint); }
+.ticket-context { display:grid; gap:8px; margin:0; color:var(--muted); }
+.ticket-more { display:flex; justify-content:center; padding:12px; border-top:1px solid var(--border); }
