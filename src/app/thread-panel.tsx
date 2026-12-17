@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { matchesThread, threadDescendants, threadGroup, threadHref, threadParentId, threadPreferenceKey, type ThreadSummary } from '../lib/threads';
+import { matchesThread, threadDescendants, threadGroup, threadHref, threadParentId, threadPreferenceKey, sidebarThreads, threadTreeGroup, type ThreadSummary } from '../lib/threads';
 import { CheckCircle2, CircleHelp, LoaderCircle } from 'lucide-react';
 import { Icon } from './sidebar';
 import { ThreadActions, useDispositions } from './thread-preferences';
@@ -36,13 +36,15 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
   });
   const byId = new Map(displayed.map(thread => [thread.id, thread]));
   const parentOf = (thread: ThreadSummary) => { const id = threadParentId(thread); return id && id !== thread.id ? byId.get(id) : undefined; };
-  const groupOf = (thread: ThreadSummary) => {
-    if (thread.group === 'snoozed') return thread.group;
-    const groups = [thread.group, ...displayed.filter(child => threadParentId(child) === thread.id).map(child => child.group)];
-    return groups.includes('attention') ? 'attention' : groups.includes('working') ? 'working' : thread.group;
-  };
+  const groupOf = (thread: ThreadSummary) => threadTreeGroup(displayed, thread);
   const activeThread = displayed.find(thread => thread.id === activeId);
-  const activeGroup = activeThread && groupOf(parentOf(activeThread) ?? activeThread);
+  const rootFor = (thread: ThreadSummary) => {
+    const seen = new Set([thread.id]);
+    let root = thread, parent = parentOf(root);
+    while (parent && !seen.has(parent.id)) { seen.add(parent.id); root = parent; parent = parentOf(root); }
+    return root;
+  };
+  const activeGroup = activeThread && groupOf(rootFor(activeThread));
   const [query, setQuery] = useState('');
   const [folds, setFolds] = useState<Record<Fold, boolean>>({ working: true, settled: activeGroup === 'settled', snoozed: activeGroup === 'snoozed' });
 
@@ -65,9 +67,8 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
 
   const searching = query.trim() !== '';
   const matches = displayed.filter(thread => matchesThread(thread, query));
-  const visible = new Set(matches.map(thread => thread.id));
-  if (searching) for (const thread of matches) { const parent = parentOf(thread); if (parent) visible.add(parent.id); }
-  const roots = displayed.filter(thread => !threadParentId(thread)).filter(thread => visible.has(thread.id));
+  // Search results are direct links to matching threads, including nested children.
+  const roots = sidebarThreads(displayed, query);
   const attention = roots.filter(thread => groupOf(thread) === 'attention');
   const card = (thread: ThreadSummary, child = false) => { const descendants = threadDescendants(displayed, thread.id); return <ThreadCard key={thread.id} thread={thread} repository={repository} active={thread.id === activeId || descendants.some(item => item.id === activeId)} scope={scope} naturallySettled={threads.find(item => item.id === thread.id)?.group === 'settled'} descendants={descendants} child={child}/>; };
   const tree = (thread: ThreadSummary) => card(thread);

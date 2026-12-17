@@ -17,7 +17,10 @@ export async function streamCompletion(chunks: AsyncIterable<ChatCompletionChunk
         if (item.function?.arguments) call.function.arguments += item.function.arguments;
         calls.set(item.index, call);
       }
-      if (choice.finish_reason) finished = true;
+      if (choice.finish_reason) {
+        if (choice.finish_reason !== 'stop' && choice.finish_reason !== 'tool_calls') throw new Error(`The model stream stopped before completion (${choice.finish_reason}).`);
+        finished = true;
+      }
     }
   }
   if (!finished) throw new Error('The model stream ended before completion.');
