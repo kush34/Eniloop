@@ -1,6 +1,7 @@
 import pg from 'pg';
-import { NextResponse, type NextRequest } from 'next/server';
+import { after, NextResponse, type NextRequest } from 'next/server';
 import { telemetryEvent, type TelemetryEvent } from '../../../lib/telemetry';
+import { forwardTelemetry, telemetryPostHogClient } from '../../../lib/posthog-telemetry';
 
 export const runtime = 'nodejs';
 
@@ -24,14 +25,23 @@ function allowed(key: string) {
 /** The log line keeps the event visible when the database is unavailable. */
 async function store(event: TelemetryEvent) {
   console.error(`[telemetry] ${event.kind} ${event.route ?? ''} ${event.message}`);
+  let saved: { id: string; created_at: Date } | undefined;
   try {
-    await pool?.query(
-      'INSERT INTO telemetry_events (kind, message, stack, route, source, user_agent, digest) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+    const result = await pool?.query<{ id: string; created_at: Date }>(
+      'INSERT INTO telemetry_events (kind, message, stack, route, source, user_agent, digest) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id::text, created_at',
       [event.kind, event.message, event.stack ?? null, event.route ?? null, event.source ?? null, event.userAgent ?? null, event.digest ?? null],
     );
+    saved = result?.rows[0];
   } catch (error) {
     console.error('Telemetry insert failed:', error instanceof Error ? error.message : 'unknown error');
   }
+  // Runs after the response so slow PostHog ingestion never delays the reporter.
+  after(async () => {
+    try {
+      const client = telemetryPostHogClient();
+      if (client) await forwardTelemetry({ ...event, id: saved?.id, createdAt: saved?.created_at }, client);
+    } catch { console.error('PostHog telemetry forwarding failed.'); }
+  });
 }
 
 export async function POST(request: NextRequest) {

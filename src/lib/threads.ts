@@ -30,6 +30,36 @@ export function threadDescendants(threads: ThreadSummary[], parentId: string): T
   return descendants;
 }
 
+/** Top-level threads include children whose parent is outside the loaded snapshot. */
+export function threadRoots(threads: ThreadSummary[]): ThreadSummary[] {
+  const ids = new Set(threads.map(thread => thread.id));
+  return threads.filter(thread => {
+    const parent = threadParentId(thread);
+    return !parent || parent === thread.id || !ids.has(parent);
+  });
+}
+
+/** Surface active descendants while respecting snoozed subtrees. */
+export function threadTreeGroup(threads: ThreadSummary[], root: ThreadSummary): ThreadGroup {
+  if (root.group === 'snoozed') return 'snoozed';
+  const seen = new Set([root.id]);
+  const pending = [root.id];
+  let working = root.group === 'working';
+  if (root.group === 'attention') return 'attention';
+  while (pending.length) {
+    const parent = pending.shift();
+    for (const child of threads) {
+      if (seen.has(child.id) || threadParentId(child) !== parent) continue;
+      seen.add(child.id);
+      if (child.group === 'snoozed') continue;
+      if (child.group === 'attention') return 'attention';
+      if (child.group === 'working') working = true;
+      pending.push(child.id);
+    }
+  }
+  return working ? 'working' : root.group;
+}
+
 export const isPullRequestUrl = (value: string) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(value);
 
 export function threadState(run: { status: string; events: { kind: string }[] }): ThreadState {
@@ -60,6 +90,11 @@ export function threadAge(created: Date, now: number) {
 
 export function matchesThread(thread: ThreadSummary, query: string) {
   return `${thread.title} ${thread.issue === null ? '' : `#${thread.issue}`} ${thread.chat ? 'chat' : `run #${thread.id}`} ${thread.label} ${thread.remote?.machineName ?? 'E2B'} ${thread.remote?.parentId ?? thread.parentRunId ?? ''}`.toLowerCase().includes(query.trim().toLowerCase());
+}
+
+/** Search shows matching threads directly, even when they are nested. */
+export function sidebarThreads(threads: ThreadSummary[], query: string): ThreadSummary[] {
+  return query.trim() ? threads.filter(thread => matchesThread(thread, query)) : threadRoots(threads);
 }
 
 export type ThreadDisposition = { settled?: boolean; until?: number; version?: string };

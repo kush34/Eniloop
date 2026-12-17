@@ -1,0 +1,24 @@
+export type PostHogIssue = { id: string; name: string; description: string; status: string; firstSeen?: string };
+export type PostHogConfig = { host: string; projectId: string; apiKey: string };
+
+/** Read one bounded page of issues. Do not follow remote pagination URLs with credentials. */
+export async function fetchPostHogIssues(config: PostHogConfig, fetcher: typeof fetch = fetch, offset = 0): Promise<{ issues: PostHogIssue[]; hasMore: boolean }> {
+  const host = new URL(config.host);
+  if (!['https://us.posthog.com', 'https://eu.posthog.com'].includes(host.origin) || host.username || host.password || host.pathname !== '/' || host.search || host.hash) throw new Error('PostHog host must be the US or EU cloud origin.');
+  if (!/^[1-9]\d*$/.test(config.projectId) || !config.apiKey.trim()) throw new Error('PostHog project ID and API key are required.');
+  const url = new URL(`/api/projects/${config.projectId}/error_tracking/issues/`, host);
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) throw new Error('Invalid PostHog offset.');
+  url.searchParams.set('limit', '50');
+  url.searchParams.set('offset', String(offset));
+  const response = await fetcher(url, { headers: { Authorization: `Bearer ${config.apiKey}` }, redirect: 'error', signal: AbortSignal.timeout(15000) });
+  if (!response.ok) throw new Error(`PostHog issues request failed (${response.status}).`);
+  const data: unknown = await response.json();
+  if (!data || typeof data !== 'object' || !('results' in data) || !Array.isArray(data.results)) throw new Error('Unexpected PostHog issues response.');
+  const issues = data.results.map((value: unknown) => {
+    if (!value || typeof value !== 'object') throw new Error('Unexpected PostHog issue.');
+    const issue = value as Record<string, unknown>;
+    if (typeof issue.id !== 'string' || !issue.id || (issue.name != null && typeof issue.name !== 'string') || typeof issue.status !== 'string' || (issue.description != null && typeof issue.description !== 'string')) throw new Error('Unexpected PostHog issue.');
+    return { id: issue.id, name: typeof issue.name === 'string' ? issue.name.slice(0, 1000) : '(Untitled error)', description: typeof issue.description === 'string' ? issue.description.slice(0, 8000) : '', status: issue.status, ...(typeof issue.first_seen === 'string' && { firstSeen: issue.first_seen }) };
+  });
+  return { issues, hasMore: 'next' in data && typeof data.next === 'string' && data.next.length > 0 };
+}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { isPullRequestUrl, liveSeconds, matchesThread, threadAge, threadDescendants, threadGroup, threadParentId, threadState, type ThreadSummary } from './threads.ts';
+import { isPullRequestUrl, liveSeconds, matchesThread, threadAge, threadDescendants, threadGroup, threadParentId, threadRoots, threadTreeGroup, sidebarThreads, threadState, type ThreadSummary } from './threads.ts';
 
 test('finds descendants across web and CLI threads without following cycles', () => {
   const base: ThreadSummary = { id: '42', title: 'Parent', issue: null, age: 'now', label: 'Done', tone: 'muted', group: 'attention', parentRunId: '43' };
@@ -60,4 +60,19 @@ test('settled threads return to attention when new activity arrives', () => {
   assert.equal(threadGroup({ group: 'working', version: 'reply-2' }, { settled: true, version: 'reply-2' }, 100), 'working');
   assert.equal(threadGroup(completed, { until: 200, version: 'reply-1' }, 100), 'snoozed');
   assert.equal(threadGroup(completed, { until: 200, version: 'reply-1' }, 201), 'attention');
+});
+
+
+test('shows orphaned threads and promotes active descendants without breaking snooze', () => {
+  const base: ThreadSummary = { id: 'root', title: 'Parent', issue: null, age: 'now', label: 'Done', tone: 'muted', group: 'settled' };
+  const child: ThreadSummary = { ...base, id: 'child', parentRunId: 'root' };
+  const grandchild: ThreadSummary = { ...base, id: 'grandchild', parentRunId: 'child', title: 'Need input', group: 'attention' };
+  const orphan: ThreadSummary = { ...base, id: 'orphan', parentRunId: 'missing' };
+  const threads = [base, child, grandchild, orphan];
+  assert.deepEqual(threadRoots(threads).map(thread => thread.id), ['root', 'orphan']);
+  assert.equal(threadTreeGroup(threads, base), 'attention');
+  assert.equal(threadTreeGroup([base, { ...child, group: 'snoozed' }, grandchild], base), 'settled');
+  assert.equal(threadTreeGroup([base, child, { ...grandchild, group: 'working' }], base), 'working');
+  assert.deepEqual(sidebarThreads(threads, 'need input').map(thread => thread.id), ['grandchild']);
+  assert.deepEqual(sidebarThreads(threads, '').map(thread => thread.id), ['root', 'orphan']);
 });

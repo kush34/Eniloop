@@ -20,3 +20,10 @@ test('rejects incomplete or failed streams', async () => {
   await assert.rejects(streamCompletion(source([chunk({ content: 'partial' })]), () => {}), /before completion/);
   await assert.rejects(streamCompletion(source([{ error: { message: 'Failed' }, choices: [] } as unknown as ChatCompletionChunk]), () => {}), /Failed/);
 });
+
+test('rejects truncated and filtered output before it can be used as a final answer or tool call', async () => {
+  for (const reason of ['length', 'content_filter']) {
+    await assert.rejects(streamCompletion(source([chunk({ content: 'partial answer' }, reason)]), () => {}), /stopped before completion/);
+    await assert.rejects(streamCompletion(source([chunk({ tool_calls: [{ index: 0, id: 'call', function: { name: 'shell', arguments: '{"command":"pwd"}' } }] }, reason)]), () => {}), /stopped before completion/);
+  }
+});
