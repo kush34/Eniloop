@@ -19,7 +19,7 @@ Eniloop helps you turn a GitHub issue or task into a code change. Give its codin
 ## What you can do
 
 - **Run a coding agent:** Start from an issue or describe a task. The agent inspects the repository, plans its work, and makes changes in an E2B sandbox.
-- **Build workflows:** In Loops, combine agent steps with checks, approvals, and pull request steps. You can also describe a workflow and have the assistant draft it.
+- **Build workflows:** In Loops, combine agent steps with checks, approvals, and pull request steps. You can also describe a workflow and have the assistant draft it. Start from a PostHog error to classify it, create a GitHub issue for simple crashes, and let the agent fix it.
 - **Follow and review work:** Watch the execution timeline, inspect the resulting diff, and review a pull request when one is created.
 - **Ask questions:** Chat with a model or ask about a run from its thread.
 

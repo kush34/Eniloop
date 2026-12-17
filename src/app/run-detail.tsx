@@ -18,7 +18,7 @@ type Step = { key: string; kind: string; title: string; tone: 'ok' | 'error' | '
 const titles: Record<string, string> = {
   progress: 'Inspected repository', plan: 'Wrote implementation plan', agent: 'Ran coding agent', diff: 'Produced diff', pull_request: 'Opened pull request',
   check: 'Ran verification', replay: 'Replay verdict', rules: 'Applied approved rules', approval: 'Approval requested', approved: 'Approved', rejected: 'Rejected',
-  step: 'Workflow step', error: 'Error', stopped: 'Stopped', steer: 'Instruction added',
+  step: 'Workflow step', classify: 'Classified PostHog error', 'github-issue': 'Created GitHub issue', error: 'Error', stopped: 'Stopped', steer: 'Instruction added',
   sandbox: 'Sandbox setup', agent_progress: 'Coding agent activity', agent_diagnostic: 'Agent diagnostic', agent_trace: 'Agent debug record', publish: 'Publishing changes',
 };
 const progressKinds = new Set(['progress', 'sandbox', 'agent_progress', 'publish']);

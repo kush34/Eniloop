@@ -5,6 +5,7 @@ export const softwareTemplates = [
   { id: 'bug-fix', name: 'Bug fix with regression test', description: 'Fix a reported bug and add a focused test before opening a PR.', instruction: 'Reproduce the reported bug, implement a minimal fix, and add a focused regression test.' },
   { id: 'feature-review', name: 'Feature with human review', description: 'Review an implementation plan before the agent makes changes.', instruction: 'Implement the approved plan and meet the issue acceptance criteria.', review: true },
   { id: 'documentation', name: 'Documentation update', description: 'Update documentation and verify the change before review.', instruction: 'Update the relevant documentation to address the issue. Keep examples accurate and consistent with the repository.' },
+  { id: 'posthog-crash', name: 'PostHog crash to fix', description: 'Classify a PostHog error, create a GitHub issue for simple crashes, fix it, and open a draft PR. Pick a PR label to allow auto-merge.', instruction: 'Investigate and fix the PostHog error in the repository. Add or update a focused test that verifies the fix.' },
 ] as const;
 
 export const businessTemplates = [
@@ -18,6 +19,29 @@ export const businessTemplates = [
 export function createWorkflowTemplate(id: string): Workflow | undefined {
   const template = softwareTemplates.find(item => item.id === id);
   if (!template) return;
+  if (template.id === 'posthog-crash') {
+    return {
+      name: template.name, description: template.description, retries: 2, minutes: 30,
+      nodes: [
+        { id: 'error', type: 'trigger', name: 'PostHog error', config: 'posthog:issue', x: 44, y: 88 },
+        { id: 'classify', type: 'classify', name: 'Classify error', config: 'max_complexity=2\nauto_merge=true', x: 274, y: 88 },
+        { id: 'create-issue', type: 'github-issue', name: 'Create GitHub issue', config: '', x: 504, y: 88 },
+        { id: 'implement', type: 'agent', name: 'Implement', config: template.instruction, x: 734, y: 88 },
+        { id: 'verify', type: 'check', name: 'Run checks', config: 'npm test', x: 964, y: 88 },
+        { id: 'draft-pr', type: 'pr', name: 'Open draft PR', config: '', x: 1194, y: 32 },
+        { id: 'review', type: 'approval', name: 'Review classification or checks', config: 'Add the missing context or inspect failed checks, then decide whether to continue.', x: 734, y: 200 },
+      ],
+      edges: [
+        { from: 'error', to: 'classify', port: 'next' },
+        { from: 'classify', to: 'create-issue', port: 'pass' },
+        { from: 'classify', to: 'review', port: 'fail' },
+        { from: 'create-issue', to: 'implement', port: 'next' },
+        { from: 'implement', to: 'verify', port: 'next' },
+        { from: 'verify', to: 'draft-pr', port: 'pass' },
+        { from: 'verify', to: 'review', port: 'fail' },
+      ],
+    };
+  }
   const review = 'review' in template && template.review;
   const workflow: Workflow = {
     name: template.name, description: template.description, retries: 2, minutes: 30,

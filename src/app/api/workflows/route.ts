@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { validateWorkflow, type Workflow } from '../../../worker/workflows/workflows.ts';
+import { parseIssueLabels, validateWorkflow, type Workflow } from '../../../worker/workflows/workflows.ts';
 import { canReviewRepository, config, equal, getSession, repositoryLabels, verifyRepository } from '../../../lib/github';
 import { getConnection } from '../../../lib/connections';
 import { saveWorkflow, workflowId } from '../../../lib/workflows';
@@ -17,19 +17,23 @@ export async function POST(request: NextRequest) {
     if (errors.length) return new NextResponse(errors.join(' '), { status: 400 });
     const { name, description, retries, minutes, nodes, edges } = payload.definition as Workflow;
     const autoMerge = nodes.filter(node => node.type === 'pr' && node.config);
+    const issueNodes = nodes.filter(node => node.type === 'github-issue' && parseIssueLabels(node.config).length);
+    const configuredTrigger = nodes.some(node => node.type === 'trigger' && node.config);
     let triggerRepository: Awaited<ReturnType<typeof getConnection>>;
-    if (autoMerge.length || nodes.some(node => node.type === 'trigger' && node.config)) {
+    if (autoMerge.length || configuredTrigger || issueNodes.length) {
       const selected = await getConnection(session.userId);
       const repo = selected && await verifyRepository(selected, session.token);
-      if (!repo || !await canReviewRepository(repo, session.token)) return new NextResponse('Only a repository maintainer can configure automatic triggers or auto-merge.', { status: 403 });
+      if (!repo || (autoMerge.length || configuredTrigger || issueNodes.length) && !await canReviewRepository(repo, session.token)) return new NextResponse('Only a repository maintainer can configure automatic triggers, GitHub issue creation, or auto-merge.', { status: 403 });
       triggerRepository = repo;
-      if (autoMerge.length) {
+      if (autoMerge.length || issueNodes.length) {
         if (repo.id !== payload.repository || repo.installation !== payload.installation) {
-          return new NextResponse('The connected repository changed. Reload the workflow and select a label again.', { status: 409 });
+          return new NextResponse('The connected repository changed. Reload the workflow and select labels again.', { status: 409 });
         }
         const labels = await repositoryLabels(repo, session.token);
-        const invalid = autoMerge.find(node => !labels.includes(node.config.slice(11)));
-        if (invalid) return new NextResponse(`Choose an existing GitHub label for “${invalid.name}” or disable auto-merge.`, { status: 400 });
+        const invalidMerge = autoMerge.find(node => !labels.includes(node.config.slice(11)));
+        if (invalidMerge) return new NextResponse(`Choose an existing GitHub label for “${invalidMerge.name}” or disable auto-merge.`, { status: 400 });
+        const invalidIssue = issueNodes.find(node => parseIssueLabels(node.config).some(label => !labels.includes(label)));
+        if (invalidIssue) return new NextResponse(`Choose existing GitHub labels for “${invalidIssue.name}”.`, { status: 400 });
       }
     }
     if (payload.previous && (typeof payload.previous.id !== 'string' || !workflowId.test(payload.previous.id) ||

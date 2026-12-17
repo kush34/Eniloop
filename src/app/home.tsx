@@ -34,7 +34,7 @@ const startErrors: Record<string, string> = {
   config: 'Runs are not configured on this server. Set SIE_BASE_URL and SIE_CODE_MODEL, then restart the app.',
   failed: 'Unable to queue the run. Check repository access and try again.',
 };
-const eventLabels: Record<string, string> = { progress: 'Progress', plan: 'Plan', step: 'Workflow step', handoff: 'Step inputs', check: 'Verification', replay: 'Replay verdict', rules: 'Approved rules applied', approval: 'Approval requested', approved: 'Approved', rejected: 'Rejected', agent: 'Agent', agent_diagnostic: 'Sandbox command failed', diff: 'Changes', pull_request: 'Pull request', error: 'Error', stopped: 'Stopped' };
+const eventLabels: Record<string, string> = { progress: 'Progress', plan: 'Plan', step: 'Workflow step', classify: 'Classified PostHog error', 'github-issue': 'Created GitHub issue', handoff: 'Step inputs', check: 'Verification', replay: 'Replay verdict', rules: 'Approved rules applied', approval: 'Approval requested', approved: 'Approved', rejected: 'Rejected', agent: 'Agent', agent_diagnostic: 'Sandbox command failed', diff: 'Changes', pull_request: 'Pull request', error: 'Error', stopped: 'Stopped' };
 function NewThreadIcon() {
   return <NewThreadLink className="thread-header-new" aria-label="New thread" title="New thread"><SquarePen size={18} aria-hidden="true"/></NewThreadLink>;
 }

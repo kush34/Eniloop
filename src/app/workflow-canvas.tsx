@@ -13,7 +13,7 @@ import type { NodeState } from '../lib/workflow-progress';
 
 export const nodeWidth = 184, nodeHeight = 96;
 export const stepIcons: Record<StepType, string> = {
-  trigger: 'Tickets', agent: 'Executions', check: 'Verification', replay: 'Loops', approval: 'Rules', pr: 'Connectors'
+  trigger: 'Tickets', classify: 'Loops', 'github-issue': 'Tickets', agent: 'Executions', check: 'Verification', replay: 'Loops', approval: 'Rules', pr: 'Connectors'
 };
 type StepNode = Node<Step & { executionState?: NodeState }, 'step'>;
 export type StepEdge = Workflow['edges'][number];

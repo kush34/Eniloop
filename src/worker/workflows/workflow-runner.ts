@@ -1,4 +1,4 @@
-import { parseReplay, validateWorkflow, type Port, type ReplayResult, type Step, type StepOutput, type StepResult, type Workflow } from './workflows.ts';
+import { parseReplay, validateWorkflow, type ClassifyResult, type Port, type ReplayResult, type Step, type StepOutput, type StepResult, type Workflow } from './workflows.ts';
 
 const contextLimit = 3;
 
@@ -12,17 +12,20 @@ export type Checkpoint = {
   verified?: boolean;
   failed?: boolean;
   patch?: string;
+  classification?: ClassifyResult;
 };
 export type ReplayOutcome = { passed: boolean; buggy: ReplayResult; fixed: ReplayResult };
 export interface WorkflowActions {
   assertActive(): Promise<void>;
   event(kind: string, message: string): Promise<void>;
   beginStep?(step: Step): Promise<string>;
+  classify(step: Step, upstream: StepOutput[]): Promise<ClassifyResult>;
+  createIssue(step: Step, upstream: StepOutput[], classification?: ClassifyResult): Promise<{ number: number; url: string }>;
   agent(step: Step, upstream: StepOutput[]): Promise<string>;
   check(step: Step): Promise<{ exitCode: number; output: string; unchanged?: boolean }>;
   replay(step: Step): Promise<ReplayOutcome>;
   pause(step: Step, checkpoint: Checkpoint): Promise<void>;
-  publish(step: Step, verified: boolean): Promise<boolean | void>;
+  publish(step: Step, verified: boolean, classification?: ClassifyResult): Promise<boolean | void>;
 }
 export type RunAt = (sha: string, command: string) => Promise<{ exitCode: number; output: string }>;
 
@@ -47,6 +50,7 @@ export async function executeWorkflow(workflow: Workflow, checkpoint: Checkpoint
   let workspaceFailed = checkpoint?.workspaceFailed ?? (previousCheck ? !previousCheck.passed : checkpoint?.failed === true && previousReplay?.passed !== false);
   let replayFailed = checkpoint?.replayFailed ?? (previousReplay?.passed === false);
   let verified = checkpoint?.verified === true;
+  let classification = checkpoint?.classification;
 
   while (id) {
     await actions.assertActive();
@@ -56,7 +60,15 @@ export async function executeWorkflow(workflow: Workflow, checkpoint: Checkpoint
     let result: StepResult | undefined;
     const instruction = actions.beginStep ? await actions.beginStep(step) : (await actions.event('step_id', step.id), '');
     await actions.event('step', step.name);
-    if (step.type === 'agent') {
+    if (step.type === 'classify') {
+      const outcome = await actions.classify(step, outputs);
+      classification = outcome;
+      result = { type: 'classify', ...outcome };
+      port = outcome.pass ? 'pass' : 'fail';
+    } else if (step.type === 'github-issue') {
+      const created = await actions.createIssue(step, outputs, classification);
+      result = { type: 'github-issue', ...created };
+    } else if (step.type === 'agent') {
       verified = false;
       const summary = await actions.agent(instruction ? { ...step, config: `${step.config}\n\nPS: ${instruction}` } : step, outputs);
       result = { type: 'agent', summary: outputExcerpt(summary, 800) };
@@ -72,14 +84,14 @@ export async function executeWorkflow(workflow: Workflow, checkpoint: Checkpoint
       result = { type: 'replay', passed, buggy, fixed };
       port = replayFailed ? 'fail' : 'pass';
     } else if (step.type === 'approval') {
-      await actions.pause(step, { approval: step.id, next: edges.get(`${id}:next`) ?? null, workspaceFailed, replayFailed, outputs, ...(verified ? { verified: true } : {}) });
+      await actions.pause(step, { approval: step.id, next: edges.get(`${id}:next`) ?? null, workspaceFailed, replayFailed, outputs, ...(verified ? { verified: true } : {}), ...(classification ? { classification } : {}) });
       return 'paused';
     } else if (step.type === 'pr') {
       if (workspaceFailed || replayFailed) {
         await actions.event('error', 'The draft pull request was blocked because verification failed.');
         return 'failed';
       }
-      if (await actions.publish(step, verified) === false) return 'failed';
+      if (await actions.publish(step, verified, classification) === false) return 'failed';
     }
     if (result) outputs = [...outputs, { stepId: step.id, stepName: step.name, ...result }].slice(-contextLimit);
     id = edges.get(`${id}:${port}`);

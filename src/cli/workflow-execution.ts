@@ -73,6 +73,8 @@ export async function runLocalWorkflow(options: LocalWorkflowOptions): Promise<L
   let checkpoint: Checkpoint | undefined;
   const status = await executeWorkflow(options.workflow, options.checkpoint ?? null, {
     assertActive, event,
+    classify: async () => { throw new Error('PostHog error classification runs in the hosted worker, not the CLI.'); },
+    createIssue: async () => { throw new Error('Creating GitHub issues runs in the hosted worker, not the CLI.'); },
     agent: (step, upstream) => options.agent(step, upstream, context),
     async check(step) {
       const before = await tree();

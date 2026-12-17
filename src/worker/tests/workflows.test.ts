@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isWorkflow, validateWorkflow, type Step, type StepType, type Workflow } from '../workflows/workflows.ts';
+import { isWorkflow, validateWorkflow, type ClassifyResult, type Step, type StepType, type Workflow } from '../workflows/workflows.ts';
 import { executeWorkflow, replayRegression, type Checkpoint, type RunAt, type WorkflowActions } from '../workflows/workflow-runner.ts';
 import { workflowLogger } from '../workflows/run-workflow.ts';
 
@@ -9,6 +9,8 @@ const step = (id: string, type: StepType, config = ''): Step => ({ id, type, nam
 const actions = (overrides: Partial<WorkflowActions> = {}): WorkflowActions => ({
   assertActive: async () => {},
   event: async () => {},
+  classify: async () => assert.fail('Unexpected classify step'),
+  createIssue: async () => assert.fail('Unexpected create issue step'),
   agent: async () => assert.fail('Unexpected agent step'),
   check: async () => assert.fail('Unexpected check step'),
   replay: async () => assert.fail('Unexpected replay step'),
@@ -79,6 +81,75 @@ test('accepts node positions beyond the original canvas bounds', () => {
 test('auto-merge accepts punctuation in a GitHub issue label', () => {
   const nodes = workflow.nodes.map(node => node.type === 'pr' ? { ...node, config: 'auto-merge:type: bug' } : node);
   assert.deepEqual(validateWorkflow({ ...workflow, nodes }), []);
+});
+
+test('validates PostHog classification policy and GitHub issue labels', () => {
+  const graph: Workflow = {
+    name: 'Triage a crash', description: '', retries: 1, minutes: 10,
+    nodes: [
+      step('error', 'trigger', 'posthog:issue:1:2'), step('classify', 'classify', 'max_complexity=2\nauto_merge=true'),
+      step('issue', 'github-issue', 'bug, posthog'), step('review', 'approval', 'Review the error.')
+    ],
+    edges: [
+      { from: 'error', to: 'classify', port: 'next' }, { from: 'classify', to: 'issue', port: 'pass' },
+      { from: 'issue', to: 'review', port: 'next' }
+    ]
+  };
+  assert.deepEqual(validateWorkflow(graph), []);
+  const invalidPolicy = graph.nodes.map(node => node.id === 'classify' ? { ...node, config: 'max_complexity=6' } : node);
+  assert.ok(validateWorkflow({ ...graph, nodes: invalidPolicy }).some(error => error.includes('max_complexity')));
+  const invalidLabel = graph.nodes.map(node => node.id === 'issue' ? { ...node, config: 'x'.repeat(81) } : node);
+  assert.ok(validateWorkflow({ ...graph, nodes: invalidLabel }).some(error => error.includes('label')));
+  const githubTrigger = graph.nodes.map(node => node.id === 'error' ? { ...node, config: 'github:opened' } : node);
+  assert.ok(validateWorkflow({ ...graph, nodes: githubTrigger }).some(error => error.includes('PostHog error trigger')));
+});
+
+test('classifier pass creates an issue and shares its decision with publish', async () => {
+  const outcome = { verdict: 'suitable' as const, reason: 'Small fix', missing: [], complexity: 2, humanInput: 'none' as const, pass: true, autoMerge: true };
+  const graph: Workflow = {
+    name: 'Fix a crash', description: '', retries: 1, minutes: 10,
+    nodes: [
+      step('error', 'trigger', 'posthog:issue'), step('classify', 'classify', 'max_complexity=2\nauto_merge=true'),
+      step('issue', 'github-issue', 'bug'), step('draft', 'pr', 'auto-merge:bug')
+    ],
+    edges: [
+      { from: 'error', to: 'classify', port: 'next' }, { from: 'classify', to: 'issue', port: 'pass' },
+      { from: 'issue', to: 'draft', port: 'next' }
+    ]
+  };
+  let published: ClassifyResult | undefined;
+  assert.equal(await executeWorkflow(graph, null, actions({
+    classify: async () => outcome,
+    createIssue: async (node, upstream, classification) => {
+      assert.equal(node.config, 'bug');
+      assert.equal(classification?.autoMerge, true);
+      assert.equal(upstream.length, 1);
+      assert.equal(upstream[0]?.type, 'classify');
+      return { number: 12, url: 'https://github.com/o/r/issues/12' };
+    },
+    publish: async (_, verified, classification) => { published = classification; }
+  })), 'completed');
+  assert.deepEqual(published, outcome);
+});
+
+test('classifier failure pauses for review without creating an issue', async () => {
+  const outcome = { verdict: 'needs_context' as const, reason: 'Missing reproduction', missing: ['reproduction'], complexity: 2, humanInput: 'required' as const, pass: false, autoMerge: false };
+  const graph: Workflow = {
+    name: 'Triage a crash', description: '', retries: 0, minutes: 10,
+    nodes: [step('error', 'trigger', 'posthog:issue'), step('classify', 'classify', ''), step('review', 'approval', 'Review the missing context.')],
+    edges: [{ from: 'error', to: 'classify', port: 'next' }, { from: 'classify', to: 'review', port: 'fail' }]
+  };
+  let paused: Checkpoint | undefined;
+  const run = actions({
+    classify: async () => outcome,
+    createIssue: async () => assert.fail('Unsuitable errors must not create an issue'),
+    pause: async (_, checkpoint) => { paused = structuredClone(checkpoint); },
+    publish: async () => assert.fail('Unsuitable errors must not publish')
+  });
+  assert.equal(await executeWorkflow(graph, null, run), 'paused');
+  assert.deepEqual(paused?.classification, outcome);
+  assert.equal(paused?.next, null);
+  assert.equal(await executeWorkflow(graph, paused, run), 'completed');
 });
 
 test('a failed check pauses for review and resuming cannot publish it', async () => {
