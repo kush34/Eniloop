@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
 import pg from 'pg';
 
-// Run against a disposable database containing migrate-remote-control.sql.
+// Run against a disposable database containing schema.sql.
 test('remote relay isolates owners and acknowledges commands', async t => {
   const originalFetch = globalThis.fetch;
   process.env.GITHUB_CLIENT_ID = 'test-client';
@@ -11,28 +12,62 @@ test('remote relay isolates owners and acknowledges commands', async t => {
   process.env.GITHUB_APP_SLUG = 'test-app';
   process.env.BASE_URL = 'http://localhost:3000';
   process.env.CREDENTIAL_ENCRYPTION_KEY = 'a'.repeat(64);
-  globalThis.fetch = async (_url, init) => {
+  globalThis.fetch = async (url, init) => {
+    if (String(url) === 'https://github.com/login/oauth/access_token') {
+      const { device_code } = JSON.parse(String(init?.body));
+      return Response.json({ access_token: device_code });
+    }
+    if (String(url) === 'https://api.github.com/user') {
+      const other = new Headers(init?.headers).get('authorization') === 'Bearer other';
+      return Response.json({ id: other ? 2 : 1, login: other ? 'other' : 'owner' });
+    }
     const data = JSON.parse(String(init?.body)) as { access_token: string };
     return data.access_token === 'invalid' ? new Response('', { status: 401 }) : Response.json({ user: { id: data.access_token === 'other' ? 2 : 1 } });
   };
   t.after(() => { globalThis.fetch = originalFetch; });
   const { GET, POST } = await import('./route.ts');
+  const cliRoute = await import('../cli/route.ts');
   const { putSession, deleteSession } = await import('../../../lib/github.ts');
   await putSession('test-cookie', { expires: Date.now() + 600000, token: 'test', userId: '1', csrf: 'csrf-test' });
-  t.after(() => deleteSession('test-cookie'));
-  const get = (token: string) => GET(new NextRequest('http://localhost:3000/api/remote', { headers: { Authorization: `Bearer ${token}` } }));
-  const post = (body: object, token?: string) => POST(new NextRequest('http://localhost:3000/api/remote', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }));
+  await putSession('other-cookie', { expires: Date.now() + 600000, token: 'test', userId: '2', csrf: 'csrf-test' });
+  t.after(async () => { await deleteSession('test-cookie'); await deleteSession('other-cookie'); });
+  const signIn = async (token: string, deviceId: string) => {
+    const response = await cliRoute.POST(new NextRequest('http://localhost:3000/api/cli', {
+      method: 'POST', body: JSON.stringify({ deviceId, deviceCode: token, name: 'Physical machine' }),
+    }));
+    assert.equal(response.status, 200);
+    const { cliSession } = await response.json();
+    assert.match(cliSession, /^[0-9a-f]{64}$/);
+    return cliSession as string;
+  };
+  const deviceId = crypto.randomUUID(), peerDevice = crypto.randomUUID(), otherDevice = crypto.randomUUID();
+  const presenceDb = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  t.after(async () => {
+    const ids = [deviceId, peerDevice, otherDevice];
+    try {
+      await presenceDb.query('DELETE FROM remote_machines WHERE device_id=ANY($1)', [ids]);
+      await presenceDb.query('DELETE FROM machine_presence WHERE id=ANY($1)', [ids]);
+      await presenceDb.query('DELETE FROM cli_sessions WHERE device_id=ANY($1)', [ids]);
+    } finally { await presenceDb.end(); }
+  });
+  const ownerSession = await signIn('owner', deviceId);
+  const peerSession = await signIn('owner', peerDevice);
+  const otherSession = await signIn('other', otherDevice);
+  const cliHeaders = (token: string, session = token === 'other' ? otherSession : ownerSession) => ({ Authorization: `Bearer ${token}`, 'X-Eniloop-Cli-Session': session });
+  const get = (token: string, session?: string) => GET(new NextRequest('http://localhost:3000/api/remote', { headers: cliHeaders(token, session) }));
+  const post = (body: object, token?: string, session?: string) => POST(new NextRequest('http://localhost:3000/api/remote', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? cliHeaders(token, session) : {}) }, body: JSON.stringify(body) }));
   assert.equal((await get('invalid')).status, 401);
-  const deviceId = crypto.randomUUID();
+  assert.equal((await get('other', ownerSession)).status, 401);
+  assert.equal((await GET(new NextRequest('http://localhost:3000/api/remote', { headers: { Authorization: 'Bearer owner' } }))).status, 401);
   assert.equal((await post({ action: 'heartbeat', id: deviceId, name: 'Physical machine' }, 'owner')).status, 200);
-  assert.equal((await (await get('other')).json()).devices.length, 0);
+  assert.deepEqual((await (await get('other')).json()).devices.map((device: { id: string }) => device.id), [otherDevice]);
   const device = (await (await get('owner')).json()).devices.find((item: { id: string }) => item.id === deviceId);
   assert.equal(device.online, true);
   assert.equal(device.shelved, false);
   const registered = await (await post({ action: 'register', name: 'test machine', deviceId }, 'owner')).json() as { id: string; secret: string };
   const { id, secret } = registered;
-  const peer = await (await post({ action: 'register', name: 'second machine' }, 'owner')).json() as { id: string; secret: string };
-  const outsider = await (await post({ action: 'register', name: 'other account' }, 'other')).json() as { id: string; secret: string };
+  const peer = await (await post({ action: 'register', name: 'second machine', deviceId: peerDevice }, 'owner', peerSession)).json() as { id: string; secret: string };
+  const outsider = await (await post({ action: 'register', name: 'other account', deviceId: otherDevice }, 'other')).json() as { id: string; secret: string };
   await post({ action: 'poll', id: peer.id, secret: peer.secret, snapshot: { sessions: [{ id: 'abcdef34', title: 'Peer session' }] } });
   assert.match(secret, /^[a-f0-9]{64}$/);
   const poll = (extra = {}) => post({ action: 'poll', id, secret, snapshot: { sessions: [{ id: 'abcdef12' }] }, ...extra });
@@ -100,19 +135,55 @@ test('remote relay isolates owners and acknowledges commands', async t => {
   const offline = (await (await get('owner')).json()).machines.find((item: { id: string }) => item.id === id);
   assert.equal(offline.online, false);
   assert.equal(offline.shelved, false);
-  const presenceDb = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-  try {
-    await presenceDb.query("UPDATE machine_presence SET seen_at=now()-interval '31 days' WHERE id=$1", [deviceId]);
-    assert.equal((await (await get('owner')).json()).devices.find((item: { id: string }) => item.id === deviceId).shelved, true);
-    await presenceDb.query("UPDATE remote_machines SET seen_at=now()-interval '31 days' WHERE id=$1", [id]);
-    const shelved = (await (await get('owner')).json()).machines.find((item: { id: string }) => item.id === id);
-    assert.equal(shelved.shelved, true);
-    assert.equal((await poll()).status, 200);
-    const reconnected = (await (await get('owner')).json()).machines.find((item: { id: string }) => item.id === id);
-    assert.equal(reconnected.online, true);
-    assert.equal(reconnected.shelved, false);
-    assert.equal((await (await get('owner')).json()).devices.find((item: { id: string }) => item.id === deviceId).online, true);
-  } finally { await presenceDb.end(); }
+  await presenceDb.query("UPDATE machine_presence SET seen_at=now()-interval '31 days' WHERE id=$1", [deviceId]);
+  assert.equal((await (await get('owner')).json()).devices.find((item: { id: string }) => item.id === deviceId).shelved, true);
+  await presenceDb.query("UPDATE remote_machines SET seen_at=now()-interval '31 days' WHERE id=$1", [id]);
+  const shelved = (await (await get('owner')).json()).machines.find((item: { id: string }) => item.id === id);
+  assert.equal(shelved.shelved, true);
+  assert.equal((await poll()).status, 200);
+  const reconnected = (await (await get('owner')).json()).machines.find((item: { id: string }) => item.id === id);
+  assert.equal(reconnected.online, true);
+  assert.equal(reconnected.shelved, false);
+  assert.equal((await (await get('owner')).json()).devices.find((item: { id: string }) => item.id === deviceId).online, true);
+  const registerAgain = { action: 'register', name: 'Physical machine', deviceId };
+  assert.equal((await post(registerAgain, 'owner', peerSession)).status, 401);
+  const second = await (await post(registerAgain, 'owner')).json() as { id: string; secret: string };
+  const revokeBody = { action: 'revoke', id: deviceId, legacy: false, csrf: 'csrf-test' };
+  const manageMachine = (action: 'revoke' | 'remove', cookie: string, origin = 'http://localhost:3000') => POST(new NextRequest('http://localhost:3000/api/remote', {
+    method: 'POST', headers: { cookie: `eniloo=${cookie}`, origin }, body: JSON.stringify({ ...revokeBody, action }),
+  }));
+  assert.equal((await post(revokeBody, 'owner')).status, 401);
+  assert.equal((await manageMachine('revoke', 'test-cookie', 'https://attacker.invalid')).status, 401);
+  assert.equal((await manageMachine('revoke', 'other-cookie')).status, 200);
+  assert.equal((await get('owner')).status, 200);
+  const status = (token: string, session: string) => cliRoute.GET(new NextRequest('http://localhost:3000/api/cli', { headers: cliHeaders(token, session) }));
+  assert.equal((await status('refreshed-token', ownerSession)).status, 200);
+  assert.equal((await manageMachine('revoke', 'test-cookie')).status, 200);
+  assert.equal((await status('refreshed-token', ownerSession)).status, 401);
+  assert.equal((await get('refreshed-token', ownerSession)).status, 401);
+  assert.equal((await post(registerAgain, 'owner')).status, 401);
+  assert.equal((await post({ action: 'heartbeat', id: deviceId, name: 'Physical machine' }, 'owner')).status, 401);
+  assert.equal((await poll()).status, 404);
+  assert.equal((await post({ action: 'poll', ...second, snapshot: {} })).status, 404);
+  const remaining = await (await get('owner', peerSession)).json();
+  assert.deepEqual(remaining.devices.map((device: { id: string }) => device.id), [peerDevice]);
+  assert.deepEqual(remaining.machines.map((machine: { id: string }) => machine.id), [peer.id]);
+  const signedInAgain = await signIn('owner', deviceId);
+  assert.equal((await get('owner')).status, 401);
+  assert.equal((await post(registerAgain, 'owner', signedInAgain)).status, 200);
+  assert.equal((await manageMachine('remove', 'test-cookie')).status, 409);
+  await presenceDb.query("UPDATE remote_machines SET seen_at=now()-interval '2 minutes' WHERE device_id=$1", [deviceId]);
+  assert.equal((await manageMachine('remove', 'test-cookie')).status, 409);
+  await presenceDb.query("UPDATE machine_presence SET seen_at=now()-interval '2 minutes' WHERE id=$1", [deviceId]);
+  assert.equal((await manageMachine('remove', 'other-cookie')).status, 200);
+  assert.equal((await (await get('owner', signedInAgain)).json()).devices.some((device: { id: string }) => device.id === deviceId), true);
+  assert.equal((await manageMachine('remove', 'test-cookie')).status, 200);
+  const afterRemoval = await (await get('owner', signedInAgain)).json();
+  assert.deepEqual(afterRemoval.devices.map((device: { id: string }) => device.id), [peerDevice]);
+  assert.deepEqual(afterRemoval.machines.map((machine: { id: string }) => machine.id), [peer.id]);
+  assert.equal((await status('owner', signedInAgain)).status, 200);
+  assert.equal((await post({ action: 'heartbeat', id: deviceId, name: 'Physical machine' }, 'owner', signedInAgain)).status, 200);
+  assert.equal((await (await get('owner', signedInAgain)).json()).devices.some((device: { id: string }) => device.id === deviceId), true);
   await post({ action: 'disconnect', id: peer.id, secret: peer.secret });
   await post({ action: 'disconnect', id: outsider.id, secret: outsider.secret });
 });
@@ -127,12 +198,22 @@ test('workflow operations are handed only to an opted-in machine and results are
   globalThis.fetch = async () => Response.json({ user: { id: 1 } });
   t.after(() => { globalThis.fetch = originalFetch; });
   const { POST } = await import('./route.ts');
-  const post = (body: object, token?: string) => POST(new NextRequest('http://localhost:3000/api/remote', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }));
-  const registered = await (await post({ action: 'register', name: 'workflow machine', deviceId: crypto.randomUUID() }, 'owner')).json() as { id: string; secret: string };
+  const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  const { cliSessionHash } = await import('../../../lib/cli-sessions.ts');
+  const deviceId = crypto.randomUUID(), otherDevice = crypto.randomUUID();
+  t.after(async () => {
+    try {
+      await db.query('DELETE FROM remote_machines WHERE device_id=ANY($1)', [[deviceId, otherDevice]]);
+      await db.query('DELETE FROM machine_presence WHERE id=ANY($1)', [[deviceId, otherDevice]]);
+      await db.query('DELETE FROM cli_sessions WHERE device_id=ANY($1)', [[deviceId, otherDevice]]);
+    } finally { await db.end(); }
+  });
+  const session = randomBytes(32).toString('hex'), otherSession = randomBytes(32).toString('hex');
+  await db.query("INSERT INTO cli_sessions (token_hash, owner, device_id) VALUES ($1,'1',$2), ($3,'1',$4)", [cliSessionHash(session), deviceId, cliSessionHash(otherSession), otherDevice]);
+  const post = (body: object, cliSession?: string) => POST(new NextRequest('http://localhost:3000/api/remote', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(cliSession ? { Authorization: 'Bearer owner', 'X-Eniloop-Cli-Session': cliSession } : {}) }, body: JSON.stringify(body) }));
+  const registered = await (await post({ action: 'register', name: 'workflow machine', deviceId }, session)).json() as { id: string; secret: string };
   const { id, secret } = registered;
   const box = crypto.randomUUID();
-  const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-  t.after(() => db.end());
   const queue = async (op: object) => (await db.query<{ id: string }>('INSERT INTO machine_exec (machine_id, box, op) VALUES ($1,$2,$3) RETURNING id::text', [id, box, JSON.stringify(op)])).rows[0].id;
   const first = await queue({ type: 'run', command: 'echo 1', timeoutMs: 1000 });
   const second = await queue({ type: 'read', path: '/tmp/eniloo.patch', offset: 0, length: 10 });
@@ -145,7 +226,7 @@ test('workflow operations are handed only to an opted-in machine and results are
   assert.equal((await result(first, 'text')).status, 400);
   assert.equal((await (await result(first, { exitCode: 0, stdout: '1\n', stderr: '' })).json()).ok, true);
   assert.equal((await (await result(first, { exitCode: 9 })).json()).ok, false);
-  const other = await (await post({ action: 'register', name: 'other machine' }, 'owner')).json() as { id: string; secret: string };
+  const other = await (await post({ action: 'register', name: 'other machine', deviceId: otherDevice }, otherSession)).json() as { id: string; secret: string };
   assert.equal((await (await result(second, { data: '' }, other)).json()).ok, false);
   assert.deepEqual((await db.query("SELECT status, result FROM machine_exec WHERE id=$1", [first])).rows[0], { status: 'done', result: { exitCode: 0, stdout: '1\n', stderr: '' } });
   assert.equal((await db.query('SELECT status FROM machine_exec WHERE id=$1', [second])).rows[0].status, 'running');

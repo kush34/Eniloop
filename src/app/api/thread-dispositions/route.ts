@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { NextResponse, type NextRequest } from 'next/server';
-import { bearerUser, config, equal, getSession } from '../../../lib/github';
+import { cliIdentity } from '../../../lib/cli-sessions';
+import { config, equal, getSession } from '../../../lib/github';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -9,7 +10,7 @@ const reply = (body: unknown, status = 200) => NextResponse.json(body, { status,
 async function authenticate(request: NextRequest, csrf?: unknown) {
   const authorization = request.headers.get('authorization');
   if (authorization?.startsWith('Bearer ')) {
-    const user = await bearerUser(authorization);
+    const user = (await cliIdentity(request))?.owner;
     return user ? { user } : null;
   }
   const session = await getSession(request.cookies.get('eniloo')?.value);

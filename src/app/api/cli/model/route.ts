@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getConnection } from '../../../../lib/connections';
-import { bearerUser } from '../../../../lib/github';
+import { cliIdentity } from '../../../../lib/cli-sessions';
 import { modelNames, textModels, type Model } from '../../../../lib/models';
 import { recentResults } from '../../../../lib/recent-results';
 
@@ -14,7 +14,7 @@ const isObject = (value: unknown): value is Record<string, unknown> => !!value &
 
 /** Model access costs money, so it needs the same bar as starting a run: signed in with a connected repository. */
 async function refusal(request: NextRequest) {
-  const user = await bearerUser(request.headers.get('authorization'));
+  const user = (await cliIdentity(request))?.owner;
   if (!user) return reply({ error: 'Your sign-in is not valid for this app. Run eniloop login again.' }, 401);
   if (!await getConnection(user)) return reply({ error: 'Connect a repository in the Eniloop web app, then try again.' }, 403);
 }

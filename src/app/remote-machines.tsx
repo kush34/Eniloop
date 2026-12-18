@@ -63,13 +63,23 @@ const updateTimeoutMs = 5 * 60 * 1000;
 export function RemoteMachines({ csrf, data }: { csrf?: string; data: ReturnType<typeof useRemoteMachines> }) {
   const { machines, devices, loaded, error } = data;
   const deviceIds = new Set(devices.map(device => device.id));
+  const fallbackMachines = new Map<string, RemoteMachine>();
+  for (const machine of machines) {
+    if (machine.device_id && deviceIds.has(machine.device_id)) continue;
+    const key = machine.device_id ? `device:${machine.device_id}` : `connection:${machine.id}`;
+    const previous = fallbackMachines.get(key);
+    // The API returns newest first. Prefer a live connection over an offline one.
+    if (!previous || (!previous.online && machine.online)) fallbackMachines.set(key, machine);
+  }
   const rows = [...devices.map(device => {
     const session = machines.find(machine => machine.device_id === device.id && machine.online);
-    return { machine: session ?? { id: device.id, name: device.name, online: false, snapshot: {} }, online: device.online, shelved: device.shelved, seen_at: device.seen_at };
-  }), ...machines.filter(machine => !machine.device_id || !deviceIds.has(machine.device_id)).map(machine => ({ machine, online: machine.online, shelved: machine.shelved, seen_at: machine.seen_at }))];
+    return { machine: session ?? { id: device.id, device_id: device.id, name: device.name, online: false, snapshot: {} }, online: device.online, shelved: device.shelved, seen_at: device.seen_at };
+  }), ...Array.from(fallbackMachines.values(), machine => ({ machine, online: machine.online, shelved: machine.shelved, seen_at: machine.seen_at }))];
   const online = machines.filter(machine => machine.online);
   const [updating, setUpdating] = useState<Updating[]>([]);
   const [sendError, setSendError] = useState('');
+  const [pendingAction, setPendingAction] = useState<{ id: string; action: 'revoke' | 'remove' }>();
+  const [machineStatus, setMachineStatus] = useState('');
   // A restarted CLI registers under a new id, so match it by name, skipping others that were already connected.
   const settled = (item: Updating) => online.some(machine => machine.name === item.name && !item.others.includes(machine.id) && (
     machine.snapshot.version === item.version
@@ -87,13 +97,46 @@ export function RemoteMachines({ csrf, data }: { csrf?: string; data: ReturnType
     catch (cause) { forget(); setSendError(cause instanceof Error ? cause.message : 'Unable to send command.'); }
   }
 
+  async function manageMachine(machine: RemoteMachine, action: 'revoke' | 'remove') {
+    if (!csrf || pendingAction) return;
+    const confirmation = action === 'revoke'
+      ? `Revoke Eniloop access for ${machine.name}? The CLI will need to sign in again.`
+      : `Remove ${machine.name} from Machines? It will appear again if the CLI reconnects.`;
+    if (!window.confirm(confirmation)) return;
+    const id = machine.device_id ?? machine.id;
+    const failure = action === 'revoke' ? 'Unable to revoke CLI access.' : 'Unable to remove the machine.';
+    setPendingAction({ id, action });
+    setSendError('');
+    setMachineStatus('');
+    try {
+      const response = await fetch('/api/remote', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, id, legacy: !machine.device_id, csrf }),
+      });
+      const data = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(data.error || failure);
+      setMachineStatus(action === 'revoke' ? `Access revoked for ${machine.name}.` : `${machine.name} was removed.`);
+    } catch (cause) {
+      setSendError(cause instanceof Error ? cause.message : failure);
+    } finally {
+      setPendingAction(undefined);
+    }
+  }
+
   return <section className={styles.page} aria-label="Connected machines"><div className={styles.heading}><div><span className={styles.eyebrow}>REMOTE CONTROL</span><h1>Machines</h1><p>Computers available for your threads.</p></div><span className={styles.live}><span className={styles.dot} data-active/> {rows.filter(row => row.online).length} connected</span></div>
     {(error || sendError) && <p className="notice" role="alert">{error || sendError}</p>}
+    {machineStatus && <p className={styles.updating} role="status">{machineStatus}</p>}
     {waiting.map(item => <p className={styles.updating} role="status" key={item.id}>Updating {item.name} to v{item.version}. It steps away for a moment and comes back on its own.</p>)}
     {!csrf ? <div className={styles.empty}><Monitor size={24}/><h2>Sign in to see your machines</h2><a href="/api/auth/login">Sign in with GitHub</a></div> : !loaded ? <p className={styles.muted}>Loading machines…</p> : !rows.length ? <div className={styles.empty}><Monitor size={24}/><h2>No connected machines</h2><p>Sign in to the CLI and enable /remote on a machine to see it here.</p></div> : <div className={styles.machineList}>{rows.map(({ machine, online: machineOnline, shelved, seen_at }) => {
       const { sessions = [], version, update: latest, updateError } = machine.snapshot;
       const pending = waiting.some(item => item.id === machine.id), busy = sessions.some(session => session.busy);
-      return <article className={styles.machineRow} key={machine.id}><span className={styles.machineIcon}><Monitor size={19}/></span><div><strong>{machine.name}</strong><p>{machine.online ? `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}` : machineOnline ? 'No active CLI session' : seen_at ? `Last seen ${new Date(seen_at).toLocaleDateString()}` : 'Not connected'}{version && ` · v${version}`}{latest && busy && ` · v${latest} is ready when the current task finishes`}</p>{updateError && !pending && <p className={styles.updateError}>Update didn’t finish. {updateError.message}</p>}</div>{machine.online && latest && <Button variant="primary" size="sm" disabled={busy || pending} onClick={() => void update(machine)}>{pending ? 'Updating…' : `Update to v${latest}`}</Button>}<span className={styles.machineState}><span className={styles.dot} data-active={machineOnline || undefined}/> {machineOnline ? 'Online' : shelved ? 'Shelved' : 'Offline'}</span></article>;
+      const machineKey = machine.device_id ?? machine.id;
+      const activeAction = pendingAction?.id === machineKey ? pendingAction.action : undefined;
+      return <article className={styles.machineRow} key={machineKey}><span className={styles.machineIcon}><Monitor size={19}/></span><div><strong>{machine.name}</strong><p>{machine.online ? `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}` : machineOnline ? 'No active CLI session' : seen_at ? `Last seen ${new Date(seen_at).toLocaleDateString()}` : 'Not connected'}{version && ` · v${version}`}{latest && busy && ` · v${latest} is ready when the current task finishes`}</p>{updateError && !pending && <p className={styles.updateError}>Update didn’t finish. {updateError.message}</p>}</div>
+        {machine.online && latest && <Button variant="primary" size="sm" disabled={busy || pending} onClick={() => void update(machine)}>{pending ? 'Updating…' : `Update to v${latest}`}</Button>}
+        {!machineOnline && !machine.online && <Button size="sm" disabled={!!pendingAction} aria-label={`Remove machine ${machine.name}`} onClick={() => void manageMachine(machine, 'remove')}>{activeAction === 'remove' ? 'Removing…' : 'Remove machine'}</Button>}
+        <Button size="sm" disabled={!!pendingAction} aria-label={`Revoke access for ${machine.name}`} onClick={() => void manageMachine(machine, 'revoke')}>{activeAction === 'revoke' ? 'Revoking…' : 'Revoke access'}</Button>
+        <span className={styles.machineState}><span className={styles.dot} data-active={machineOnline || undefined}/> {machineOnline ? 'Online' : shelved ? 'Shelved' : 'Offline'}</span></article>;
     })}</div>}
   </section>;
 }

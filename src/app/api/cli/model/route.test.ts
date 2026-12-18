@@ -27,11 +27,25 @@ test('CLI model access needs a valid sign-in and a connected repository', async 
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
   t.after(async () => { globalThis.fetch = originalFetch; await pool.query("DELETE FROM repository_connections WHERE github_user_id='900001'"); await pool.end(); });
   const { GET, POST } = await import('./route.ts');
+  const { cliSessionHash } = await import('../../../../lib/cli-sessions.ts');
+  const sessionDb = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  const tokens = new Map<string, string>();
+  for (const [name, owner] of Object.entries({ owner: '900001', stranger: '900002' })) {
+    const token = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
+    await sessionDb.query('INSERT INTO cli_sessions (token_hash, owner, device_id) VALUES ($1,$2,$3)', [cliSessionHash(token), owner, crypto.randomUUID()]);
+    tokens.set(name, token);
+  }
+  t.after(async () => {
+    await sessionDb.query('DELETE FROM cli_sessions WHERE token_hash=ANY($1)', [[...tokens.values()].map(cliSessionHash)]);
+    await sessionDb.end();
+  });
+  const cliHeaders = (token: string) => ({ Authorization: `Bearer ${token}`, 'X-Eniloop-Cli-Session': tokens.get(token) ?? '0'.repeat(64) });
+
   const { saveConnection } = await import('../../../../lib/connections.ts');
   await saveConnection('900001', 'someone', { id: 1, name: 'owner/repo', installation: 1 }, 'token', Date.now() + 600000);
   const url = 'http://localhost:3000/api/cli/model';
-  const get = (token?: string) => GET(new NextRequest(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} }));
-  const post = (body: unknown, token = 'owner') => POST(new NextRequest(url, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: typeof body === 'string' ? body : JSON.stringify(body) }));
+  const get = (token?: string) => GET(new NextRequest(url, { headers: token ? cliHeaders(token) : {} }));
+  const post = (body: unknown, token = 'owner') => POST(new NextRequest(url, { method: 'POST', headers: cliHeaders(token), body: typeof body === 'string' ? body : JSON.stringify(body) }));
   const messages = [{ role: 'user', content: 'hello' }];
 
   assert.equal((await get()).status, 401);

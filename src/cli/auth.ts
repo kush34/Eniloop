@@ -1,11 +1,14 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
 const credentialsPath = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'eniloop', 'auth.json');
-type Credentials = { clientId: string; accessToken: string; refreshToken?: string; expiresAt?: number; login: string; id: number };
+type Credentials = { clientId: string; accessToken: string; cliSession?: string; refreshToken?: string; expiresAt?: number; login: string; id: number };
+export const cliHeaders = ({ accessToken, cliSession }: Pick<Credentials, 'accessToken' | 'cliSession'>) => ({
+  Authorization: `Bearer ${accessToken}`, ...(cliSession ? { 'X-Eniloop-Cli-Session': cliSession } : {}),
+});
 
 async function post(path: string, body: Record<string, string>) {
   const response = await fetch(`https://github.com/${path}`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
@@ -33,7 +36,7 @@ async function save(credentials: Credentials) {
     await rename(temporary, path);
   } finally { await rm(temporary, { force: true }); }
 }
-export async function login(clientId: string | undefined) {
+export async function login(clientId: string | undefined, origin: string, deviceId: string) {
   if (!clientId?.trim()) throw new Error('Run eniloop login <app-url> with the address of your Eniloop web app.');
   clientId = clientId.trim();
   const device = await post('login/device/code', { client_id: clientId });
@@ -45,12 +48,16 @@ export async function login(clientId: string | undefined) {
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, interval));
     if (Date.now() >= deadline) break;
-    const result = await post('login/oauth/access_token', { client_id: clientId, device_code: device.device_code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' });
+    const response = await fetch(`${origin}/api/cli`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(20000), redirect: 'error',
+      body: JSON.stringify({ deviceCode: device.device_code, deviceId, name: hostname() }),
+    });
+    const result = await response.json() as Record<string, unknown>;
     if (result.error === 'authorization_pending') continue;
     if (result.error === 'slow_down') { interval += 5000; continue; }
-    if (typeof result.access_token !== 'string') throw new Error(`GitHub authorization failed: ${typeof result.error === 'string' ? result.error : 'invalid response'}.`);
+    if (!response.ok || typeof result.access_token !== 'string' || typeof result.cliSession !== 'string') throw new Error(`CLI sign-in failed: ${typeof result.error === 'string' ? result.error : 'invalid response'}.`);
     const profile = await user(result.access_token);
-    await save({ clientId, accessToken: result.access_token, refreshToken: typeof result.refresh_token === 'string' ? result.refresh_token : undefined, expiresAt: typeof result.expires_in === 'number' ? Date.now() + result.expires_in * 1000 : undefined, ...profile });
+    await save({ clientId, accessToken: result.access_token, cliSession: result.cliSession, refreshToken: typeof result.refresh_token === 'string' ? result.refresh_token : undefined, expiresAt: typeof result.expires_in === 'number' ? Date.now() + result.expires_in * 1000 : undefined, ...profile });
     process.stdout.write(`Signed in as ${profile.login}.\n`);
     return;
   }
@@ -81,8 +88,11 @@ export async function credentialsForRemote() {
   if (profile.id !== credentials.id) throw new Error('GitHub account changed. Run eniloop login again.');
   return credentials;
 }
-export async function status() {
+export async function status(origin: string) {
   const credentials = await credentialsForRemote();
+  const response = await fetch(`${origin}/api/cli`, { headers: cliHeaders(credentials), signal: AbortSignal.timeout(15000), redirect: 'error' });
+  if (response.status === 401) throw new Error('CLI sign-in is no longer valid. Run eniloop login again.');
+  if (!response.ok) throw new Error('Could not verify CLI sign-in.');
   process.stdout.write(`Signed in as ${credentials.login}.\n`);
 }
 export async function logout() {
