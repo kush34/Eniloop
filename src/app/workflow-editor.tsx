@@ -103,11 +103,11 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
   const [posthogState, setPosthogState] = useState<'loading' | 'ready' | 'disconnected' | 'failed'>('loading');
   const [posthogProblem, setPosthogProblem] = useState('');
   const [pickedPosthog, setPickedPosthog] = useState<PostHogIssue & { offset: number }>();
-  const loadPosthog = useCallback(async (offset: number) => {
+  const loadPosthog = useCallback(async (offset: number, scope?: string) => {
     setPosthogState('loading'); setPosthogProblem('');
     if (!offset) setPickedPosthog(undefined);
     try {
-      const { issues: found, hasMore, ...source }: PostHogPage = await callPostHog(csrf, { action: 'list', offset });
+      const { issues: found, hasMore, ...source }: PostHogPage = await callPostHog(csrf, { action: 'list', offset, scope, repositoryId: repository?.id });
       setPosthog(source);
       setPosthogErrors(current => [...(offset ? current : []), ...found.filter(issue => issue.status === 'active' && (!offset || !current.some(item => item.id === issue.id))).map(issue => ({ ...issue, offset }))]);
       setPosthogNext(hasMore ? offset + 50 : null);
@@ -117,7 +117,7 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
       setPosthogState(disconnected ? 'disconnected' : 'failed');
       if (!disconnected) setPosthogProblem(failure instanceof Error && failure.message ? failure.message : 'Please try again.');
     }
-  }, [csrf]);
+  }, [csrf, repository?.id]);
   useEffect(() => {
     if (panel !== 'run' || !posthogWorkflow || !savedKey || dirty || !repository) return;
     void loadPosthog(0);
@@ -417,18 +417,19 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
                 <p>{repository.name} · v{saved.version}</p>
                 {!posthogErrors.length && posthogState === 'loading' ? <p role="status">Loading PostHog errors…</p>
                   : posthogState === 'disconnected' ? <p>Connect PostHog in <Link href="/?tab=connectors">Connectors</Link> to choose an active error.</p>
-                  : posthogState === 'failed' ? <p role="alert">Unable to load PostHog errors. {posthogProblem} <button type="button" className="workflow-quiet" onClick={() => loadPosthog(posthogErrors.length ? posthogNext ?? 0 : 0)}>Try again</button></p>
-                  : !posthogErrors.length ? <p role="status">No active PostHog errors found. {posthogNext !== null && <button type="button" className="workflow-quiet" onClick={() => loadPosthog(posthogNext)}>Load more</button>}</p>
+                  : posthogState === 'failed' ? <p role="alert">Unable to load PostHog errors. {posthogProblem} <button type="button" className="workflow-quiet" onClick={() => loadPosthog(0)}>Try again</button></p>
+                  : !posthogErrors.length ? <p role="status">No active PostHog errors found. {posthogNext !== null && <button type="button" className="workflow-quiet" onClick={() => loadPosthog(posthogNext, posthog?.scope)}>Load more</button>}</p>
                   : <form method="post" action="/api/runs">
                     <input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="repository" value={repository.id}/>
                     <input type="hidden" name="request_key" value={runKey}/><input type="hidden" name="workflow" value={saved.id}/>
                     <input type="hidden" name="workflow_version" value={saved.version}/>
+                    <input type="hidden" name="posthog_scope" value={posthog?.scope ?? ''}/>
                     <input type="hidden" name="posthog_offset" value={pickedPosthog?.offset ?? 0}/>
                     <label>PostHog error<select name="posthog_issue" required value={pickedPosthog?.id ?? ''} onChange={event => setPickedPosthog(posthogErrors.find(issue => issue.id === event.target.value))}>
                       <option value="" disabled>Select an active PostHog error</option>
                       {posthogErrors.map(issue => <option key={issue.id} value={issue.id}>{issue.name} — {issue.description.slice(0, 80) || 'No description'}</option>)}
                     </select></label>
-                    {posthogNext !== null && <button type="button" className="workflow-quiet" disabled={posthogState === 'loading'} onClick={() => loadPosthog(posthogNext)}>{posthogState === 'loading' ? 'Loading…' : 'Load more PostHog errors'}</button>}
+                    {posthogNext !== null && <button type="button" className="workflow-quiet" disabled={posthogState === 'loading'} onClick={() => loadPosthog(posthogNext, posthog?.scope)}>{posthogState === 'loading' ? 'Loading…' : 'Load more PostHog errors'}</button>}
                     {posthog?.host && posthog?.projectId && <p className="muted">PostHog project {posthog.projectId} · the classifier runs before any GitHub issue is created.</p>}
                     <button disabled={!pickedPosthog}>Start run</button>
                   </form>}

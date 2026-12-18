@@ -367,6 +367,7 @@ CREATE TABLE IF NOT EXISTS posthog_connections (
   host text NOT NULL,
   project_id text NOT NULL,
   credential text NOT NULL,
+  repository_id bigint,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
