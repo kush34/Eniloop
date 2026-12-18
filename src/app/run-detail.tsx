@@ -1,5 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Columns2, Ellipsis, Rows2 } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Activity, ArrowLeft, BookOpen, Box, Check, ChevronDown, Clock3, Columns2, Cpu, Ellipsis,
+  FileDiff, Filter, Folder, GitBranch, GitPullRequest, Hash, List, MessageSquare, Pencil,
+  RotateCcw, Rows2, ShieldCheck, ShieldQuestion, Square, Terminal, Upload, Workflow, X, type LucideIcon,
+} from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Button, Card, Page, StatusPill, type Tone } from '../components/ui';
@@ -9,7 +13,7 @@ import { formatRunLogs, visibleRunEvents } from '../lib/run-logs';
 import { useDeveloperMode } from './developer-mode';
 import { SieModelBadge } from '../components/sie-model-badge';
 import { modelLabel } from '../lib/model-options';
-import { parseUnifiedDiff, sideBySideLines, type DiffLine } from '../lib/unified-diff';
+import { parseUnifiedDiff, sideBySideLines, type DiffFile, type DiffLine } from '../lib/unified-diff';
 import { CopyRunLogs } from './copy-run-logs';
 import type { PullRequestView } from '../lib/github';
 type RunEvent = Run['events'][number];
@@ -67,9 +71,24 @@ export function groupSteps(events: RunEvent[], finishedAt?: Date): Step[] {
   return steps;
 }
 
-const Check = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true"><path pathLength="1" d="M5 12l5 5 9-10"/></svg>;
-const Cross = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>;
-const Branch = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v8M18 16V9a3 3 0 0 0-3-3h-3"/></svg>;
+const stepIcons: Partial<Record<string, LucideIcon>> = {
+  progress: BookOpen,
+  sandbox: Box,
+  plan: List,
+  agent: Pencil,
+  agent_progress: Pencil,
+  agent_trace: Terminal,
+  diff: FileDiff,
+  publish: Upload,
+  pull_request: GitPullRequest,
+  check: ShieldCheck,
+  replay: RotateCcw,
+  rules: ShieldCheck,
+  approval: ShieldQuestion,
+  approved: Check,
+  steer: MessageSquare,
+  step: Workflow,
+};
 
 function StepMarker({ active, requestingModel, model, step }: { active: boolean; requestingModel: boolean; model: string | null; step: Step }) {
   const wasActive = useRef(active);
@@ -78,8 +97,14 @@ function StepMarker({ active, requestingModel, model, step }: { active: boolean;
     if (wasActive.current && !active && step.tone === 'ok' && step.kind !== 'stopped' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) setCompleting(true);
     wasActive.current = active;
   }, [active, step.kind, step.tone]);
-  if (requestingModel && model) return <span className="run-model-marker" aria-hidden="true"><SieModelBadge model={model}/></span>;
-  return <span aria-hidden="true" className={`run-marker run-marker-${active ? 'wait' : step.kind === 'stopped' ? 'stop' : step.tone}${completing ? ' run-marker-completing' : ''}`} onAnimationEnd={event => { if (event.target === event.currentTarget) setCompleting(false); }}>{active || step.tone === 'wait' ? <span className="ui-dot"/> : step.kind === 'stopped' ? <span className="run-stop-square"/> : step.tone === 'error' ? <Cross/> : step.tone === 'pr' ? <Branch/> : <Check/>}</span>;
+  const tone = active ? 'wait' : step.kind === 'stopped' ? 'stop' : step.tone;
+  const Icon = tone === 'stop' ? Square : tone === 'error' ? X : stepIcons[step.kind] ?? Activity;
+
+  return <span aria-hidden="true" className={`run-marker run-marker-${tone}${completing ? ' run-marker-completing' : ''}`}
+    onAnimationEnd={event => { if (event.target === event.currentTarget) setCompleting(false); }}>
+    {requestingModel && model ? <SieModelBadge model={model}/> : <Icon size={15} strokeWidth={1.7}/>}
+    {active && <span className="ui-dot run-marker-live"/>}
+  </span>;
 }
 
 function StepBody({ step, newEvents }: { step: Step; newEvents?: ReadonlySet<string> }) {
@@ -149,12 +174,6 @@ function StepLogs({ step, latest, arriving, onFollowingChange }: { step: Step; l
 
 const diffClass = (type: string) => type === '+' ? 'add' : type === '-' ? 'del' : 'ctx';
 
-function DiffRatio({ added, removed }: { added: number; removed: number }) {
-  const total = added + removed;
-  const green = total ? Math.round(added / total * 5) : 0;
-  return <span className="run-diff-ratio" aria-hidden="true">{[0, 1, 2, 3, 4].map(i => <i key={i} className={total === 0 ? '' : i < green ? 'add' : 'del'}/>)}</span>;
-}
-
 function SplitLine({ line, side }: { line: DiffLine | null; side: 'old' | 'new' }) {
   return <div className={`run-diff-split-line${line ? ` run-diff-${diffClass(line.type)}` : ''}`}>
     <span className="run-diff-number">{line ? (side === 'old' ? line.oldLine : line.newLine) : ''}</span>
@@ -162,9 +181,8 @@ function SplitLine({ line, side }: { line: DiffLine | null; side: 'old' | 'new' 
   </div>;
 }
 
-function DiffFileView({ file, split }: { file: ReturnType<typeof parseUnifiedDiff>[number]; split: boolean }) {
-  return <details className="run-diff-file" open>
-    <summary><span className="run-diff-name">{file.name}</span><span className="run-diff-counts"><b className="run-add">+{file.added}</b><b className="run-del">−{file.removed}</b><DiffRatio added={file.added} removed={file.removed}/></span></summary>
+function DiffBody({ file, split = false }: { file: DiffFile; split?: boolean }) {
+  return <>
     {file.binary ? <p className="run-diff-binary">Binary file changed.</p> : file.hunks.map((hunk, hunkIndex) =>
       <details key={hunkIndex} className="run-diff-hunk-group" open>
         <summary className="run-diff-hunk">{hunk.header}</summary>
@@ -173,25 +191,93 @@ function DiffFileView({ file, split }: { file: ReturnType<typeof parseUnifiedDif
           <span className="run-diff-marker">{line.type === '-' ? '−' : line.type === '+' ? '+' : ''}</span><span className="run-diff-text">{line.text}</span>
         </div>)}
       </details>)}
-  </details>;
+  </>;
 }
 
-function Changes({ files }: { files: ReturnType<typeof parseUnifiedDiff> }) {
+function Changes({ files, active, onBack }: { files: DiffFile[]; active: boolean; onBack: () => void }) {
   const [split, setSplit] = useState(false);
-  const [selectedName, setSelectedName] = useState<string>();
-  const selected = files.find(file => file.name === selectedName) ?? files[0];
+  const [filter, setFilter] = useState('');
+  const [viewed, setViewed] = useState<ReadonlySet<DiffFile>>(new Set());
+  const [collapsed, setCollapsed] = useState<ReadonlySet<DiffFile>>(new Set());
+  const panels = useRef(new Map<DiffFile, HTMLElement>());
+  if (!active) return null;
+
+  const query = filter.trim().toLowerCase();
+  const filtered = files.filter(file => file.name.toLowerCase().includes(query));
+  const allCollapsed = files.length > 0 && files.every(file => collapsed.has(file));
+  const viewedCount = files.filter(file => viewed.has(file)).length;
   const added = files.reduce((total, file) => total + file.added, 0);
   const removed = files.reduce((total, file) => total + file.removed, 0);
+
+  function jumpToFile(file: DiffFile) {
+    setCollapsed(current => {
+      const next = new Set(current);
+      next.delete(file);
+      return next;
+    });
+    const panel = panels.current.get(file);
+    panel?.focus({ preventScroll: true });
+    panel?.scrollIntoView({ block: 'start' });
+  }
+
   return <section className="run-changes" aria-labelledby="run-changes-title">
     <div className="run-changes-head">
-      <div><h2 id="run-changes-title">Changes</h2><p>Compared with the pinned default branch</p></div>
-      <div className="run-diff-controls"><span>{files.length} file{files.length === 1 ? '' : 's'} <b className="run-add">+{added}</b> <b className="run-del">−{removed}</b></span><div className="run-diff-mode" role="group" aria-label="Diff view"><button type="button" aria-label="Unified" title="Unified" aria-pressed={!split} onClick={() => setSplit(false)}><Rows2 size={16} aria-hidden="true"/></button><button type="button" aria-label="Side by side" title="Side by side" aria-pressed={split} onClick={() => setSplit(true)}><Columns2 size={16} aria-hidden="true"/></button></div></div>
+      <div className="run-changes-heading">
+        <button type="button" className="run-back" onClick={onBack} aria-label="Back to run"><ArrowLeft size={15}/></button>
+        <h1 id="run-changes-title" tabIndex={-1}>{files.length} file{files.length === 1 ? '' : 's'} changed</h1>
+        <b className="run-add">+{added}</b><b className="run-del">−{removed}</b>
+      </div>
+      {files.length > 0 && <div className="run-diff-controls">
+        <span role="status">{viewedCount} of {files.length} viewed</span>
+        <progress aria-label="Files viewed" max={files.length} value={viewedCount}/>
+        <div className="run-diff-mode" role="group" aria-label="Diff view">
+          <button type="button" aria-pressed={!split} onClick={() => setSplit(false)}><Rows2 size={14}/> Unified</button>
+          <button type="button" aria-pressed={split} onClick={() => setSplit(true)}><Columns2 size={14}/> Split</button>
+        </div>
+        <button type="button" className="run-back" onClick={() => setCollapsed(new Set(allCollapsed ? [] : files))}>
+          {allCollapsed ? 'Expand all' : 'Collapse all'}
+        </button>
+      </div>}
     </div>
-    {selected ? <div className="run-diff-browser">
-      <nav className="run-diff-files" aria-label="Changed files"><div className="run-diff-files-title">Changed files <span>{files.length}</span></div>
-        {files.map((file, index) => <button type="button" key={`${file.name}:${index}`} title={file.name} aria-pressed={file === selected} onClick={() => setSelectedName(file.name)}><span>{file.name}</span><span className="run-diff-file-counts"><b className="run-add">+{file.added}</b> <b className="run-del">−{file.removed}</b></span></button>)}
+    {files.length ? <div className="run-diff-browser">
+      <nav className="run-diff-files" aria-label="Changed files">
+        <div className="run-file-filter"><Filter size={14}/><input type="search" aria-label="Filter files" placeholder="Filter files" value={filter} onChange={event => setFilter(event.target.value)}/></div>
+        {filtered.map(file => <button type="button" key={files.indexOf(file)} title={file.name} onClick={() => jumpToFile(file)}>
+          <span><FileDiff size={13}/> {file.name}</span>
+          <span className="run-diff-file-counts"><b className="run-add">+{file.added}</b> <b className="run-del">−{file.removed}</b></span>
+        </button>)}
       </nav>
-      <div className="run-diff" key={selected.name}><DiffFileView file={selected} split={split}/></div>
+      <div className="run-diff-list">
+        {!filtered.length && <p className="run-step-note" role="status">No matching files.</p>}
+        {filtered.map(file => {
+          const index = files.indexOf(file);
+          const expanded = !collapsed.has(file);
+          return <article className="run-diff run-diff-file" key={index} tabIndex={-1} aria-label={file.name}
+            ref={element => { if (element) panels.current.set(file, element); else panels.current.delete(file); }}>
+            <div className="run-diff-file-head">
+              <button type="button" className="run-diff-file-toggle" aria-expanded={expanded} aria-controls={`run-diff-body-${index}`}
+                onClick={() => setCollapsed(current => {
+                  const next = new Set(current);
+                  if (expanded) next.add(file); else next.delete(file);
+                  return next;
+                })}>
+                <ChevronDown size={14}/><FileDiff size={14}/><span>{file.name}</span>
+              </button>
+              <span className="run-diff-counts"><b className="run-add">+{file.added}</b><b className="run-del">−{file.removed}</b></span>
+              <label className="run-file-viewed"><input type="checkbox" checked={viewed.has(file)}
+                onChange={event => {
+                  const checked = event.target.checked;
+                  setViewed(current => {
+                    const next = new Set(current);
+                    if (checked) next.add(file); else next.delete(file);
+                    return next;
+                  });
+                }}/> Viewed<span className="sr-only"> {file.name}</span></label>
+            </div>
+            <div id={`run-diff-body-${index}`} hidden={!expanded}>{expanded && <DiffBody file={file} split={split}/>}</div>
+          </article>;
+        })}
+      </div>
     </div> : <p className="run-step-note">No changes available.</p>}
   </section>;
 }
@@ -209,19 +295,19 @@ function PullRequestAside({ pullRequest, url }: { pullRequest: PullRequestView; 
   const running = checks.filter(check => check.status === 'running' || check.status === 'queued').length;
   const failed = checks.filter(check => check.status === 'failed').length;
   return <>
-    <Card title="Pull request"><div className="run-pr-card">
-      <a href={url} target="_blank" rel="noreferrer"><strong>{pullRequest.title || 'Pull request'} #{pullRequest.number}</strong></a>
-      {pullRequest.head && <span className="run-pr-branch">{pullRequest.head} → {pullRequest.base}</span>}
-      <span className="run-pr-merge-status">Merge status: <strong>{mergeLabel[pullRequest.mergeStatus] ?? mergeLabel.unknown}</strong></span>
-      <span>{checks.length ? `${passed} of ${checks.length} checks passed${failed ? ` · ${failed} failed` : ''}${running ? ` · ${running} running` : ''}` : 'No checks reported'}</span>
-    </div></Card>
-    <Card title="CI workflows"><div className="run-ci">
+    <details className="run-ci-disclosure"><summary><ShieldCheck size={16}/><span>{checks.length && passed === checks.length ? `All ${passed} checks passed` : 'CI workflows'}</span><ChevronDown size={14}/></summary><div className="run-ci">
       <p className="run-ci-head"><span>on push · {pullRequest.headSha.slice(0, 7)}</span></p>
       {checks.length ? <ul className="run-checks">{checks.map(check => <li key={check.id}>
         <span className={`run-check-mark run-check-${check.status}`} aria-hidden="true">{check.status === 'passed' ? '✓' : check.status === 'failed' ? '✕' : '●'}</span>
         {check.url ? <a href={check.url} target="_blank" rel="noreferrer">{check.name}</a> : <span>{check.name}</span>}
         <span className={`run-check-state run-check-${check.status}`}>{check.status === 'running' || check.status === 'queued' || check.status === 'failed' ? checkLabel[check.status] : check.duration !== null ? duration(check.duration) : checkLabel[check.status]}</span>
       </li>)}</ul> : <p className="run-step-note">No CI checks found.</p>}
+    </div></details>
+    <Card title="Pull request"><div className="run-pr-card">
+      <a href={url} target="_blank" rel="noreferrer"><strong>{pullRequest.title || 'Pull request'} #{pullRequest.number}</strong></a>
+      {pullRequest.head && <span className="run-pr-branch">{pullRequest.head} → {pullRequest.base}</span>}
+      <span className="run-pr-merge-status">Merge status: <strong>{mergeLabel[pullRequest.mergeStatus] ?? mergeLabel.unknown}</strong></span>
+      <span>{checks.length ? `${passed} of ${checks.length} checks passed${failed ? ` · ${failed} failed` : ''}${running ? ` · ${running} running` : ''}` : 'No checks reported'}</span>
     </div></Card>
   </>;
 }
@@ -231,7 +317,16 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   pullRequest?: PullRequestView | null;
   onRefresh: () => void; refreshing: boolean; refreshFailed: boolean;
 }) {
-  const [showDiff, setShowDiff] = useState(false);
+  const [showDiff, setShowDiff] = useState<boolean | null>(null);
+  const diffTrigger = useRef<HTMLButtonElement>(null);
+  const screen = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (showDiff === null) return;
+    const target = showDiff ? screen.current?.querySelector<HTMLElement>('h1') : diffTrigger.current;
+    target?.focus({ preventScroll: true });
+    if (showDiff) target?.scrollIntoView({ block: 'start' });
+    else target?.scrollIntoView({ block: 'nearest' });
+  }, [showDiff]);
   const developerMode = useDeveloperMode();
   const seenRunEvents = useRef(new Set(run.events.map(event => event.id)));
   const arrivingEvents = new Set(run.events.filter(event => !seenRunEvents.current.has(event.id)).map(event => event.id));
@@ -253,18 +348,24 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const [selection, setSelection] = useState<{ openKey: string | null }>();
   const [collapsedState, setCollapsedState] = useState<{ runId: Run['id']; attempts: number[] }>({ runId: run.id, attempts: [] });
   const collapsedAttempts = collapsedState.runId === run.id ? collapsedState.attempts : [];
-  const openKey = selection ? selection.openKey : latestKey;
+  const openKey = selection ? selection.openKey : live ? latestKey : null;
   const pr = run.events.findLast(event => event.kind === 'pull_request' && isPullRequestUrl(event.message));
   const diff = run.events.findLast(event => event.kind === 'diff');
-  const diffs = diff ? parseUnifiedDiff(diff.message) : [];
+  const patch = diff?.message;
+  const diffs = useMemo(() => patch ? parseUnifiedDiff(patch) : [], [patch]);
+  const checks = pullRequest?.checks ?? [];
+  const passed = checks.filter(check => check.status === 'passed').length;
   const added = diffs.reduce((sum, file) => sum + file.added, 0), removed = diffs.reduce((sum, file) => sum + file.removed, 0);
   const attempt = run.events.reduce((max, event) => Math.max(max, event.attempt), 1);
-  const stoppedAttempts = new Set(run.events.filter(event => event.kind === 'stopped').map(event => event.attempt)).size;
   const logs = formatRunLogs(visibleEvents);
   const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : live ? duration(liveSeconds(run, now)) : '—';
-  const progressNotes = run.events.filter(event => progressKinds.has(event.kind)).length;
   const usedModel = run.events.some(event => event.kind === 'agent' || /waiting for sie|asking sie for a final report|generating an implementation plan with sie|running the sie coding agent/i.test(event.message));
-  const meta = [run.issue_number === null ? 'Task' : `Issue #${run.issue_number}`, run.model && modelName(run.model), `Started ${created.toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, finished ? `Took ${took}` : live && `${runWorking(run.status) ? 'Running for' : 'Paused after'} ${took}`].filter(Boolean);
+  const repository = details?.find(item => item.label === 'Repository')?.value;
+  const issue = details?.find(item => item.label === 'Issue')?.value;
+  const workflow = details?.find(item => item.label === 'Workflow')?.value;
+  const branch = pullRequest?.head && pullRequest.base && `${pullRequest.base} ← ${pullRequest.head}`;
+  const status = pullRequest?.mergeStatus === 'merged' ? 'PR merged'
+    : pullRequest?.state === 'closed' ? 'PR closed, not merged' : state.label;
   function openRawLogs(download: boolean) {
     const url = URL.createObjectURL(new Blob([formatRunLogs(run.events)], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a');
@@ -275,29 +376,56 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
   return <Page>
+    {showDiff !== null && <div ref={screen} hidden={!showDiff}>
+      <Changes key={diff?.id} files={diffs} active={showDiff} onBack={() => setShowDiff(false)}/>
+    </div>}
+    <div className="run-summary" hidden={!!showDiff}>
     <div className="run-head">
+      <span className="run-heading-icon"><GitPullRequest size={20}/></span>
       <div className="run-head-main">
-        <div className="run-head-status"><StatusPill solid tone={pr ? 'accent' : statusTone(state.tone)}>{state.label}</StatusPill><span>Run #{run.id} · Attempt {attempt}</span></div>
+        <div className="run-head-status"><StatusPill solid tone={pr ? 'accent' : statusTone(state.tone)}>{status}</StatusPill><span>Run #{run.id}</span></div>
         <h1>{run.title || 'Task'}</h1>
-        <div className="run-meta">{meta.map((item, index) => <span key={index}>{item}</span>)}</div>
+        <div className="run-meta">
+          {repository && <span><Folder aria-hidden="true"/><span className="sr-only">Project </span>{repository}</span>}
+          {branch && <span className="run-meta-branch"><GitBranch aria-hidden="true"/>
+            <span aria-hidden="true">{branch}</span>
+            <span className="sr-only">Merge {pullRequest.head} into {pullRequest.base}</span>
+          </span>}
+          {run.model && <span><Cpu aria-hidden="true"/><span className="sr-only">Model </span><span>{modelLabel(run.model)}{usedModel && ' via SIE'}</span></span>}
+          {run.issue_number !== null && <span><Hash aria-hidden="true"/><span>Issue {issue ?? `#${run.issue_number}`}</span></span>}
+          {workflow && <span><Workflow aria-hidden="true"/><span className="sr-only">Workflow </span>{workflow}</span>}
+          <span><Clock3 aria-hidden="true"/><span className="sr-only">Created </span>
+            <time dateTime={created.toISOString()}>{created.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</time>
+          </span>
+        </div>
       </div>
-      <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!visibleEvents.length}/><Button className="run-icon-btn" onClick={onRefresh} disabled={refreshing} aria-label={refreshing ? 'Refreshing timeline' : 'Refresh timeline'} title={refreshing ? 'Refreshing…' : 'Refresh'}><svg className={refreshing ? 'run-spin' : undefined} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></Button><details className="run-log-menu" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }} onKeyDown={event => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}><summary className="ui-btn ui-btn-secondary ui-btn-md run-icon-btn" aria-label="Log options" title="Log options"><Ellipsis size={16} aria-hidden="true"/></summary><div className="run-log-menu-items"><button type="button" onClick={event => { openRawLogs(false); event.currentTarget.closest('details')!.open = false; }}>View raw logs ({run.events.length} events) ↗</button><button type="button" onClick={event => { openRawLogs(true); event.currentTarget.closest('details')!.open = false; }}>Download logs ↓</button></div></details>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md run-view-pr" href={pr.message} target="_blank" rel="noreferrer">View pull request #{pr.message.split('/').pop()} ↗</a>}</div>
+      <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!visibleEvents.length}/><Button className="run-icon-btn" onClick={onRefresh} disabled={refreshing} aria-label={refreshing ? 'Refreshing timeline' : 'Refresh timeline'} title={refreshing ? 'Refreshing…' : 'Refresh'}><svg className={refreshing ? 'run-spin' : undefined} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></Button><details className="run-log-menu" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }} onKeyDown={event => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}><summary className="ui-btn ui-btn-secondary ui-btn-md run-icon-btn" aria-label="Log options" title="Log options"><Ellipsis size={16} aria-hidden="true"/></summary><div className="run-log-menu-items"><button type="button" onClick={event => { openRawLogs(false); event.currentTarget.closest('details')!.open = false; }}>View raw logs ({run.events.length} events) ↗</button><button type="button" onClick={event => { openRawLogs(true); event.currentTarget.closest('details')!.open = false; }}>Download logs ↓</button></div></details>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md run-view-pr" href={pr.message} target="_blank" rel="noreferrer">Open PR #{pr.message.split('/').pop()} ↗</a>}</div>
     </div>
+    {(run.prompt || run.issue_body) && <div className="run-request">
+      <MessageSquare size={17}/><div><span>You asked</span><p>{run.prompt || run.issue_body}</p></div>
+    </div>}
     <dl className="run-stats">
-      <div><dt>Changes</dt><dd>{diffs.length} file{diffs.length === 1 ? '' : 's'} <span className="run-add">+{added}</span> <span className="run-del">−{removed}</span></dd></div>
-      <div><dt>Attempts</dt><dd>{attempt}{stoppedAttempts > 0 && <small> · {stoppedAttempts} stopped</small>}</dd></div>
-      <div><dt>Steps · notes</dt><dd>{steps.length}<small> · {progressNotes} notes</small></dd></div>
-      <div><dt>Duration</dt><dd>{took}</dd></div>
+      <div><FileDiff size={17}/><div><dt>Changes</dt><dd><b className="run-add">+{added}</b> <b className="run-del">−{removed}</b></dd><small>{diffs.length} file{diffs.length === 1 ? '' : 's'}</small></div></div>
+      <div><ShieldCheck size={17}/><div><dt>Checks</dt><dd>{checks.length ? `${passed} / ${checks.length}` : '—'}</dd><small>{!checks.length ? 'No checks reported' : passed === checks.length ? 'All passed' : 'Passed'}</small></div></div>
+      <div><Clock3 size={17}/><div><dt>Duration</dt><dd>{took}</dd><small>{steps.length} steps{attempt > 1 && `, ${attempt - 1} ${attempt === 2 ? 'retry' : 'retries'}`}</small></div></div>
     </dl>
-    <div className="run-layout"><div className="run-main">
-    {showDiff ? <Changes files={diffs}/> : <>
     {extras}
+    <div className="run-overview">
+      <section className="run-preview" aria-label="Changes preview">
+        <div className="run-preview-head">
+          <FileDiff size={16}/><h2>Changes</h2>
+          {diffs[0] && <><span title={diffs[0].name}>{diffs[0].name}</span>
+            <button ref={diffTrigger} type="button" onClick={() => setShowDiff(true)}>View {diffs.length} file{diffs.length === 1 ? '' : 's'} →</button></>}
+        </div>
+        {diffs[0] ? <div className="run-diff"><DiffBody file={diffs[0]}/></div> : <p className="run-step-note">No changes available yet.</p>}
+      </section>
+      <div className="run-activity">
       <section className="run-timeline" aria-label="Timeline">
         <div className="run-timeline-head">
-          <h2>Timeline</h2>
+          <h2><Activity size={16}/> What the agent did</h2>
           <div className="run-timeline-actions">
-            {latestKey && (openKey !== latestKey || collapsedAttempts.includes(latestStep.events[0].attempt)) && <button type="button" className="run-latest-logs" onClick={() => { setSelection(undefined); setCollapsedState({ runId: run.id, attempts: collapsedAttempts.filter(number => number !== latestStep.events[0].attempt) }); }}>See latest logs ↓</button>}
-            <span className="run-live"><span className="ui-dot"/>{live ? 'Updates automatically' : 'Finished'}</span>
+            {latestKey && (live || selection) && (openKey !== latestKey || collapsedAttempts.includes(latestStep.events[0].attempt)) && <button type="button" className="run-latest-logs" onClick={() => { setSelection({ openKey: latestKey }); setCollapsedState({ runId: run.id, attempts: collapsedAttempts.filter(number => number !== latestStep.events[0].attempt) }); }}>See latest logs ↓</button>}
+            <span className="run-live">{live ? 'Updates automatically' : `${steps.length} steps`}</span>
           </div>
         </div>
         {refreshFailed && <p className="run-step-note" role="alert">Unable to refresh the timeline. Try again.</p>}
@@ -318,32 +446,33 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
               const panelId = `run-${run.id}-step-${step.key}`;
               const requestingModel = active && !!run.model && /waiting for sie|asking sie for a final report|generating an implementation plan with sie/i.test(step.events.at(-1)?.message ?? '');
               const marker = <StepMarker active={active} requestingModel={requestingModel} model={run.model} step={step}/>;
-              const when = <span className="run-step-time">{time(step.at)}{step.seconds !== null && ` · ${duration(step.seconds)}`}</span>;
-              if (stopped) return <li key={step.key} className="run-step-compact">
-                {marker}
-                <span className="run-step-title">{step.kind === 'stopped' ? `Stopped by user — retried as Attempt ${group.attempt + 1}` : step.title}</span>{when}
-              </li>;
+              const elapsed = <span className="run-step-time" title={`Started at ${time(step.at)}`}>
+                {step.seconds === null ? '—' : duration(step.seconds)}
+              </span>;
+              if (stopped) {
+                const title = step.kind === 'stopped' ? `Stopped by user — retried as Attempt ${group.attempt + 1}` : step.title;
+                return <li key={step.key} className="run-step-compact">
+                  {marker}<span className="run-step-title" title={title}>{title}</span>{elapsed}
+                </li>;
+              }
               return <li key={step.key}>
                 <button type="button" className="run-step-toggle" aria-expanded={expanded} aria-controls={panelId}
-                  onClick={() => setSelection(!expanded && step.key === latestKey ? undefined : { openKey: expanded ? null : step.key })}>
+                  onClick={() => setSelection(!expanded && live && step.key === latestKey ? undefined : { openKey: expanded ? null : step.key })}>
                   {marker}
-                  <span className="run-step-title">{step.title}{active && <span className="sr-only"> in progress</span>}</span>
-                  {when}
+                  <span className="run-step-title" title={step.title}>{step.title}{active && <span className="sr-only"> in progress</span>}</span>
+                  {elapsed}
                   <svg className="run-step-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
                 </button>
-                <div className="run-step-body" id={panelId} hidden={!expanded}>{expanded && <StepLogs step={step} latest={step.key === latestKey} arriving={arrivingEvents} onFollowingChange={following => setSelection(current => following ? (current?.openKey === step.key ? undefined : current) : (current?.openKey === step.key ? current : { openKey: step.key }))}/>}</div>
+                <div className="run-step-body" id={panelId} hidden={!expanded}>{expanded && <StepLogs step={step} latest={step.key === latestKey} arriving={arrivingEvents} onFollowingChange={following => setSelection(current => following ? (live && current?.openKey === step.key ? undefined : current) : (current?.openKey === step.key ? current : { openKey: step.key }))}/>}</div>
               </li>;
             })}</ol>
           </div>;
         })}</div> : <p className="run-step-note">Waiting for worker activity.</p>}
         {!live && usedModel && run.model && <div className="run-model-attribution"><SieModelBadge model={run.model}/><span>Model <strong>{modelLabel(run.model)}</strong> via Superlinked SIE</span></div>}
-      </section></>}
+      </section>
+      {pullRequest && <PullRequestAside pullRequest={pullRequest} url={pr?.message}/>}
       </div>
-      <div className="run-aside">
-        <button type="button" className="run-diff-tab" aria-pressed={showDiff} onClick={() => setShowDiff(open => !open)}><span>{showDiff ? '← Timeline' : 'Diff'}</span><span>{diffs.length} file{diffs.length === 1 ? '' : 's'} · <b className="run-add">+{added}</b> <b className="run-del">−{removed}</b> {showDiff ? '' : '→'}</span></button>
-        {pullRequest && <PullRequestAside pullRequest={pullRequest} url={pr?.message}/>}
-        <Card title="Details"><dl className="run-details">{(details ?? []).map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl></Card>
-      </div>
+    </div>
     </div>
   </Page>;
 }

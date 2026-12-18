@@ -729,8 +729,8 @@ main:has(> .home-content) { min-height: 100dvh; }
 .thread-search:focus-within { border-color: var(--primary-foreground); }
 .thread-search input { width: 100%; min-width: 0; height: 34px; border: 0; outline: 0; background: transparent; color: var(--foreground); font: inherit; font-size: 14px; }
 .thread-search input::placeholder { color: var(--muted-foreground); }
-.thread-new, .thread-footer a { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 7px; color: var(--secondary-foreground); }
-.thread-new:hover, .thread-footer a:hover { color: var(--foreground-strong); background: var(--secondary-hover); }
+.thread-new { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 7px; color: var(--secondary-foreground); }
+.thread-new:hover { color: var(--foreground-strong); background: var(--secondary-hover); }
 
 .side-runs { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .attention-threads { flex: 1 1 0; min-height: 90px; overflow: auto; }
@@ -757,7 +757,6 @@ main:has(> .home-content) { min-height: 100dvh; }
 .side-group[open] summary::after { transform: rotate(45deg); }
 .thread-empty { margin: 0; padding: 6px 10px 10px; color: var(--secondary-foreground); font-size: 12px; }
 .thread-live { margin: 0; padding: 6px 10px 0; font-size: 12px; }
-.thread-footer { display: flex; gap: 6px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 
 .home-compose { display: flex; flex-direction: column; justify-content: center; width: 100%; max-width: 880px; min-height: 100%; margin: 0 auto; padding-bottom: 60px; }
 .home-compose h1 { margin: 0 0 8px; font-size: 30px; font-weight: 500; }
@@ -828,7 +827,6 @@ button:disabled { opacity: .65; cursor: progress; }
     .home-sidebar { padding: 10px 8px; border-right: 0; border-bottom: 1px solid var(--border); }
     .side-runs { display: block; max-height: 360px; overflow: auto; }
     .attention-threads, .side-bottom { min-height: 0; max-height: none; overflow: visible; }
-    .thread-footer { display: none; }
     .thread-new, .thread-search input { height: 40px; }
     .thread-new { width: 40px; }
     .home-main { overflow: visible; padding: 24px; }

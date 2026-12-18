@@ -13,6 +13,6 @@ export async function AppSidebar({ activeTab }: { activeTab?: string }) {
     if (!session?.token || !session.userId) return <><Sidebar activeTab={activeTab}/><PostHogIdentify/></>;
     const repository = await getConnection(session.userId).catch(() => undefined);
     const attention = repository ? await attentionRunIds(session.userId, repository.name).catch(() => []) : [];
-    return <><Sidebar activeTab={activeTab} user={session.user} repository={repository?.name} attention={attention} scope={repository ? `${session.userId}:${repository.id}` : ''}/><PostHogIdentify userId={session.userId} login={session.user}/></>;
+    return <><Sidebar activeTab={activeTab} user={session.user} attention={attention} scope={repository ? `${session.userId}:${repository.id}` : ''}/><PostHogIdentify userId={session.userId} login={session.user}/></>;
   } catch { return <><Sidebar activeTab={activeTab}/><PostHogIdentify/></>; }
 }

@@ -16,6 +16,8 @@ export async function threadList(userId: string, repository: Repository): Promis
   const items: { at: number; summary: ThreadSummary }[] = [
     ...runs.map(run => ({ at: run.created_at.getTime(), summary: {
       ...threadState({ status: run.status, events: run.has_pull_request ? [{ kind: 'pull_request' }] : [] }),
+      runStatus: run.status,
+      pullRequestNumber: run.pull_request_number,
       id: run.id, issue: run.issue_number, title: run.title || 'Task', parentRunId: run.parent_run_id ?? undefined, age: threadAge(run.created_at, now), version: `${run.status}:${run.updated_at.toISOString()}:${run.last_reply_id ?? ''}`,
       indicator: run.status === 'awaiting_approval' ? 'input' as const : run.status === 'completed' ? 'completed' as const : ['queued', 'inspecting'].includes(run.status) ? 'working' as const : undefined,
     } })),
