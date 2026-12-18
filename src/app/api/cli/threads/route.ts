@@ -1,7 +1,8 @@
 import { after, NextResponse, type NextRequest } from 'next/server';
 import pg from 'pg';
 import { getConnection } from '../../../../lib/connections';
-import { bearerUser, repositories, snapshotDefaultBranch, verifyRepository } from '../../../../lib/github';
+import { cliIdentity } from '../../../../lib/cli-sessions';
+import { repositories, snapshotDefaultBranch, verifyRepository } from '../../../../lib/github';
 import { threadDetail, threadList } from '../../../../lib/home-threads';
 import { availableModels } from '../../../../lib/models';
 import { enqueueRun, scheduleQueuedRun, stopRun } from '../../../../lib/runs';
@@ -15,7 +16,7 @@ const reply = (data: unknown, status = 200) => NextResponse.json(data, { status,
 
 async function access(request: NextRequest, requestedRepository?: string) {
   const authorization = request.headers.get('authorization');
-  const user = await bearerUser(authorization);
+  const user = (await cliIdentity(request))?.owner;
   if (!user) return null;
   const saved = await getConnection(user);
   const token = authorization!.slice(7);
@@ -30,7 +31,7 @@ export async function GET(request: NextRequest) {
     if (requested !== null && !/^[1-9]\d{0,15}$/.test(requested)) return reply({ error: 'Invalid repository.' }, 400);
     if (request.nextUrl.searchParams.has('projects')) {
       const authorization = request.headers.get('authorization');
-      if (!await bearerUser(authorization)) return reply({ error: 'Unauthorized.' }, 401);
+      if (!await cliIdentity(request)) return reply({ error: 'Unauthorized.' }, 401);
       const projects = await repositories(authorization!.slice(7));
       const models = await availableModels().catch(() => []);
       return reply({ projects: projects.map(({ id, name }) => ({ id, name })), models });

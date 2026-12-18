@@ -32,13 +32,27 @@ test('CLI web thread API checks account and live repository access', async t => 
   const { saveConnection } = await import('../../../../lib/connections.ts');
   const { createChat } = await import('../../../../lib/thread-chat.ts');
   const { GET, POST } = await import('./route.ts');
+  const { cliSessionHash } = await import('../../../../lib/cli-sessions.ts');
+  const sessionDb = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  const tokens = new Map<string, string>();
+  for (const [name, owner] of Object.entries({ owner: '1', other: '2' })) {
+    const token = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
+    await sessionDb.query('INSERT INTO cli_sessions (token_hash, owner, device_id) VALUES ($1,$2,$3)', [cliSessionHash(token), owner, crypto.randomUUID()]);
+    tokens.set(name, token);
+  }
+  t.after(async () => {
+    await sessionDb.query('DELETE FROM cli_sessions WHERE token_hash=ANY($1)', [[...tokens.values()].map(cliSessionHash)]);
+    await sessionDb.end();
+  });
+  const cliHeaders = (token: string) => ({ Authorization: `Bearer ${token}`, 'X-Eniloop-Cli-Session': tokens.get(token) ?? '0'.repeat(64) });
+
   const repo = { id: 42, name: 'owner/repo', installation: 7 };
   await saveConnection('1', 'owner', repo, 'token', Date.now() + 600000);
   await saveConnection('2', 'other', repo, 'token', Date.now() + 600000);
   const own = await createChat('1', repo, 'model', 'Private chat');
   const other = await createChat('2', repo, 'model', 'Other chat');
-  const get = (token: string, query = '') => GET(new NextRequest(`http://localhost:3000/api/cli/threads${query}`, { headers: { Authorization: `Bearer ${token}` } }));
-  const post = (token: string, body: unknown) => POST(new NextRequest('http://localhost:3000/api/cli/threads', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+  const get = (token: string, query = '') => GET(new NextRequest(`http://localhost:3000/api/cli/threads${query}`, { headers: cliHeaders(token) }));
+  const post = (token: string, body: unknown) => POST(new NextRequest('http://localhost:3000/api/cli/threads', { method: 'POST', headers: { ...cliHeaders(token), 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
   assert.equal((await get('invalid')).status, 401);
   const list = await (await get('owner')).json() as { scope: string; threads: { id: string }[] };
   assert.equal(list.scope, '1:42');

@@ -3,7 +3,7 @@ import nextEnv from '@next/env';
 import { createInterface } from 'node:readline/promises';
 import { runLocalAgent } from './agent.ts';
 import { remoteCommand } from './remote.ts';
-import { ensurePresence, installPresence, runPresence, uninstallPresence } from './presence.ts';
+import { ensurePresence, installPresence, machineId, runPresence, uninstallPresence } from './presence.ts';
 import { startThreadsMcp } from './threads-mcp.ts';
 import { loadSettings, saveSettings, validRemoteUrl } from './settings.ts';
 import { modes, type Mode } from './modes.ts';
@@ -87,13 +87,17 @@ async function main(args: string[]) {
       if (!validRemoteUrl(url)) throw new Error('Use an HTTPS origin, such as https://eniloop.example.com, or a localhost HTTP origin.');
       const clientId = await appClientId(url);
       if (!clientId) throw new Error(`Could not sign in through ${url}. The app is unreachable or does not support CLI sign-in yet.`);
-      await login(clientId);
+      await login(clientId, url, await machineId());
       saveSettings({ ...loadSettings(), remoteUrl: url });
       try { await installPresence(fileURLToPath(import.meta.url)); process.stdout.write('Background machine presence enabled.\n'); }
       catch { process.stderr.write('Could not start background presence. Run eniloop presence install to retry.\n'); }
     }
     else if (command === 'logout') { await uninstallPresence(); await logout(); }
-    else await status();
+    else {
+      const url = appUrl();
+      if (!validRemoteUrl(url)) throw new Error('The app URL must be an HTTPS origin or localhost HTTP origin.');
+      await status(url);
+    }
     return;
   }
   if (command === 'presence') {

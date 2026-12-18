@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { NextResponse, type NextRequest } from 'next/server';
-import { bearerUser, config, equal, getSession } from '../../../lib/github';
+import { cliIdentity } from '../../../lib/cli-sessions';
+import { config, equal, getSession } from '../../../lib/github';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const digest = (secret: string) => createHash('sha256').update(secret).digest('hex');
@@ -9,9 +10,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const headers = { 'Cache-Control': 'private, no-store' };
 const reply = (value: unknown, status = 200) => NextResponse.json(value, { status, headers });
 
-async function owner(request: NextRequest, csrf?: unknown) {
-  const authorization = request.headers.get('authorization');
-  if (authorization?.startsWith('Bearer ')) return bearerUser(authorization);
+async function webOwner(request: NextRequest, csrf?: unknown) {
   const session = await getSession(request.cookies.get('eniloo')?.value);
   if (!session?.token || !session.userId || !session.csrf) return null;
   if (request.method !== 'GET' && (request.headers.get('origin') !== config().origin || !equal(csrf, session.csrf))) return null;
@@ -20,7 +19,7 @@ async function owner(request: NextRequest, csrf?: unknown) {
 
 export async function GET(request: NextRequest) {
   try {
-    const user = await owner(request);
+    const user = request.headers.has('authorization') ? (await cliIdentity(request))?.owner : await webOwner(request);
     if (!user) return reply({ error: 'Unauthorized' }, 401);
     const rows = await pool.query(`SELECT id, name, device_id, snapshot, seen_at, seen_at > now() - interval '20 seconds' AS online, seen_at < now() - interval '30 days' AS shelved
       FROM remote_machines WHERE owner=$1 ORDER BY seen_at DESC LIMIT 100`, [user]);
@@ -53,7 +52,11 @@ export async function POST(request: NextRequest) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        await client.query('UPDATE remote_machines SET seen_at=now(), snapshot=$2 WHERE id=$1', [body.id, JSON.stringify(body.snapshot)]);
+        const updated = await client.query('UPDATE remote_machines SET seen_at=now(), snapshot=$2 WHERE id=$1 AND secret_hash=$3', [body.id, JSON.stringify(body.snapshot), digest(body.secret)]);
+        if (!updated.rowCount) {
+          await client.query('ROLLBACK');
+          return reply({ error: 'Machine not found.' }, 404);
+        }
         if (machine.rows[0].device_id) await client.query('INSERT INTO machine_presence (id, owner, name) VALUES ($1,$2,$3) ON CONFLICT (owner,id) DO UPDATE SET name=EXCLUDED.name, seen_at=now()', [machine.rows[0].device_id, machine.rows[0].owner, machine.rows[0].name]);
         if (body.ack) await client.query('DELETE FROM remote_commands WHERE machine_id=$1 AND id <= $2', [body.id, body.ack]);
         const commands = await client.query("SELECT id::text, payload FROM remote_commands WHERE machine_id=$1 AND (created_at > now() - interval '30 seconds' OR (payload->>'type' IN ('message','delegate') AND created_at > now() - interval '1 day')) ORDER BY id LIMIT 100", [body.id]);
@@ -90,19 +93,52 @@ export async function POST(request: NextRequest) {
         return reply({ commands: commands.rows, machines: peers.rows, parents, exec });
       } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
     }
-    const user = await owner(request, body.csrf);
+    if (body.action === 'revoke' || body.action === 'remove') {
+      const user = await webOwner(request, body.csrf);
+      if (!user || request.headers.has('authorization')) return reply({ error: 'Unauthorized' }, 401);
+      if (typeof body.id !== 'string' || !uuid.test(body.id) || typeof body.legacy !== 'boolean') return reply({ error: 'Invalid machine.' }, 400);
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const params = [user, body.id];
+        const target = body.legacy ? 'id=$2 AND device_id IS NULL' : 'device_id=$2';
+        if (body.action === 'remove') {
+          // Keep heartbeats and reconnects from changing the machine while checking and removing it.
+          if (!body.legacy) await client.query('SELECT 1 FROM cli_sessions WHERE owner=$1 AND device_id=$2 FOR UPDATE', params);
+          const connections = await client.query<{ online: boolean }>(`SELECT seen_at > now() - interval '20 seconds' AS online
+            FROM remote_machines WHERE owner=$1 AND ${target} FOR UPDATE`, params);
+          const presence = body.legacy ? null : await client.query("SELECT 1 FROM machine_presence WHERE owner=$1 AND id=$2 AND seen_at > now() - interval '90 seconds'", params);
+          if (connections.rows.some(connection => connection.online) || presence?.rowCount) {
+            await client.query('ROLLBACK');
+            return reply({ error: 'This machine is online. Disconnect it before removing it.' }, 409);
+          }
+        } else if (!body.legacy) {
+          await client.query('DELETE FROM cli_sessions WHERE owner=$1 AND device_id=$2', params);
+        }
+        await client.query(`DELETE FROM remote_machines WHERE owner=$1 AND ${target}`, params);
+        if (!body.legacy) await client.query('DELETE FROM machine_presence WHERE owner=$1 AND id=$2', params);
+        await client.query('COMMIT');
+        return reply({ ok: true });
+      } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+    }
+    const cli = request.headers.has('authorization') ? await cliIdentity(request) : null;
+    const user = request.headers.has('authorization') ? cli?.owner : await webOwner(request, body.csrf);
     if (!user) return reply({ error: 'Unauthorized' }, 401);
     if (body.action === 'heartbeat') {
       if (typeof body.id !== 'string' || !uuid.test(body.id) || typeof body.name !== 'string' || !body.name.trim() || body.name.length > 200) return reply({ error: 'Invalid machine.' }, 400);
-      await pool.query('INSERT INTO machine_presence (id, owner, name) VALUES ($1,$2,$3) ON CONFLICT (owner,id) DO UPDATE SET name=EXCLUDED.name, seen_at=now()', [body.id, user, body.name.trim()]);
-      return reply({ ok: true });
+      if (!cli || body.id.toLowerCase() !== cli.device_id) return reply({ error: 'Sign in again on this machine with eniloop login.' }, 401);
+      const updated = await pool.query(`INSERT INTO machine_presence (id, owner, name)
+        SELECT device_id, owner, $2 FROM cli_sessions WHERE token_hash=$1 FOR SHARE
+        ON CONFLICT (owner,id) DO UPDATE SET name=EXCLUDED.name, seen_at=now()`, [cli.hash, body.name.trim()]);
+      return updated.rowCount ? reply({ ok: true }) : reply({ error: 'CLI sign-in was revoked. Run eniloop login again.' }, 401);
     }
     if (body.action === 'register') {
       if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 200) return reply({ error: 'Invalid name.' }, 400);
-      if (body.deviceId !== undefined && (typeof body.deviceId !== 'string' || !uuid.test(body.deviceId))) return reply({ error: 'Invalid machine.' }, 400);
+      if (!cli || typeof body.deviceId !== 'string' || body.deviceId.toLowerCase() !== cli.device_id) return reply({ error: 'Sign in again on this machine with eniloop login.' }, 401);
       const id = randomUUID(), secret = randomBytes(32).toString('hex');
-      await pool.query('INSERT INTO remote_machines (id, owner, secret_hash, name, device_id) VALUES ($1,$2,$3,$4,$5)', [id, user, digest(secret), body.name.trim(), body.deviceId ?? null]);
-      return reply({ id, secret });
+      const created = await pool.query(`INSERT INTO remote_machines (id, owner, secret_hash, name, device_id)
+        SELECT $2, owner, $3, $4, device_id FROM cli_sessions WHERE token_hash=$1 FOR SHARE`, [cli.hash, id, digest(secret), body.name.trim()]);
+      return created.rowCount ? reply({ id, secret }) : reply({ error: 'CLI sign-in was revoked. Run eniloop login again.' }, 401);
     }
     if (body.action === 'command') {
       if (typeof body.id !== 'string' || !uuid.test(body.id) || !body.command || typeof body.command !== 'object' || Array.isArray(body.command)) return reply({ error: 'Invalid command.' }, 400);

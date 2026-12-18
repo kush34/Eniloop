@@ -34,6 +34,8 @@ For an existing database, also apply `psql "$DATABASE_URL" -f src/worker/db/migr
 
 For workflows that run on a connected CLI machine on an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-machine-exec.sql`.
 
+Before deploying per-machine CLI access controls on an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-cli-sessions.sql`. Update the CLI and run `eniloop login` once on each machine to create a revocable sign-in.
+
 For Rules on an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-rules.sql`. The Rules tab initially shows an empty state. Repository maintainers can add rules manually and change their saved enablement. New manual rules start disabled. Rules approved from feedback start enabled and are included in subsequent runs.
 
 Set `E2B_API_KEY` in `.env` to run the coding agent. Each attempt creates a sandbox that can reach only package registries, checks out the pinned commit, runs agent commands, records a diff, publishes a branch and opens a pull request, and destroys the sandbox. Sandbox creation may incur E2B charges. The worker runs `npm ci` in the sandbox when the repository root has a `package-lock.json`; the agent installs anything else from the allowed registries (`PACKAGE_REGISTRIES` in `src/worker/sandbox/dependencies.ts`). Other hosts, including GitHub, are blocked. Branch protections or repository policy may prevent publication.

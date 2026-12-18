@@ -1,6 +1,6 @@
 import { SIEClient, type ChatCompletionChunk, type ChatCompletionRequest, type ChatMessage } from '@superlinked/sie-sdk';
 import type { ModelSummary } from '../worker/agent/check-models.ts';
-import { currentCredentials, signedIn } from './auth.ts';
+import { cliHeaders, currentCredentials, signedIn } from './auth.ts';
 import { loadSettings, validRemoteUrl } from './settings.ts';
 import { shellEnv } from './update.ts';
 
@@ -34,8 +34,8 @@ export function modelSource(): { kind: 'sie' | 'app'; url: string } {
 
 function appClient(url: string): ModelClient {
   async function request<T>(body?: unknown) {
-    const { accessToken } = await currentCredentials();
-    const response = await fetch(`${url}/api/cli/model`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${accessToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(130000), redirect: 'error' });
+    const credentials = await currentCredentials();
+    const response = await fetch(`${url}/api/cli/model`, { method: body ? 'POST' : 'GET', headers: { ...cliHeaders(credentials), ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(130000), redirect: 'error' });
     const data = await response.json().catch(() => ({})) as T & { error?: unknown };
     if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : `Eniloop request failed (HTTP ${response.status}).`);
     return data;
@@ -46,8 +46,8 @@ function appClient(url: string): ModelClient {
     defaultModel: async () => (await request<List>()).default,
     chatCompletions: body => request(body),
     async *streamChatCompletions(body, signal) {
-      const { accessToken } = await currentCredentials();
-      const response = await fetch(`${url}/api/cli/model`, { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }), signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(130000)]), redirect: 'error' });
+      const credentials = await currentCredentials();
+      const response = await fetch(`${url}/api/cli/model`, { method: 'POST', headers: { ...cliHeaders(credentials), 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }), signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(130000)]), redirect: 'error' });
       if (!response.ok) { const data = await response.json().catch(() => ({})) as { error?: string }; throw new Error(data.error || `Eniloop request failed (HTTP ${response.status}).`); }
       // Older app deployments return the complete JSON response even when streaming was requested.
       if (!response.headers.get('content-type')?.includes('text/event-stream')) {

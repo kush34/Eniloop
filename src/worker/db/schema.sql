@@ -297,6 +297,13 @@ CREATE TABLE machine_presence (
 );
 CREATE INDEX machine_presence_owner_seen ON machine_presence (owner, seen_at);
 
+CREATE TABLE cli_sessions (
+  token_hash text PRIMARY KEY,
+  owner text NOT NULL,
+  device_id uuid NOT NULL,
+  UNIQUE (owner, device_id)
+);
+
 -- Online CLI instances and their account-scoped remote control queues.
 CREATE TABLE remote_machines (
   id uuid PRIMARY KEY,

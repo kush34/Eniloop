@@ -1,6 +1,6 @@
 import { hostname } from 'node:os';
 import { machineId } from './presence.ts';
-import { credentialsForRemote } from './auth.ts';
+import { cliHeaders, credentialsForRemote } from './auth.ts';
 import type { RemoteCommand } from './remote-commands.ts';
 import { appUrl } from './model-client.ts';
 import { validRemoteUrl } from './settings.ts';
@@ -18,28 +18,38 @@ function server() {
   if (!validRemoteUrl(value)) throw new Error('The remote URL must be an HTTPS origin or localhost HTTP origin.');
   return `${value}/api/remote`;
 }
-async function request(body?: unknown, token?: string, path = '/api/remote', timeout = 15000) {
+class RemoteRequestError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request(body?: unknown, credentials?: Awaited<ReturnType<typeof credentialsForRemote>>, path = '/api/remote', timeout = 15000) {
   const url = new URL(path, server());
-  const response = await fetch(url, { method: body ? 'POST' : 'GET', headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(timeout), redirect: 'error' });
+  const response = await fetch(url, { method: body ? 'POST' : 'GET', headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(credentials ? cliHeaders(credentials) : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(timeout), redirect: 'error' });
   const data = await response.json() as Record<string, unknown>;
-  if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Remote request failed.');
+  if (response.status === 401 && credentials) throw new RemoteRequestError('CLI sign-in is no longer valid. Run eniloop login again.', 401);
+  if (!response.ok) throw new RemoteRequestError(typeof data.error === 'string' ? data.error : 'Remote request failed.', response.status);
   return data;
 }
 /** Authenticated access to the same remote relay used by the CLI. */
 export async function remoteRequest(body?: unknown) {
-  return request(body, (await credentialsForRemote()).accessToken);
+  return request(body, await credentialsForRemote());
 }
 export async function dispositionRequest(body?: unknown) {
-  return request(body, (await credentialsForRemote()).accessToken, '/api/thread-dispositions');
+  return request(body, await credentialsForRemote(), '/api/thread-dispositions');
 }
 export async function webThreadsRequest(params?: { id?: string; kind?: 'run' | 'chat'; repository_id?: string; projects?: string }, body?: unknown) {
   const query = params ? `?${new URLSearchParams(Object.entries(params).filter((entry): entry is [string, string] => entry[1] !== undefined))}` : '';
-  return request(body, (await credentialsForRemote()).accessToken, `/api/cli/threads${query}`, body ? 120000 : 15000);
+  return request(body, await credentialsForRemote(), `/api/cli/threads${query}`, body ? 120000 : 15000);
 }
 export async function remoteCommand(args: string[]) {
-  const token = (await credentialsForRemote()).accessToken;
+  const credentials = await credentialsForRemote();
   if (args.length === 1 && args[0] === 'machines') {
-    const data = await request(undefined, token);
+    const data = await request(undefined, credentials);
     for (const machine of data.machines as Machine[]) process.stdout.write(`${machine.id}  ${machine.online ? 'online ' : 'offline'}  ${machine.name}\n${JSON.stringify(machine.snapshot, null, 2)}\n`);
     return;
   }
@@ -51,7 +61,7 @@ export async function remoteCommand(args: string[]) {
   else if (action === 'mode' && id && session && rest.length === 1 && ['auto', 'plan', 'supervised'].includes(rest[0])) command = { type: 'mode', session, mode: rest[0] };
   else throw new Error('Use remote machines | new <machine> | send <machine> <session> <text> | cancel <machine> <session> | mode <machine> <session> <mode>.');
   if (command.type === 'input' || command.type === 'cancel') {
-    const data = await request(undefined, token);
+    const data = await request(undefined, credentials);
     const target = (data.machines as Machine[]).find(machine => machine.id === id && machine.online)?.snapshot.sessions?.find(item => item.id === session);
     if (!target) throw new Error('Online session not found.');
     if (command.type === 'input') {
@@ -63,13 +73,13 @@ export async function remoteCommand(args: string[]) {
       command.expected = target.runId;
     }
   }
-  await request({ action: 'command', id, command }, token);
+  await request({ action: 'command', id, command }, credentials);
   process.stdout.write('Command queued. Use remote machines to inspect progress.\n');
 }
 
 export async function startRemote(snapshot: () => unknown, handle: (command: RemoteCommand, commandId: string) => void | Promise<void>, onError: (message: string) => void, onMachines: (machines: RemoteMachine[]) => void = () => {}, onParents: (parents: RemoteParent[]) => void = () => {}) {
-  const token = (await credentialsForRemote()).accessToken;
-  const registration = await request({ action: 'register', name: hostname(), deviceId: await machineId() }, token);
+  const credentials = await credentialsForRemote();
+  const registration = await request({ action: 'register', name: hostname(), deviceId: await machineId() }, credentials);
   const id = String(registration.id), secret = String(registration.secret);
   // Workflow steps run in the background so a long command never delays the heartbeat or other commands.
   const executor = createExecutor(async (op, result) => {
@@ -96,10 +106,26 @@ export async function startRemote(snapshot: () => unknown, handle: (command: Rem
         if (ack && BigInt(item.id) <= BigInt(ack)) continue;
         await handle(item.payload, item.id); ack = item.id;
       }
-    } catch (error) { failures++; if (failures >= 3) { onMachines([]); onParents([]); if (!failed) onError(`${error instanceof Error ? error.message : 'Remote connection failed.'} Retrying in the background.`); failed = true; } }
+    } catch (error) {
+      if (error instanceof RemoteRequestError && error.status === 404 && !closed) {
+        closed = true;
+        onMachines([]);
+        onParents([]);
+        await executor.stopAll();
+        onError('Remote access ended. Run eniloop login again to reconnect.');
+      } else {
+        failures++;
+        if (failures >= 3) {
+          onMachines([]);
+          onParents([]);
+          if (!failed) onError(`${error instanceof Error ? error.message : 'Remote connection failed.'} Retrying in the background.`);
+          failed = true;
+        }
+      }
+    }
     polling = false;
     if (!closed) timer = setTimeout(poll, failures ? Math.min(2000 * 2 ** failures, 30000) : Date.now() - lastExec < 10000 ? 400 : 2000);
   };
   void poll();
-  return { stopWorkflows: () => executor.stopAll(), stop: () => { closed = true; onParents([]); if (timer) clearTimeout(timer); return Promise.all([executor.stopAll(), request({ action: 'disconnect', id, secret }).then(() => {}, () => {})]).then(() => {}); }, send: async (machineId: string, command: RemoteCommand) => { const credential = await credentialsForRemote(); await request({ action: 'command', id: machineId, command }, credential.accessToken); } };
+  return { stopWorkflows: () => executor.stopAll(), stop: () => { closed = true; onParents([]); if (timer) clearTimeout(timer); return Promise.all([executor.stopAll(), request({ action: 'disconnect', id, secret }).then(() => {}, () => {})]).then(() => {}); }, send: async (machineId: string, command: RemoteCommand) => { const credential = await credentialsForRemote(); await request({ action: 'command', id: machineId, command }, credential); } };
 }
