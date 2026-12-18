@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { BrandLogo, Button, Kbd, Segmented, SettingsGroup, SettingsRow, Toggle } from '../components/ui';
 import { ExecutionLink, useExecutionCache } from './execution-cache';
@@ -10,7 +9,7 @@ import { setDeveloperMode, useDeveloperMode } from './developer-mode';
 import { setPullRequestPreference, usePullRequestPreference } from './pull-request-preference';
 import { SnoozeSettings, useDispositions } from './thread-preferences';
 import { isWorkspaceTab } from '../lib/workspace-tabs';
-import { navigateWorkspace, WorkspaceLink } from './workspace-navigation';
+import { WorkspaceLink } from './workspace-navigation';
 import type { HomeResponse } from '../lib/home-data';
 import type { ExecutionResponse } from '../lib/execution-data';
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
@@ -141,6 +140,21 @@ export function Icon({ name }: { name: string }) {
   return <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 
+const sidebarIcons: Record<string, ReactNode> = {
+  Home: <><path d="m3 10 7.8-6.4a1.9 1.9 0 0 1 2.4 0L21 10M5.5 8.5V19a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V8.5M10 20.5v-5h4v5" /></>,
+  Loops: <><path d="M17 3.5 20.5 7 17 10.5M20 7H8a4 4 0 0 0-4 4m3 9.5L3.5 17 7 13.5M4 17h12a4 4 0 0 0 4-4" /></>,
+  Executions: <><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m7 9 3 3-3 3m6 0h4" /></>,
+  Tickets: <><path d="M5 5h14a2 2 0 0 1 2 2v2.5a2.5 2.5 0 0 0 0 5V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2.5a2.5 2.5 0 0 0 0-5V7a2 2 0 0 1 2-2Zm10 0v2m0 4v2m0 4v2" /></>,
+  Rules: <><path d="M4 7h5m4 0h7M4 17h10m4 0h2" /><circle cx="11" cy="7" r="2" /><circle cx="16" cy="17" r="2" /></>,
+  Connectors: <><path d="m13 7 4 4m-2-6 2-2m2 6 2-2M8.5 15.5 4 20m3-8 5-5 5 5-5 5a3.5 3.5 0 0 1-5-5Z" /></>,
+  Machines: <><rect x="3.5" y="4.5" width="17" height="12" rx="2" /><path d="M8 20h8m-4-3.5V20" /></>,
+  Settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.6 1.6 0 0 0 .32 1.77l.07.07a1.9 1.9 0 0 1-2.69 2.69l-.07-.07a1.6 1.6 0 0 0-1.77-.32 1.6 1.6 0 0 0-.96 1.46v.2a1.9 1.9 0 0 1-3.8 0v-.1a1.6 1.6 0 0 0-1.05-1.47 1.6 1.6 0 0 0-1.77.32l-.07.07a1.9 1.9 0 0 1-2.69-2.69l.07-.07A1.6 1.6 0 0 0 5.31 15a1.6 1.6 0 0 0-1.46-.96h-.2a1.9 1.9 0 0 1 0-3.8h.1a1.6 1.6 0 0 0 1.47-1.05 1.6 1.6 0 0 0-.32-1.77l-.07-.07a1.9 1.9 0 0 1 2.69-2.69l.07.07a1.6 1.6 0 0 0 1.77.32h.08a1.6 1.6 0 0 0 .96-1.46v-.2a1.9 1.9 0 0 1 3.8 0v.1a1.6 1.6 0 0 0 .96 1.47 1.6 1.6 0 0 0 1.77-.32l.07-.07a1.9 1.9 0 0 1 2.69 2.69l-.07.07a1.6 1.6 0 0 0-.32 1.77v.08a1.6 1.6 0 0 0 1.46.96h.2a1.9 1.9 0 0 1 0 3.8h-.1a1.6 1.6 0 0 0-1.46 1.06Z" transform="translate(1.05 1.05) scale(.91)" /></>,
+};
+
+function SidebarIcon({ name }: { name: string }) {
+  return <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{sidebarIcons[name]}</svg>;
+}
+
 function Navigation({ activeTab }: { activeTab: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -163,40 +177,30 @@ function Navigation({ activeTab }: { activeTab: string }) {
 }
 const groups = [['Home', 'Loops', 'Executions', 'Tickets'], ['Rules', 'Connectors', 'Machines', 'Settings']];
 
-export function Sidebar({ activeTab: serverTab, user, repository, attention = [], scope = '' }: { activeTab?: string; user?: string; repository?: string; attention?: string[]; scope?: string }) {
+export function Sidebar({ activeTab: serverTab, user, attention = [], scope = '' }: { activeTab?: string; user?: string; attention?: string[]; scope?: string }) {
   const params = useSearchParams();
   const activeTab = serverTab ?? tabs.find(name => name.toLowerCase() === params.get('tab')) ?? 'Home';
   const { setMode } = useContext(SidebarContext);
   const { cache } = useHomeCache();
-  const router = useRouter();
   const { values, now } = useDispositions();
   const cachedAttention = activeTab === 'Home' && cache.workspace?.scope === scope ? cache.list?.data.attention : undefined;
   const liveAttention = useSidebarValue(cachedAttention ?? attention, attention);
   const count = liveAttention.filter(id => { const state = values[`${scope}:${id}`]; return !(state?.settled === true || (state?.until && state.until > now)); }).length;
-  // Search lives in the Home thread list.
-  function search() {
-    const focus = () => document.querySelector<HTMLInputElement>('.thread-search input')?.focus();
-    if (document.querySelector('.thread-search input')) focus();
-    else {
-      if (isWorkspaceTab(activeTab.toLowerCase())) navigateWorkspace('/?tab=home');
-      else router.push('/?tab=home');
-      window.setTimeout(focus, 600);
-    }
-  }
   return <aside id="main-sidebar">
     <div className="side-brand">
-      <WorkspaceLink href="/?tab=home" className="side-logo" aria-label="EniLoop home"><BrandLogo height={16}/><span className="side-wordmark">EniLoop</span></WorkspaceLink>
+      <WorkspaceLink href="/?tab=home" className="side-logo" aria-label="EniLoop home"><BrandLogo height={12}/><span className="side-wordmark">EniLoop</span></WorkspaceLink>
       <button type="button" className="side-collapse" onClick={() => setMode('collapsed')} aria-label="Collapse sidebar" title="Collapse sidebar"><Icon name="Toggle"/></button>
     </div>
-    <button type="button" className="side-search" onClick={search} aria-label="Search threads"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span></button>
     <nav aria-label="Workspace">{groups.map((group, index) => <div className="side-group-links" key={index}>
       {index === 1 && <div className="side-label">Configure</div>}
-      {group.map(name => <TabLink key={name} name={name} activeTab={activeTab}><Icon name={name}/><span>{name}</span>{name === 'Home' && count > 0 && <span className="side-badge" aria-label={`${count} need attention`}>{count}</span>}</TabLink>)}
+      {group.map(name => <TabLink key={name} name={name} activeTab={activeTab}><SidebarIcon name={name}/><span>{name}</span>{name === 'Home' && count > 0 && <span className="side-badge" aria-label={`${count} need attention`}>{count}</span>}</TabLink>)}
     </div>)}</nav>
     <div className="side-foot">
-      <Link href="/?tab=connectors" className="side-repo"><span className="side-repo-label">Repository</span><span className="side-repo-name"><span className={`ui-dot ${repository ? 'ui-tone-success' : 'ui-tone-neutral'}`} aria-hidden="true"/><span>{repository ?? 'Not connected'}</span></span></Link>
-      {user ? <div className="side-user"><span className="side-avatar" aria-hidden="true">{user.charAt(0).toUpperCase()}</span><span className="side-user-text"><span>{user}</span><small>GitHub</small></span></div>
-        : <a className="side-user" href="/api/auth/login"><span className="side-avatar" aria-hidden="true">?</span><span className="side-user-text"><span>Sign in</span><small>GitHub</small></span></a>}
+      {user ? <WorkspaceLink className="side-user" href="/?tab=settings" aria-label={`Account settings for ${user}`}>
+        <span className="side-avatar" aria-hidden="true">{user.charAt(0).toUpperCase()}<img src={`https://github.com/${encodeURIComponent(user)}.png?size=64`} alt="" onError={event => { event.currentTarget.hidden = true; }}/></span>
+        <span className="side-user-text"><span>{user}</span><small>GitHub</small></span>
+        <svg className="side-user-chevron nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg>
+      </WorkspaceLink> : <a className="side-user" href="/api/auth/login" aria-label="Sign in with GitHub"><span className="side-avatar" aria-hidden="true">?</span><span className="side-user-text"><span>Sign in</span><small>GitHub</small></span></a>}
     </div>
   </aside>;
 }
