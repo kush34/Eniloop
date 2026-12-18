@@ -270,3 +270,11 @@ test('triage receives only executed steps and preserves verification evidence th
   assert.equal(await executeWorkflow(triage, checkpoint, run), 'failed');
   assert.equal(verifyCalls, 1);
 });
+
+test('a workflow may choose a connected machine by its stable device id', () => {
+  const device = '3f2b8c4e-9a1d-4e6f-8b7a-1c2d3e4f5a6b';
+  assert.deepEqual(validateWorkflow({ ...workflow, machine: device }), []);
+  assert.deepEqual(validateWorkflow({ ...workflow, machine: '' }), []);
+  assert.ok(validateWorkflow({ ...workflow, machine: 'my-laptop' }).some(error => error.includes('machine')));
+  assert.ok(validateWorkflow({ ...workflow, machine: 7 as unknown as string }).some(error => error.includes('machine')));
+});

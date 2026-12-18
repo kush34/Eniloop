@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { logoFrame, playLaunchAnimation } from './launch-animation.ts';
+import { animateLogo, drawLogo, logoFrame, logoSize } from './launch-animation.ts';
 
 test('logo frames reveal the original path and finish with both loops', () => {
   const empty = logoFrame(0).join(''), half = logoFrame(0.5).join(''), full = logoFrame(1).join('');
@@ -23,28 +23,30 @@ test('logo frames reveal the original path and finish with both loops', () => {
   assert.equal(filled(400, 475), false);
 });
 
-test('launch draws a short sequence and restores the terminal', async () => {
-  const writes: string[] = [], waits: number[] = [];
-  const output = { isTTY: true, columns: 80, rows: 24, write: (text: string) => { writes.push(text); return true; } };
-  assert.equal(await playLaunchAnimation({ output, env: {}, wait: async ms => { waits.push(ms); } }), true);
-  assert.equal(waits.length, 12);
-  assert.equal(waits.reduce((a, b) => a + b, 0), 480);
-  assert.equal(writes.filter(text => text.includes('ENILOOP')).length, 12);
-  assert.equal(writes.at(-1), '\x1b[?25h\x1b[?1049l');
+test('compact logo keeps the two loops', () => {
+  const frame = drawLogo(1);
+  assert.equal(frame.length, logoSize.rows);
+  assert.ok(frame.every(line => line.length === logoSize.columns));
+  assert.ok(frame.join('').trim().length > 0);
+  assert.equal(drawLogo(0).join('').trim(), '');
 });
 
-test('launch skips animation when motion is disabled or terminal is unsuitable', async () => {
-  const writes: string[] = [];
-  const output = { isTTY: true, columns: 80, rows: 24, write: (text: string) => { writes.push(text); return true; } };
-  for (const env of [{ NO_MOTION: '1' }, { REDUCE_MOTION: '1' }, { TERM: 'dumb' }]) assert.equal(await playLaunchAnimation({ output, env }), true);
-  assert.equal(await playLaunchAnimation({ output: { ...output, isTTY: false }, env: {} }), true);
-  assert.equal(await playLaunchAnimation({ output: { ...output, columns: 20 }, env: {} }), true);
-  assert.deepEqual(writes, []);
+test('logo draws gradually in place and stops at the full logo', () => {
+  const frames: string[][] = [];
+  let tick = () => {}, cleared = 0;
+  const timers = { set: ((fn: () => void) => { tick = fn; return 1; }) as unknown as typeof setInterval, clear: (() => { cleared++; }) as unknown as typeof clearInterval };
+  animateLogo(lines => frames.push(lines), { env: {}, durationMs: 400, intervalMs: 100, timers });
+  assert.equal(frames.length, 1);
+  while (frames.length < 5) tick();
+  assert.deepEqual(frames.at(-1), drawLogo(1));
+  assert.equal(cleared, 1);
+  assert.notDeepEqual(frames[2], frames.at(-1));
 });
 
-test('launch restores the terminal if animation fails', async () => {
-  const writes: string[] = [];
-  const output = { isTTY: true, columns: 80, rows: 24, write: (text: string) => { writes.push(text); return true; } };
-  await assert.rejects(playLaunchAnimation({ output, env: {}, wait: async () => { throw new Error('failed'); } }), /failed/);
-  assert.equal(writes.at(-1), '\x1b[?25h\x1b[?1049l');
+test('logo appears fully drawn when motion is disabled', () => {
+  for (const env of [{ NO_MOTION: '1' }, { REDUCE_MOTION: '1' }, { TERM: 'dumb' }, { CI: '1' }]) {
+    const frames: string[][] = [];
+    animateLogo(lines => frames.push(lines), { env });
+    assert.deepEqual(frames, [drawLogo(1)]);
+  }
 });

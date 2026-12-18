@@ -18,6 +18,8 @@ export type Workflow = {
   description: string;
   retries: number;
   minutes: number;
+  /** Stable device id of the machine that runs the workflow; empty means the cloud sandbox. */
+  machine?: string;
   nodes: Step[];
   edges: Edge[];
 };
@@ -42,6 +44,7 @@ export type StepResult =
   | { type: 'github-issue'; number: number; url: string };
 export type StepOutput = { stepId: string; stepName: string } & StepResult;
 
+export const deviceId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const isStepType = (value: unknown): value is StepType => typeof value === 'string' && Object.hasOwn(stepLabels, value);
 
@@ -89,6 +92,8 @@ export function validateWorkflow(workflow: unknown): string[] {
   const errors = new Set<string>();
   if (typeof name !== 'string' || !name.trim() || name.length > 80 || typeof description !== 'string' || description.length > 300) errors.add('Enter a workflow name and keep the description within 300 characters.');
   if (typeof retries !== 'number' || !Number.isInteger(retries) || retries < 0 || retries > 2 || typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1 || minutes > 30) errors.add('Set 0–2 retries and a time limit between 1 and 30 minutes.');
+  const { machine } = workflow;
+  if (machine !== undefined && (typeof machine !== 'string' || (machine !== '' && !deviceId.test(machine)))) errors.add('Choose a connected machine or the cloud sandbox.');
   const byId = new Map<string, Step>();
   for (const node of nodes as unknown[]) {
     if (!isRecord(node) || typeof node.id !== 'string' || !/^[\w-]{1,80}$/.test(node.id) || byId.has(node.id) || !isStepType(node.type) ||

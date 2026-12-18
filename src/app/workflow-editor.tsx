@@ -12,6 +12,7 @@ import { Tabs } from '../components/ui';
 import type { Repository } from '../lib/github';
 import { WorkflowCanvas, arrangeSteps, canConnect, nodeWidth, nodeHeight, stepIcons, type StepEdge } from './workflow-canvas';
 import { createWorkflowTemplate } from './workflow-templates';
+import { useRemoteMachines } from './remote-machines';
 
 const loops = '/?tab=loops';
 const assistantSuggestions = [
@@ -70,6 +71,7 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
   const [baseline, setBaseline] = useState(draft);
   const [selected, setSelected] = useState<string>();
   const [panel, setPanel] = useState<'step' | 'settings' | 'run'>();
+  const { machines, devices } = useRemoteMachines(panel === 'settings');
   const [assistantOpen, setAssistantOpen] = useState<boolean>();
   const [compact, setCompact] = useState(false);
   const [stepType, setStepType] = useState<StepType>('agent');
@@ -182,7 +184,8 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
   function applyProposal(proposal: Workflow) {
     setUndo(draft);
     setAppliedProposal(proposal);
-    setDraft({ ...proposal, nodes: arrangeSteps(proposal) });
+    // The assistant does not choose where a workflow runs; keep the machine the user picked.
+    setDraft({ ...proposal, machine: draft.machine, nodes: arrangeSteps(proposal) });
     setSelected(undefined);
     setPanel(undefined);
     setNotice(undefined);
@@ -397,6 +400,15 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
               <label>Description<textarea value={draft.description} maxLength={300} rows={3} readOnly={historical} onChange={event => change({ ...draft, description: event.target.value })}/></label>
               <label>Retries after an execution error<input type="number" value={draft.retries} min={0} max={2} readOnly={historical} onChange={event => change({ ...draft, retries: Number(event.target.value) })}/></label>
               <label>Time limit per attempt (minutes)<input type="number" value={draft.minutes} min={1} max={30} readOnly={historical} onChange={event => change({ ...draft, minutes: Number(event.target.value) })}/></label>
+              <label>Run on<select value={draft.machine ?? ''} disabled={historical} onChange={event => change({ ...draft, machine: event.target.value || undefined })}>
+                <option value="">Cloud sandbox</option>
+                {draft.machine && !devices.some(device => device.id === draft.machine) && <option value={draft.machine}>Saved machine · not connected</option>}
+                {devices.filter(device => !device.shelved || device.id === draft.machine).map(device => {
+                  const allowed = machines.some(machine => machine.device_id === device.id && machine.online && machine.snapshot.workflows === true);
+                  return <option key={device.id} value={device.id}>{device.name}{!device.online ? ' · offline' : allowed ? '' : ' · workflows off'}</option>;
+                })}
+              </select></label>
+              {draft.machine && <p>Every step runs on that computer, including repository install scripts. Turn it on there with /settings workflows on.</p>}
               {historical && <Link href={`${loops}&workflow=${saved?.id}`}>Open latest version</Link>}
             </>}
             {panel === 'run' && (!saved || dirty ? <p>Save your changes before starting a run.</p>

@@ -21,7 +21,7 @@ import styles from './remote-machines.module.css';
 
 type Entry = { kind: string; role?: string; text: string; tool?: string };
 export type RemoteSession = { id: string; title: string; mode: string; modelId?: string; liveText?: string; activity: string; busy: boolean; updatedAt?: number; question?: string; questionId?: string; idleId?: string; runId?: string; confirm?: boolean; entries: Entry[] };
-export type RemoteMachine = { id: string; name: string; device_id?: string | null; online: boolean; shelved?: boolean; seen_at?: string; snapshot: { models?: { id: string; name: string }[]; sessions?: RemoteSession[]; version?: string; update?: string; updateError?: { message: string; at: number } } };
+export type RemoteMachine = { id: string; name: string; device_id?: string | null; online: boolean; shelved?: boolean; seen_at?: string; snapshot: { workflows?: boolean; platform?: string; models?: { id: string; name: string }[]; sessions?: RemoteSession[]; version?: string; update?: string; updateError?: { message: string; at: number } } };
 
 export type PresenceDevice = { id: string; name: string; online: boolean; shelved: boolean; seen_at: string };
 

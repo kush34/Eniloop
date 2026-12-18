@@ -6,6 +6,7 @@ import { appUrl } from './model-client.ts';
 import { validRemoteUrl } from './settings.ts';
 import type { TranscriptEntry } from './session-transcript.ts';
 import type { Mode } from './modes.ts';
+import { createExecutor, type ExecItem } from './machine-exec.ts';
 
 export type RemoteSession = { parentId?: string; modelId?: string; id: string; title: string; mode: Mode; activity: string; busy: boolean; updatedAt?: number; idleId?: string; questionId?: string; question?: string; runId?: string; entries: TranscriptEntry[] };
 export type RemoteMachine = { id: string; name: string; device_id?: string | null; online: boolean; snapshot: { sessions?: RemoteSession[]; project?: string; models?: { id: string; name: string }[] } };
@@ -70,22 +71,35 @@ export async function startRemote(snapshot: () => unknown, handle: (command: Rem
   const token = (await credentialsForRemote()).accessToken;
   const registration = await request({ action: 'register', name: hostname(), deviceId: await machineId() }, token);
   const id = String(registration.id), secret = String(registration.secret);
-  let closed = false, failed = false, ack: string | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+  // Workflow steps run in the background so a long command never delays the heartbeat or other commands.
+  const executor = createExecutor(async (op, result) => {
+    try { await request({ action: 'exec-result', id, secret, op, result }); }
+    catch { await new Promise(resolve => setTimeout(resolve, 1000)); await request({ action: 'exec-result', id, secret, op, result }).catch(() => {}); }
+    // The workflow usually queues its next step right away, so look for it soon instead of at the idle interval.
+    lastExec = Date.now();
+    if (!polling && !closed) { if (timer) clearTimeout(timer); timer = setTimeout(poll, 100); }
+  });
+  let lastExec = 0, polling = false;
+  let closed = false, failed = false, failures = 0, ack: string | undefined, timer: ReturnType<typeof setTimeout> | undefined;
   const poll = async () => {
-    if (closed) return;
+    if (closed || polling) return;
+    polling = true;
     try {
       const data = await request({ action: 'poll', id, secret, snapshot: snapshot(), ack });
       if (closed) return;
-      failed = false;
+      failed = false; failures = 0;
       onMachines(Array.isArray(data.machines) ? data.machines as RemoteMachine[] : []);
       onParents(Array.isArray(data.parents) ? data.parents as RemoteParent[] : []);
+      const exec = Array.isArray(data.exec) ? data.exec as ExecItem[] : [];
+      if (exec.length) { lastExec = Date.now(); executor.submit(exec); }
       for (const item of data.commands as { id: string; payload: RemoteCommand }[]) {
         if (ack && BigInt(item.id) <= BigInt(ack)) continue;
         await handle(item.payload, item.id); ack = item.id;
       }
-    } catch (error) { onMachines([]); onParents([]); if (!failed) onError(error instanceof Error ? error.message : 'Remote connection failed.'); failed = true; }
-    if (!closed) timer = setTimeout(poll, 2000);
+    } catch (error) { failures++; if (failures >= 3) { onMachines([]); onParents([]); if (!failed) onError(`${error instanceof Error ? error.message : 'Remote connection failed.'} Retrying in the background.`); failed = true; } }
+    polling = false;
+    if (!closed) timer = setTimeout(poll, failures ? Math.min(2000 * 2 ** failures, 30000) : Date.now() - lastExec < 10000 ? 400 : 2000);
   };
   void poll();
-  return { stop: () => { closed = true; onParents([]); if (timer) clearTimeout(timer); return request({ action: 'disconnect', id, secret }).then(() => {}, () => {}); }, send: async (machineId: string, command: RemoteCommand) => { const credential = await credentialsForRemote(); await request({ action: 'command', id: machineId, command }, credential.accessToken); } };
+  return { stopWorkflows: () => executor.stopAll(), stop: () => { closed = true; onParents([]); if (timer) clearTimeout(timer); return Promise.all([executor.stopAll(), request({ action: 'disconnect', id, secret }).then(() => {}, () => {})]).then(() => {}); }, send: async (machineId: string, command: RemoteCommand) => { const credential = await credentialsForRemote(); await request({ action: 'command', id: machineId, command }, credential.accessToken); } };
 }

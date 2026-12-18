@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
 import { ThreadMessages } from './thread-messages.ts';
-import { BoxRenderable, CliRenderEvents, MarkdownRenderable, RGBA, ScrollBoxRenderable, SelectRenderable, SelectRenderableEvents, SyntaxStyle, TextRenderable, createCliRenderer } from '@opentui/core';
+import { BoxRenderable, CliRenderEvents, MarkdownRenderable, RGBA, ScrollBoxRenderable, SyntaxStyle, TextAttributes, TextRenderable, createCliRenderer } from '@opentui/core';
 import type { ModelClient } from './model-client.ts';
 import { AgentCancelledError, runLocalAgent } from './agent.ts';
 import { contextUsageLabel, contextTokenLabel, type ContextUsage } from './context.ts';
@@ -9,6 +10,10 @@ import { PromptHistory } from './prompt-history.ts';
 import { newSession, SessionStore, type SavedSession } from './sessions.ts';
 import { createPromptInput, setPromptText } from './prompt-input.ts';
 import { createCommandMenu } from './command-menu.ts';
+import { createPicker } from './picker.ts';
+import { createSettingsPanel } from './settings-panel.ts';
+import { theme } from './theme.ts';
+import { createThinking } from './thinking.ts';
 import { generateSessionTitle } from './session-title.ts';
 import { createSessionSelector } from './session-selector.ts';
 import { handleEscape } from './escape-key.ts';
@@ -23,6 +28,7 @@ import { remoteChildMode, updateRemoteParents, validRemoteDelegation } from './r
 import { assertCanUpdate, availableUpdate, cliVersion } from './update.ts';
 
 import { modes, nextMode, type Mode } from './modes.ts';
+import { animateLogo, logoSize } from './launch-animation.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import { findModelChoice, modelLabel, topModels, type ModelChoice } from './models.ts';
 const colors: Record<Mode, string> = { supervised: '#e5b567', auto: '#74c99a', plan: '#73c9e8' };
@@ -31,7 +37,7 @@ const colors: Record<Mode, string> = { supervised: '#e5b567', auto: '#74c99a', p
 export async function interactiveSession(client: ModelClient, initialModel: string, initialMode: Mode = 'supervised') {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Interactive mode requires a terminal.');
   const renderer = await createCliRenderer({ exitOnCtrlC: true, useMouse: true });
-  type Session = SavedSession & { handoffFrom?: string; liveText?: string; idleId: string; mode: Mode; entries: TranscriptEntry[]; busy: boolean; activity: string; prompts: PromptHistory; attachments: Attachment[]; contextUsage?: ContextUsage; promptTokens?: number; contextModel?: string; pending?: (answer: string) => void; question?: string; questionId?: string; runId?: string; confirm?: ConfirmChoice; controller?: AbortController };
+  type Session = SavedSession & { runStarted?: number; handoffFrom?: string; liveText?: string; idleId: string; mode: Mode; entries: TranscriptEntry[]; busy: boolean; activity: string; prompts: PromptHistory; attachments: Attachment[]; contextUsage?: ContextUsage; promptTokens?: number; contextModel?: string; pending?: (answer: string) => void; question?: string; questionId?: string; runId?: string; confirm?: ConfirmChoice; controller?: AbortController };
   const store = new SessionStore();
   const threadParents = new Map<string, Session>();
   let settings = loadSettings();
@@ -78,16 +84,33 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
     default: { fg: RGBA.fromHex('#e7e7e7') }
   }, renderer.nativeScene);
   const layout = new BoxRenderable(renderer, { width: '100%', height: '100%', flexDirection: 'column', paddingX: 2, paddingY: 1 });
+  // Small, dim logo pinned top-left; it draws itself slowly so it never competes with the transcript.
+  const header = new BoxRenderable(renderer, { width: '100%', height: logoSize.rows, flexShrink: 0, flexDirection: 'row', marginBottom: 1 });
+  const logo = new TextRenderable(renderer, { width: logoSize.columns + 2, height: logoSize.rows, flexShrink: 0, fg: '#5d6878', content: '' });
+  const about = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: 'column' });
+  const modelLine = new TextRenderable(renderer, { width: '100%', height: 1, fg: theme.dim, content: '' });
+  about.add(new TextRenderable(renderer, { width: '100%', height: 1, content: cliVersion ? `Eniloop v${cliVersion}` : "Eniloop", attributes: TextAttributes.BOLD }));
+  about.add(modelLine);
+  about.add(new TextRenderable(renderer, { width: '100%', height: 1, fg: theme.dim, content: process.cwd().replace(homedir(), '~') }));
+  header.add(logo); header.add(about);
   const transcript = new ScrollBoxRenderable(renderer, { width: '100%', flexGrow: 1, flexBasis: 0, minHeight: 0, stickyScroll: true, stickyStart: 'bottom' });
-  const status = new TextRenderable(renderer, { width: '100%', height: 1, flexShrink: 0, marginTop: 1, content: '' });
-  const contextStatus = new TextRenderable(renderer, { width: '100%', height: 1, flexShrink: 0, fg: '#aab6c7', content: '' });
+  const status = new TextRenderable(renderer, { width: '100%', height: 1, flexShrink: 0, content: '' });
+  const contextStatus = new TextRenderable(renderer, { width: '100%', height: 1, flexShrink: 0, fg: theme.dim, content: '' });
   const input = createPromptInput(renderer, () => submitInput());
-  layout.add(transcript); layout.add(contextStatus); layout.add(status); layout.add(input); renderer.root.add(layout);
+  input.width = 'auto'; input.flexGrow = 1; input.flexShrink = 1;
+  const inputBox = new BoxRenderable(renderer, { width: '100%', flexShrink: 0, flexDirection: 'row', border: ['top', 'bottom'], borderColor: theme.rule });
+  inputBox.add(new TextRenderable(renderer, { width: 2, height: 1, flexShrink: 0, content: '❯ ', fg: theme.text })); inputBox.add(input);
+  layout.add(header); layout.add(transcript); layout.add(inputBox); layout.add(contextStatus); layout.add(status); renderer.root.add(layout);
+  // A picker takes the place of the prompt and its status lines while it is open.
+  const showPrompt = (visible: boolean) => { inputBox.visible = contextStatus.visible = status.visible = visible; };
+  const thinking = createThinking(renderer);
+  layout.insertBefore(thinking.panel, inputBox);
+  const stopLogo = animateLogo(lines => { logo.content = lines.join('\n'); }, resumed ? { env: { NO_MOTION: '1' } } : {});
   const confirmSelector = createConfirmSelector(renderer);
-  layout.insertBefore(confirmSelector.panel, status);
-  const commandMenu = createCommandMenu(renderer, layout, status, input);
+  layout.insertBefore(confirmSelector.panel, inputBox);
+  const commandMenu = createCommandMenu(renderer, layout, inputBox, input);
   const remoteSession = () => { const machine = remoteMachines.find(item => item.id === selectedRemote?.machineId); const session = machine?.snapshot.sessions?.find(item => item.id === selectedRemote?.sessionId); return machine && session ? { machine, session } : undefined; };
-  const updateStatus = () => { contextStatus.content = selectedRemote ? 'Context: available on the remote machine' : contextTokenLabel(current.promptTokens, contextLimit(current.contextModel)); const remote = remoteSession(); if (selectedRemote) { status.content = remote ? `● ${remote.session.mode.toUpperCase()} · ${remote.machine.name} · ${remote.session.title} · ${remote.session.activity}` : 'Remote session unavailable · /sessions to switch'; status.fg = remote ? colors[remote.session.mode] : colors.supervised; return; } status.content = `● ${current.mode.toUpperCase()}  ·  ${modelLabel(current.modelId ?? model)}  ·  ${current.title} (${current.id}) · ${current.activity}  ·  Shift+Tab to switch mode`; status.fg = colors[current.mode]; };
+  const updateStatus = () => { thinking.update(!selectedRemote && current.busy && !current.pending && current.runStarted !== undefined ? { label: current.activity, since: current.runStarted } : undefined); modelLine.content = modelLabel(current.modelId ?? model); contextStatus.content = selectedRemote ? 'Context: available on the remote machine' : contextTokenLabel(current.promptTokens, contextLimit(current.contextModel)); const remote = remoteSession(); if (selectedRemote) { status.content = remote ? `● ${remote.session.mode.toUpperCase()} · ${remote.machine.name} · ${remote.session.title} · ${remote.session.activity}` : 'Remote session unavailable · /sessions to switch'; status.fg = remote ? colors[remote.session.mode] : colors.supervised; return; } status.content = `● ${current.mode.toUpperCase()}  ·  ${modelLabel(current.modelId ?? model)}  ·  ${current.title} (${current.id}) · ${current.activity}  ·  Shift+Tab to switch mode`; status.fg = colors[current.mode]; };
   let id = 0;
   const renderNotice = (text: string) => {
     transcript.add(new TextRenderable(renderer, { id: `message-${id++}`, width: '100%', content: text, wrapMode: 'word' }));
@@ -115,23 +138,22 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   const closeSelector = () => {
     if (!selector) return;
     const previous = selector; selector = undefined;
-    layout.remove(previous); previous.destroy(); input.focus();
+    layout.remove(previous); previous.destroy(); showPrompt(true); input.focus();
   };
   const openSelector = (choices: ModelChoice[]) => {
-    const panel = new BoxRenderable(renderer, { width: '100%', height: choices.length + 1, flexDirection: 'column', flexShrink: 0 });
-    panel.add(new TextRenderable(renderer, { width: '100%', height: 1, content: 'Choose a model · ↑/↓ select · Enter confirm · Esc cancel' }));
-    const menu = new SelectRenderable(renderer, {
-      width: '100%', height: choices.length, options: choices.map(choice => ({ name: choice.name, description: '', value: choice.id })),
-      selectedIndex: Math.max(0, choices.findIndex(choice => choice.id === (current.modelId ?? model))), showDescription: false,
-      selectedBackgroundColor: '#314155', selectedTextColor: '#ffffff'
+    const active = current.modelId ?? model;
+    const { panel, focus } = createPicker(renderer, {
+      title: 'Select model', subtitle: 'Your pick applies to this session.',
+      items: choices.map(choice => ({ label: choice.name, current: choice.id === active })),
+      selected: choices.findIndex(choice => choice.id === active),
+      onSelect: index => {
+        const choice = choices[index];
+        if (!choice) return;
+        if ((current.busy || current.history.length) && !current.handoffFrom) current.handoffFrom = current.modelId ?? model;
+        current.modelId = choice.id; persist(); closeSelector(); updateStatus(); say(`Model: ${choice.name}${current.busy ? " (handoff at the next model request)" : ""}`);
+      }
     });
-    menu.on(SelectRenderableEvents.ITEM_SELECTED, (index: number) => {
-      const choice = choices[index];
-      if (!choice) return;
-      if ((current.busy || current.history.length) && !current.handoffFrom) current.handoffFrom = current.modelId ?? model;
-      current.modelId = choice.id; persist(); closeSelector(); updateStatus(); say(`Model: ${choice.name}${current.busy ? " (handoff at the next model request)" : ""}`);
-    });
-    panel.add(menu); selector = panel; layout.insertBefore(panel, status); menu.focus();
+    selector = panel; layout.insertBefore(panel, inputBox); showPrompt(false); focus();
   };
   const switchSession = (session: Session) => {
     selectedRemote = undefined; current = session; transcripts.switchTo(session); confirmSelector.update(current.pending ? current.confirm : undefined);
@@ -139,7 +161,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   };
   const openSessions = () => {
     const remoteOptions = remoteMachines.flatMap(machine => (machine.snapshot.sessions ?? []).map(session => ({ id: `${machine.id}:${session.id}`, title: `${session.title} · ${machine.name}`, displayId: session.id, parentId: session.parentId, busy: session.busy, activity: session.activity })));
-    const { panel, menu } = createSessionSelector(renderer, [...sessions, ...remoteOptions], selectedRemote ? `${selectedRemote.machineId}:${selectedRemote.sessionId}` : current.id, id => {
+    const { panel, focus } = createSessionSelector(renderer, [...sessions, ...remoteOptions], selectedRemote ? `${selectedRemote.machineId}:${selectedRemote.sessionId}` : current.id, id => {
       const session = sessions.find(item => item.id === id);
       if (session) { closeSelector(); switchSession(session); return; }
       const [machineId, sessionId] = id.split(':');
@@ -147,7 +169,27 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
         closeSelector(); selectedRemote = { machineId, sessionId }; remoteRendered = ''; confirmSelector.update(); renderRemote();
       }
     });
-    selector = panel; layout.insertBefore(panel, status); menu.focus();
+    selector = panel; layout.insertBefore(panel, inputBox); showPrompt(false); focus();
+  };
+  const setWorkflows = (workflowsEnabled: boolean) => { saveDefaults({ workflowsEnabled }); if (!workflowsEnabled) void remoteConnection?.stopWorkflows(); };
+  const openSettings = () => {
+    const onOff = (value: boolean) => value ? 'on' : 'off';
+    const { panel, focus } = createSettingsPanel(renderer, { initial: 1, tabs: [
+      { name: 'Status', rows: () => [
+        { label: 'Version', value: cliVersion || 'development' },
+        { label: 'Project', value: process.cwd() },
+        { label: 'Model', value: current.modelId ?? model },
+        { label: 'Permission mode', value: current.mode },
+        { label: 'Remote control', value: remoteConnection ? 'connected' : 'off' },
+        { label: 'Workflows on this computer', value: onOff(settings.workflowsEnabled === true) },
+      ] },
+      { name: 'Config', searchable: true, rows: () => [
+        { label: 'Permission mode', value: current.mode, hint: 'Supervised asks before each change, auto runs freely, plan only proposes. Also Shift+Tab.', change: () => setMode(nextMode(current.mode)) },
+        { label: 'Auto-collapse tool calls', value: onOff(settings.autoCollapse !== false), hint: 'Hide tool call details once a response finishes.', change: () => saveDefaults({ autoCollapse: settings.autoCollapse === false }) },
+        { label: 'Workflows on this computer', value: onOff(settings.workflowsEnabled === true), hint: 'Lets your web workflows that choose this machine run shell commands here while /remote is connected.', change: () => setWorkflows(settings.workflowsEnabled !== true) },
+      ] },
+    ] });
+    selector = panel; layout.insertBefore(panel, inputBox); showPrompt(false); focus();
   };
   const renderRemote = () => {
     const remote = remoteSession();
@@ -182,7 +224,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
     current.mode = mode; defaultMode = mode; saveDefaults({ mode }); current.updatedAt = Date.now(); persist(); updateStatus();
   };
   if (resumed) transcripts.switchTo(current);
-  say('Eniloop · /help for commands'); updateStatus(); input.focus();
+  updateStatus(); input.focus();
   if (updateError) say(`Update failed: ${updateError.message}`);
   else if (resumed) say(`Restarted with Eniloop ${cliVersion}.`);
   checkForUpdate();
@@ -224,7 +266,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       if (connectingRemote) return;
       connectingRemote = true;
       void client.listModels().then(items => { remoteModelChoices = topModels(items); }).catch(() => {});
-      void startRemote(() => ({ ...remoteSnapshot(sessions.map(session => ({ ...session, modelId: session.modelId ?? model }))), project: process.cwd(), models: remoteModelChoices, version: cliVersion, update: newVersion, updateError }), async (command, commandId) => {
+      void startRemote(() => ({ ...remoteSnapshot(sessions.map(session => ({ ...session, modelId: session.modelId ?? model }))), project: process.cwd(), workflows: settings.workflowsEnabled === true, platform: process.platform, models: remoteModelChoices, version: cliVersion, update: newVersion, updateError }), async (command, commandId) => {
         if (command.type === 'update') { switchSession(current); void update(); return; }
         if (command.type === 'delegate') {
           const state = command.session ? remoteParents.get(command.session) : undefined;
@@ -308,7 +350,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       const resolve = current.pending; current.pending = undefined; current.question = undefined; current.questionId = undefined; current.confirm = undefined; sayMessage(current, 'user', value, Date.now()); confirmSelector.update(); resolve(value); return;
     }
     if (message === '/exit' || message === '/quit') { close(); return; }
-    if (message === '/help') { say('/new  Create a session\n/sessions  Choose a session (● running)\n/switch <id>  Switch sessions\n/cancel or Esc  Cancel the current task\n/model  Select a model\n/attach <path>  Attach a file to the next message\n/settings auto-collapse [on|off]  Set tool call display\n/context  Show context budget and saved summary\n/remote  Connect or disconnect remote control\n/mode [supervised|auto|plan]  Change mode\n/clear  Clear conversation\n/update  Update Eniloop and restart\n/exit  Quit'); return; }
+    if (message === '/help') { say('/new  Create a session\n/sessions  Choose a session (● running)\n/switch <id>  Switch sessions\n/cancel or Esc  Cancel the current task\n/model  Select a model\n/attach <path>  Attach a file to the next message\n/settings auto-collapse [on|off]  Set tool call display\n/settings workflows [on|off]  Let web workflows run on this computer\n/context  Show context budget and saved summary\n/remote  Connect or disconnect remote control\n/mode [supervised|auto|plan]  Change mode\n/clear  Clear conversation\n/update  Update Eniloop and restart\n/exit  Quit'); return; }
     if (updating) { say('Checking for updates. Try again in a moment.'); return; }
     if ((current.busy && message !== '/model' && !message.startsWith('/model ')) || (selectingModel && !fromRemote)) { say('This session is running. Use /new or /switch to work in another session.'); return; }
     current.prompts.add(message);
@@ -316,11 +358,17 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
     if (message === '/context') { say(`${contextTokenLabel(current.promptTokens, contextLimit(current.contextModel))}\n${contextUsageLabel(current.contextUsage)}\n${current.context ? `Saved summary (${current.context.through} messages compacted):\n${current.context.summary}` : 'No saved context summary yet.'}`); return; }
     if (message === '/settings' || message.startsWith('/settings ')) {
       const choice = message.slice(9).trim();
-      if (!choice || choice === 'auto-collapse') { say(`Auto-collapse tool calls: ${settings.autoCollapse !== false ? 'on' : 'off'}. Use /settings auto-collapse on|off to change.`); return; }
+      if (!choice) { openSettings(); return; }
+      if (choice === 'auto-collapse') { say(`Auto-collapse tool calls: ${settings.autoCollapse !== false ? 'on' : 'off'}. Use /settings auto-collapse on|off to change.`); return; }
       if (choice === 'auto-collapse on' || choice === 'auto-collapse off') {
         const autoCollapse = choice.endsWith(' on'); saveDefaults({ autoCollapse }); say(`Auto-collapse tool calls: ${autoCollapse ? 'on' : 'off'}.`); return;
       }
-      say('Use /settings auto-collapse [on|off].'); return;
+      if (choice === 'workflows') { say(`Workflows on this computer: ${settings.workflowsEnabled === true ? 'on' : 'off'}. When on, your Eniloop workflows that choose this machine run their commands here, in ~/.eniloop/workflows. Use /settings workflows on|off to change.`); return; }
+      if (choice === 'workflows on' || choice === 'workflows off') {
+        const workflowsEnabled = choice.endsWith(' on'); setWorkflows(workflowsEnabled);
+        say(workflowsEnabled ? 'Workflows on this computer: on. Workflows that choose this machine run shell commands here (including repository install scripts) when /remote is connected. Use /settings workflows off to stop.' : 'Workflows on this computer: off.'); return;
+      }
+      say('Use /settings auto-collapse [on|off] or /settings workflows [on|off].'); return;
     }
     if (message === '/attach' || message.startsWith('/attach ')) {
       const path = message.slice(7).trim();
@@ -355,7 +403,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
     const chosenModel = session.modelId ?? model;
     const startedAt = Date.now(), startedMonotonic = performance.now(), userIndex = session.history.length;
     const attachments = session.attachments; session.attachments = [];
-    session.busy = true; session.updatedAt = Date.now(); session.runId = randomUUID(); session.activity = 'Thinking…'; session.controller = new AbortController(); persist();
+    session.busy = true; session.runStarted = performance.now(); session.updatedAt = Date.now(); session.runId = randomUUID(); session.activity = 'Thinking…'; session.controller = new AbortController(); persist();
     if (session.title === 'New session') {
       const fallback = message.replace(/\s+/g, ' ').slice(0, 60);
       session.title = fallback;
@@ -455,6 +503,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   if (settings.remoteEnabled) submitMessage('/remote');
   await new Promise<void>(resolve => renderer.once(CliRenderEvents.DESTROY, () => {
     closing = true;
+    stopLogo(); thinking.stop();
     clearInterval(updateTimer);
     for (const session of sessions) session.controller?.abort();
     resolve();
