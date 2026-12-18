@@ -195,6 +195,28 @@ test('enqueue is atomic and idempotent', { skip: !process.env.TEST_DATABASE_URL 
   } finally { await pool.end(); }
 });
 
+test('PostHog enqueue uses the linked repository and rejects a stale binding', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  const pool = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  const user = randomUUID(), key = randomUUID();
+  const rag = { id: 7, name: 'kush34/rag', installation: 3 };
+  const eniloop = { id: 8, name: 'kush34/Eniloop', installation: 3 };
+  const host = 'https://us.posthog.com', projectId = '269985';
+  const error = { id: 'error', name: 'cli-error', description: 'Sign in again', url: `${host}/project/${projectId}/error_tracking/error`, host, projectId };
+  const snapshot = { number: null, _eniloo_posthog_issue: error };
+  try {
+    await pool.query(`INSERT INTO repository_connections
+      (github_user_id,github_login,repository_id,repository_name,installation_id,credential,credential_expires_at)
+      VALUES ($1,'test',$2,$3,$4,'test',now()+interval '1 hour')`, [user, rag.id, rag.name, rag.installation]);
+    await pool.query(`INSERT INTO posthog_connections (github_user_id,host,project_id,credential,repository_id)
+      VALUES ($1,$2,$3,'test',$4)`, [user, host, projectId, eniloop.id]);
+    await assert.rejects(enqueueRun(user, rag, snapshot, 'a'.repeat(40), randomUUID(), undefined, undefined, false, true), /PostHog connection changed/);
+    const id = await enqueueRun(user, eniloop, snapshot, 'a'.repeat(40), key, undefined, undefined, false, true);
+    assert.equal((await pool.query('SELECT repository FROM runs WHERE id=$1', [id])).rows[0].repository, eniloop.name);
+    await pool.query('UPDATE posthog_connections SET repository_id=$2 WHERE github_user_id=$1', [user, rag.id]);
+    await assert.rejects(enqueueRun(user, eniloop, snapshot, 'a'.repeat(40), randomUUID(), undefined, undefined, false, true), /PostHog connection changed/);
+  } finally { await pool.end(); }
+});
+
 test('Vercel wake-ups claim only the requested run, once', { skip: !process.env.TEST_DATABASE_URL }, async () => {
   if (process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL) throw new Error('The test and application database must match.');
   const pool = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });

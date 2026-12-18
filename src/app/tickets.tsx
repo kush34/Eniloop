@@ -76,10 +76,11 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
   const opener = useRef<HTMLElement | null>(null);
   const requestKey = useRef('');
   // Loaded here rather than on the server so the 15 s ticket refresh does not call PostHog.
-  const loadErrors = useCallback(async (offset: number) => {
+  const loadErrors = useCallback(async (offset: number, scope?: string) => {
     setPosthogState('loading'); setPosthogProblem('');
+    if (offset === 0) setSelectedError(null);
     try {
-      const { issues: found, hasMore, ...source }: PostHogPage = await callPostHog(csrf, { action: 'list', offset });
+      const { issues: found, hasMore, ...source }: PostHogPage = await callPostHog(csrf, { action: 'list', offset, scope });
       setPosthog(source);
       setErrors(current => [...(offset ? current : []), ...found.filter(issue => !offset || !current.some(item => item.id === issue.id)).map(issue => ({ ...issue, offset }))]);
       setNextOffset(hasMore ? offset + 50 : null);
@@ -192,7 +193,7 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
     ...errors.map(error => ({ source: 'PostHog' as const, error, open: error.status === 'active', created: error.firstSeen, updated: error.firstSeen })),
   ];
   const search = query.toLowerCase().trim();
-  // PostHog errors have no labels and belong to the connected project, not to one repository.
+  // PostHog errors have no GitHub labels and retain the connector’s repository binding.
   const filtered = rows.filter(row => (platform === 'All platforms' || platform === row.source) && (row.source === 'GitHub'
     ? (!labelFilter || row.ticket.labels.includes(labelFilter)) && `${row.ticket.title} #${row.ticket.number}`.toLowerCase().includes(search)
     : !labelFilter && `${row.error.name} ${row.error.description}`.toLowerCase().includes(search)));
@@ -225,7 +226,7 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
       {missingLabels.length > 0 && <> GitHub did not apply {missingLabels.join(', ')}.</>}
     </Notice>}
     {!!issues && !!failedRepositories.length && <Notice role="status">Could not load tickets from {failedRepositories.join(', ')}. <button type="button" onClick={() => router.refresh()}>Try again</button></Notice>}
-    {posthogState === 'failed' && <Notice role="status">Could not load PostHog errors. {posthogProblem} <button type="button" onClick={() => loadErrors(errors.length ? nextOffset ?? 0 : 0)}>Try again</button></Notice>}
+    {posthogState === 'failed' && <Notice role="status">Could not load PostHog errors. {posthogProblem} <button type="button" onClick={() => loadErrors(0)}>Try again</button></Notice>}
     <div className="tickets-box"><div className="tickets-scroll"><div className="tickets-table" aria-label="Tickets">
       <div className="tickets-table-head ticket-grid"><span>Ticket</span><span>Source</span><span>Label</span><span>Updated</span><span/></div>
       {shown.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(row => { if (row.source === 'PostHog') { const { error } = row; return <button className="ticket-row ticket-grid" key={`posthog:${error.id}`} onClick={event => { opener.current = event.currentTarget; setSelectedError(error); }}>
@@ -243,7 +244,7 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
       : platform === 'PostHog' && posthogState === 'loading' ? 'Loading your PostHog errors…'
       : platform === 'PostHog' && posthogState === 'failed' ? 'Your PostHog errors will show up here once they load.'
       : rows.length ? <>No tickets match these filters. <button onClick={clear}>Clear filters</button></> : failedRepositories.length ? 'No tickets found in the repositories that loaded.' : 'No tickets here yet. Open one with New ticket.'}</div>}
-    {nextOffset !== null && (platform === 'All platforms' || platform === 'PostHog') && <div className="ticket-more"><Button disabled={posthogState === 'loading'} onClick={() => loadErrors(nextOffset)}>{posthogState === 'loading' ? 'Loading…' : 'Load more PostHog errors'}</Button></div>}
+    {nextOffset !== null && (platform === 'All platforms' || platform === 'PostHog') && <div className="ticket-more"><Button disabled={posthogState === 'loading'} onClick={() => loadErrors(nextOffset, posthog?.scope)}>{posthogState === 'loading' ? 'Loading…' : 'Load more PostHog errors'}</Button></div>}
     {pages > 1 && <nav className="tickets-pagination" aria-label="Pagination"><div>Showing <b>{(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, shown.length)}</b> of <b>{shown.length}</b><label>Rows <Dropdown className="dropdown-compact" value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); setPage(1); }}><option>6</option><option>25</option><option>50</option></Dropdown></label></div><div><button aria-label="Previous page" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={16}/></button>{pageNumbers.map((number, index) => <span key={number}>{index > 0 && number - pageNumbers[index - 1] > 1 && <span className="page-ellipsis">…</span>}<button className={number === currentPage ? 'current' : ''} aria-current={number === currentPage ? 'page' : undefined} onClick={() => setPage(number)}>{number}</button></span>)}<button aria-label="Next page" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}><ChevronRight size={16}/></button></div></nav>}
     </div>
     {composing && <div className="ticket-overlay" onMouseDown={event => { if (!busy && event.target === event.currentTarget) { setComposing(false); setError(''); } }}><section className="ticket-panel" role="dialog" aria-modal="true" aria-labelledby="ticket-create-title">
