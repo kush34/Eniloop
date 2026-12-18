@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { config, equal, getSession, canReviewRepository, repositories } from '../../../../lib/github';
 import { getConnection } from '../../../../lib/connections';
+import { captureServerEvent } from '../../../../lib/posthog-server';
 import { proposalAction } from '../../../../lib/proposal-actions';
 
 export async function POST(request: NextRequest) {
@@ -16,6 +17,7 @@ export async function POST(request: NextRequest) {
     if (!repo || !(await repositories(session.token)).some(r => r.id === repo.id && r.name === repo.name && r.installation === repo.installation) || !(await canReviewRepository(repo, session.token))) return new NextResponse('A repository maintainer is required.', { status: 403 });
     try { await proposalAction(session.userId, repo, run, Number(version), action, reason || ''); }
     catch (error) { return new NextResponse(error instanceof Error ? error.message : 'Unable to update proposal.', { status: 409 }); }
+    captureServerEvent('proposal_action', session.userId, { action });
     return NextResponse.redirect(`${origin}/?tab=executions&run=${run}&proposal=${version}#proposal`, 303);
   } catch { return new NextResponse('Unable to update proposal.', { status: 502 }); }
 }

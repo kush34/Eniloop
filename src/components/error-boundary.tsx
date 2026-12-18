@@ -1,8 +1,8 @@
 'use client';
 
 import { Component, type ReactNode } from 'react';
+import { posthog } from 'posthog-js';
 import { Button, EmptyState } from './ui';
-import { reportClientError } from '../app/telemetry';
 
 type Props = { children: ReactNode; resetKey?: string };
 type State = { error?: Error & { digest?: string }; resetKey?: string };
@@ -20,7 +20,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error & { digest?: string }) {
-    reportClientError({ kind: 'react-error', message: error.message || 'Unknown error', stack: error.stack, digest: error.digest });
+    if (posthog.__loaded) posthog.captureException(error, error.digest ? { digest: error.digest } : undefined);
   }
 
   render() {

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { mergePullRequest } from '../../../../worker/github/publish.ts';
 import { config, equal, getSession, repositories } from '../../../../lib/github';
 import { getConnection } from '../../../../lib/connections';
+import { captureServerEvent } from '../../../../lib/posthog-server';
 import { getThreadRun } from '../../../../lib/runs';
 
 export async function POST(request: NextRequest) {
@@ -21,6 +22,7 @@ export async function POST(request: NextRequest) {
     const pullRequest = run?.events.findLast(event => event.kind === 'pull_request' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(event.message))?.message;
     if (!run || !pullRequest) return new NextResponse('This run has no pull request.', { status: 404 });
     const result = await mergePullRequest(repository.name, pullRequest, session.token, session.user, session.userId);
+    captureServerEvent('pull_request_merged', session.userId);
     return NextResponse.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : '';

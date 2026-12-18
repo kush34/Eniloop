@@ -3,6 +3,7 @@ import { SIEClient } from '@superlinked/sie-sdk';
 import { getConnection } from '../../../lib/connections';
 import { config, equal, getSession, repositories } from '../../../lib/github';
 import { deletePostHogConnection, getPostHogConnection, savePostHogConnection } from '../../../lib/posthog';
+import { captureServerEvent } from '../../../lib/posthog-server';
 import { fetchPostHogIssues } from '../../../worker/posthog/issues.ts';
 import { classifyIssue } from '../../../worker/posthog/classifier.ts';
 
@@ -19,6 +20,7 @@ export async function POST(request: NextRequest) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return new NextResponse('Invalid request.', { status: 400 });
     if (body.action === 'disconnect') {
       await deletePostHogConnection(session.userId);
+      captureServerEvent('posthog_disconnected', session.userId);
       return NextResponse.json({ connected: false });
     }
     if (body.action === 'connect') {
@@ -27,6 +29,7 @@ export async function POST(request: NextRequest) {
       const connection = { host: body.host, projectId: body.projectId, apiKey: body.apiKey.trim() };
       await fetchPostHogIssues(connection);
       await savePostHogConnection(session.userId, connection);
+      captureServerEvent('posthog_connected', session.userId, { host: body.host });
       return NextResponse.json({ connected: true });
     }
     const connection = await getPostHogConnection(session.userId);

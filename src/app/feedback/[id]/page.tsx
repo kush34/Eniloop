@@ -4,6 +4,7 @@ import { getConnection } from '../../../lib/connections';
 import { config, getSession, random, repositories } from '../../../lib/github';
 import { feedbackSource } from '../../../lib/runs';
 import { validateWorkflow } from '../../../worker/workflows/workflows.ts';
+import { PostHogIdentify } from '../../posthog-identify';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +20,7 @@ export default async function FeedbackPage({ params }: { params: Promise<{ id: s
     if (!repo) return <main className="panel"><h1>Give feedback</h1><p>Connect the repository for this run, then reopen this link.</p><Link href="/?tab=connectors">Open Connectors</Link></main>;
     const source = await feedbackSource(repo, id);
     if (!source || validateWorkflow(source.workflow).length) return <main className="panel"><h1>Feedback unavailable</h1><p>This completed workflow run is unavailable in your connected repository.</p></main>;
-    return <main className="panel"><h1>Give feedback</h1><p>{repo.name} · Run #{source.id} · {source.title || `Issue #${source.number}`}</p>
+    return <><PostHogIdentify userId={session.userId} login={session.user}/><main className="panel"><h1>Give feedback</h1><p>{repo.name} · Run #{source.id} · {source.title || `Issue #${source.number}`}</p>
       <p>Share your own feedback or pass on someone else’s. Starting a feedback run uses the workflow saved with this execution.</p>
       <form method="post" action="/api/runs">
         <input type="hidden" name="csrf" value={session.csrf}/><input type="hidden" name="repository" value={repo.id}/>
@@ -30,6 +31,6 @@ export default async function FeedbackPage({ params }: { params: Promise<{ id: s
         <p className="muted">Leave the name blank for your own feedback. You can also paste a GitHub review or issue link above.</p>
         <button>Start feedback run</button>
       </form>
-    </main>;
+    </main></>;
   } catch { return <main className="panel"><h1>Feedback unavailable</h1><p>Unable to load this run. Check your GitHub connection and try again.</p></main>; }
 }

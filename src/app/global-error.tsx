@@ -1,13 +1,13 @@
 'use client';
 
 import { useEffect } from 'react';
-import { reportClientError } from './telemetry';
+import { posthog } from 'posthog-js';
 
 const accent = '#e8855b';
 
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
-    reportClientError({ kind: 'react-error', message: error.message || 'Unknown error', stack: error.stack, digest: error.digest });
+    if (posthog.__loaded) posthog.captureException(error, error.digest ? { digest: error.digest } : undefined);
   }, [error]);
 
   return <html lang="en" data-theme="dark"><body style={{ margin: 0, minHeight: '100vh', background: '#111112', color: '#f5f3f0', fontFamily: 'Inter, system-ui, sans-serif', display: 'grid', placeItems: 'center' }}>

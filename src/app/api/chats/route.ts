@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { config, equal, getSession } from '../../../lib/github';
 import { getConnection } from '../../../lib/connections';
 import { availableModels } from '../../../lib/models';
+import { captureServerEvent } from '../../../lib/posthog-server';
 import { createChat } from '../../../lib/thread-chat';
 
 // Starts a chat thread: a conversation with a model that has no run. The first message is answered on the thread page.
@@ -18,7 +19,9 @@ export async function POST(request: NextRequest) {
     if (!connection || String(connection.id) !== String(body.repository)) return new NextResponse('Connect this repository first.', { status: 403 });
     const models: string[] = await availableModels().catch(() => []);
     if (typeof body.model !== 'string' || !models.includes(body.model)) return new NextResponse('Choose an available model.', { status: 400 });
-    return NextResponse.json({ id: await createChat(session.userId, { id: connection.id, name: connection.name }, body.model, prompt) });
+    const id = await createChat(session.userId, { id: connection.id, name: connection.name }, body.model, prompt);
+    captureServerEvent('chat_started', session.userId, { model: body.model });
+    return NextResponse.json({ id });
   } catch {
     return new NextResponse('Unable to start the chat. Please try again.', { status: 500 });
   }
