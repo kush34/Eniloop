@@ -40,7 +40,7 @@ export async function ConnectorsView({ refresh = false, category }: { refresh?: 
       repos = await displayedRepositories(session.token, refresh);
       session.selected = await ensureConnection(session, repos);
       // Never select the credential here. A missing table must not break the other connectors.
-      posthog = await pool.query<PostHogSummary>('SELECT host, project_id AS "projectId" FROM posthog_connections WHERE github_user_id=$1', [session.userId]).then(result => result.rows[0], () => undefined);
+      posthog = await pool.query<PostHogSummary>('SELECT host, project_id AS "projectId", repository_id::text AS "repositoryId" FROM posthog_connections WHERE github_user_id=$1', [session.userId]).then(result => result.rows[0], () => undefined);
       if (process.env.WHATSAPP_APP_SECRET) {
         const linked = await pool.query<{ phone: string }>('SELECT phone FROM whatsapp_links WHERE github_user_id=$1', [session.userId]);
         whatsappPhone = linked.rows[0]?.phone;
@@ -91,7 +91,7 @@ function ConnectorsContent({ error, session, repos, selected, installUrl, manage
         {whatsappNumber && <div className="connector-actions"><ButtonLink href={`https://wa.me/${whatsappNumber}`} external>Open WhatsApp ↗</ButtonLink></div>}
       </div>
     </Card>
-    {filter !== 'business' && <PostHogConnector signedIn={signedIn} csrf={session?.csrf} connection={posthog} loading={loading}/>}
+    {filter !== 'business' && <PostHogConnector signedIn={signedIn} csrf={session?.csrf} connection={posthog} repos={repos} loading={loading}/>}
     <section><h2 className="ui-section-title">Coming soon</h2>
       <div className="connector-grid">{soon.filter(item => filter === 'all' || item.categories.includes(filter)).map(item => <div className="connector-soon" key={item.name}>
         <IconTile><BrandMark slug={item.slug ?? item.name.toLowerCase().replaceAll(' ', '')} mono={item.mono}/></IconTile>
