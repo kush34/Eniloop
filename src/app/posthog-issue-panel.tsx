@@ -7,7 +7,7 @@ import { BrandMark, Button, Notice } from '../components/ui';
 import type { PostHogIssue } from '../worker/posthog/issues';
 import type { IssueAssessment } from '../worker/posthog/classifier';
 
-export type PostHogPage = { issues: PostHogIssue[]; hasMore: boolean; repository: string; repositoryId: number; host: string; projectId: string };
+export type PostHogPage = { issues: PostHogIssue[]; hasMore: boolean; scope: string; repository: string; repositoryId: number; host: string; projectId: string };
 /** `offset` is the PostHog page the issue came from; the server re-reads that page before assessing. */
 export type PostHogError = PostHogIssue & { offset: number };
 
@@ -31,7 +31,7 @@ export function PostHogIssuePanel({ error, source, csrf, closeRef, onClose }: { 
   async function assess() {
     setBusy('assess'); setFailure('');
     try {
-      const response = await callPostHog(csrf, { action: 'classify', issueId: error.id, offset: error.offset });
+      const response = await callPostHog(csrf, { action: 'classify', scope: source.scope, issueId: error.id, offset: error.offset });
       const requestKey = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
       setResult({ assessment: response.assessment, repository: response.repository, requestKey });
     } catch (err) { setFailure(err instanceof Error ? err.message : 'Unable to assess this error.'); }
@@ -43,12 +43,12 @@ export function PostHogIssuePanel({ error, source, csrf, closeRef, onClose }: { 
     const { assessment, repository, requestKey } = result;
     const prompt = `Investigate and fix this PostHog error in ${repository}. Verify the fix with an appropriate test.\n\nPostHog issue: ${url}\nTitle: ${error.name}\nDescription: ${error.description}\n\nAssessment: ${assessment.reason}\nMissing context: ${assessment.missing.join(', ') || 'None listed'}${context.trim() ? `\n\nAdditional context: ${context.trim()}` : ''}`;
     const data = new FormData();
-    for (const [name, value] of Object.entries({ csrf, repository: String(source.repositoryId), task: '1', publish_task: '1', request_key: requestKey, prompt, response: 'json' })) data.set(name, value);
+    for (const [name, value] of Object.entries({ csrf, repository: String(source.repositoryId), task: '1', posthog_issue: error.id, posthog_offset: String(error.offset), posthog_scope: source.scope, publish_task: '1', request_key: requestKey, prompt, response: 'json' })) data.set(name, value);
     try {
       const response = await fetch('/api/runs', { method: 'POST', body: data });
       if (!response.ok) throw new Error(await response.text() || 'Unable to start the task.');
       const { id } = await response.json();
-      router.push(`/?tab=executions&run=${encodeURIComponent(id)}&queued=${encodeURIComponent(id)}`);
+      router.push(`/?tab=executions&run=${encodeURIComponent(id)}&repo=${source.repositoryId}&queued=${encodeURIComponent(id)}`);
     } catch (err) { setFailure(err instanceof Error ? err.message : 'Unable to start the task.'); setBusy(''); }
   }
 

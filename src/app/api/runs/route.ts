@@ -2,7 +2,7 @@ import { after, NextResponse, type NextRequest } from 'next/server';
 import { getConnection } from '../../../lib/connections';
 import { config, equal, feedbackPullHead, getSession, repositories, reviewFeedback, snapshotDefaultBranch, snapshotIssue } from '../../../lib/github';
 import { availableModels } from '../../../lib/models';
-import { getPostHogConnection } from '../../../lib/posthog';
+import { getPostHogConnection, postHogRepository, postHogScope } from '../../../lib/posthog';
 import { captureServerEvent } from '../../../lib/posthog-server';
 import { enqueueRun, feedbackSource, scheduleQueuedRun, workflowRunSources } from '../../../lib/runs';
 import { getWorkflow, workflowId, workflowVersion } from '../../../lib/workflows';
@@ -34,17 +34,24 @@ export async function POST(request: NextRequest) {
     const directTask = form.get('task') === '1';
     const publishTask = form.get('publish_task') === '1';
     const sharedFeedback = form.get('feedback_from_run') === '1';
-    const posthogRequested = posthogValue !== null || posthogOffsetValue !== null;
+    const posthogScopeValue = form.get('posthog_scope');
+    const posthogRequested = posthogValue !== null || posthogOffsetValue !== null || posthogScopeValue !== null;
     if ((!sourceRequested && !directTask && !posthogRequested && (typeof issueValue !== 'string' || !/^[1-9]\d{0,8}$/.test(issueValue))) || typeof requestKey !== 'string' || !/^[a-f0-9]{64}$/.test(requestKey)) return new NextResponse('Invalid run request.', { status: 400 });
     // Only the literal "home" changes where we go next; the value is never used in a URL.
     if (!sourceRequested && form.get('return_to') === 'home') home = { origin, issue: !directTask && typeof issueValue === 'string' ? issueValue : '' };
     // Optional requester instructions sent with an issue from the Home composer.
     if (promptValue !== null && typeof promptValue !== 'string') return fail('connection', 'Instructions must be text.', 400);
     const prompt = typeof promptValue === 'string' ? promptValue.trim() : '';
-    if (directTask && (sourceRequested || posthogRequested || issueValue !== null || !prompt)) return fail('connection', 'A task description is required.', 400);
-    const saved = await getConnection(session.userId);
-    if (!saved || String(saved.id) !== form.get('repository')) return fail('connection', 'Repository connection changed. Return home and try again.', 409);
-    const repo = (await repositories(session.token)).find(item => item.id === saved.id && item.installation === saved.installation && item.name === saved.name);
+    if (directTask && (sourceRequested || issueValue !== null || !prompt)) return fail('connection', 'A task description is required.', 400);
+    const connection = posthogRequested ? await getPostHogConnection(session.userId) : undefined;
+    const repositoryId = form.get('repository');
+    if (posthogRequested && !connection?.repositoryId) return fail('connection', 'Choose a GitHub repository for this PostHog project in Connectors.', 409);
+    if (connection && (String(connection.repositoryId) !== repositoryId || postHogScope(connection) !== posthogScopeValue)) return fail('connection', 'The PostHog connection changed. Reload the error list.', 409);
+    const saved = posthogRequested ? undefined : await getConnection(session.userId);
+    if (!posthogRequested && (!saved || String(saved.id) !== repositoryId)) return fail('connection', 'Repository connection changed. Return home and try again.', 409);
+    const available = await repositories(session.token);
+    const repo = connection ? postHogRepository(connection, available)
+      : available.find(item => item.id === saved?.id && item.installation === saved.installation && item.name === saved.name);
     if (!repo) return fail('access', 'Repository is no longer accessible.', 403);
     if (!process.env.SIE_BASE_URL) return fail('config', 'SIE_BASE_URL is not configured. Set it to a trusted SIE server and restart the app before starting a run.', 503);
     if (!process.env.SIE_CODE_MODEL?.trim()) return fail('config', 'SIE_CODE_MODEL is not configured. Set it to a model served by SIE and restart the app.', 503);
@@ -57,10 +64,10 @@ export async function POST(request: NextRequest) {
         typeof version !== 'string' || !workflowVersion.test(version))) return fail('connection', 'Invalid workflow version.', 400);
     if (posthogRequested) {
       const offset = typeof posthogOffsetValue === 'string' && /^(0|[1-9]\d{0,5})$/.test(posthogOffsetValue) ? Number(posthogOffsetValue) : NaN;
-      if (!workflowRequested || sourceRequested || directTask || issueValue !== null || sharedFeedback ||
+      if (workflowRequested === directTask || sourceRequested || issueValue !== null || sharedFeedback ||
           typeof posthogValue !== 'string' || !posthogValue || posthogValue.length > 200 || /[\r\n\0]/.test(posthogValue) ||
           !Number.isSafeInteger(offset) || offset < 0 || offset > 100000 || offset % 50 !== 0) {
-        return fail('connection', 'Choose an active PostHog error for a saved workflow.', 400);
+        return fail('connection', 'Choose an active PostHog error for this run.', 400);
       }
     }
     if (sharedFeedback && (!sourceRequested || workflowRequested || typeof sourceRun !== 'string' || !/^[1-9]\d{0,17}$/.test(sourceRun))) return fail('connection', 'Invalid feedback request.', 400);
@@ -77,13 +84,11 @@ export async function POST(request: NextRequest) {
     if (posthogTrigger) {
       if (!posthogRequested || sourceRequested || directTask) return fail('connection', 'Choose a PostHog error to run this workflow.', 400);
       if (posthogTrigger.config !== `posthog:issue:${repo.id}:${repo.installation}`) return fail('connection', 'This workflow is bound to another repository.', 409);
-    } else if (posthogRequested) {
+    } else if (posthogRequested && !directTask) {
       return fail('connection', 'This workflow does not start from a PostHog error.', 400);
     }
     let posthogSelection: { issue: IssueSnapshot & { number: number | null }; sha: string } | undefined;
-    if (posthogRequested) {
-      const connection = await getPostHogConnection(session.userId);
-      if (!connection) return fail('connection', 'Connect PostHog in Connectors before running a PostHog workflow.', 404);
+    if (connection) {
       let page;
       try { page = await fetchPostHogIssues(connection, fetch, Number(posthogOffsetValue)); }
       catch { return fail('connection', 'Unable to read PostHog errors. Check the connection and try again.', 502); }
@@ -99,7 +104,7 @@ export async function POST(request: NextRequest) {
       };
     }
     const { issue, sha: issueSha } = directTask
-      ? { issue: { number: null, title: prompt.replace(/\s+/g, ' ').slice(0, 120), body: prompt, _eniloo_direct_task: true, _eniloo_publish_task: publishTask }, sha: await snapshotDefaultBranch(repo, session.token) }
+      ? { issue: { ...posthogSelection?.issue, number: null, title: prompt.replace(/\s+/g, ' ').slice(0, 120), body: prompt, _eniloo_direct_task: true, _eniloo_publish_task: publishTask }, sha: posthogSelection?.sha ?? await snapshotDefaultBranch(repo, session.token) }
       : posthogSelection ?? await snapshotIssue(repo, source?.number ?? Number(issueValue), session.token, !!source);
     const sha = source?.pull_request ? await feedbackPullHead(repo, source.pull_request, session.token) : issueSha;
     let feedback: { run: string; notes: string; source_url: string; commit: string; author: string; submitted_by: string; review?: Awaited<ReturnType<typeof reviewFeedback>> } | undefined;
@@ -119,12 +124,12 @@ export async function POST(request: NextRequest) {
     const agentMode = form.get('agent_mode');
     if (agentMode !== null && (typeof agentMode !== 'string' || !['auto', 'plan', 'supervised'].includes(agentMode))) return fail('failed', 'Invalid agent mode.', 400);
     const snapshot = { ...issue, ...(!workflowRequested && agentMode && { _eniloo_agent_mode: agentMode }), ...(!workflowRequested && !sourceRequested && form.get('publish_task') === '0' && { _eniloo_no_pr: true }), ...(prompt && { _eniloo_prompt: prompt }), ...(feedback && { _eniloo_feedback: feedback }) };
-    const id = await enqueueRun(session.userId, repo, snapshot, sha, requestKey, model, workflow);
-    captureServerEvent('run_started', session.userId, { source: directTask ? 'task' : sourceRequested ? 'feedback' : posthogRequested ? 'posthog' : 'issue', workflow: Boolean(workflow), model });
+    const id = await enqueueRun(session.userId, repo, snapshot, sha, requestKey, model, workflow, false, Boolean(connection));
+    captureServerEvent('run_started', session.userId, { source: posthogRequested ? 'posthog' : directTask ? 'task' : sourceRequested ? 'feedback' : 'issue', workflow: Boolean(workflow), model });
     scheduleQueuedRun(id, after);
     const done = encodeURIComponent(id);
     if (json) return NextResponse.json({ id });
-    return NextResponse.redirect(home ? `${origin}/?tab=home&run=${done}&queued=${done}` : `${origin}/?tab=executions&${workflow ? `run=${done}&` : ''}queued=${done}`, 303);
+    return NextResponse.redirect(home ? `${origin}/?tab=home&run=${done}&queued=${done}` : `${origin}/?tab=executions&${workflow ? `run=${done}&` : ''}${posthogRequested ? `repo=${repo.id}&` : ''}queued=${done}`, 303);
   } catch {
     return fail('failed', 'Unable to queue the run. Check repository access and try again.', 502);
   }

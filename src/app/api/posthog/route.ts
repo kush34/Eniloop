@@ -1,8 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { SIEClient } from '@superlinked/sie-sdk';
-import { getConnection } from '../../../lib/connections';
 import { config, equal, getSession, repositories } from '../../../lib/github';
-import { deletePostHogConnection, getPostHogConnection, savePostHogConnection } from '../../../lib/posthog';
+import { bindPostHogRepository, deletePostHogConnection, getPostHogConnection, postHogRepository, postHogScope, savePostHogConnection } from '../../../lib/posthog';
 import { captureServerEvent } from '../../../lib/posthog-server';
 import { fetchPostHogIssues } from '../../../worker/posthog/issues.ts';
 import { classifyIssue } from '../../../worker/posthog/classifier.ts';
@@ -23,10 +22,17 @@ export async function POST(request: NextRequest) {
       captureServerEvent('posthog_disconnected', session.userId);
       return NextResponse.json({ connected: false });
     }
-    if (body.action === 'connect') {
+    if (body.action === 'connect' || body.action === 'bind') {
+      if (typeof body.repositoryId !== 'number' || !Number.isSafeInteger(body.repositoryId) || body.repositoryId < 1) return new NextResponse('Choose the GitHub repository for this PostHog project.', { status: 400 });
+      const repo = (await repositories(session.token)).find(item => item.id === body.repositoryId);
+      if (!repo) return new NextResponse('Repository is no longer accessible.', { status: 403 });
+      if (body.action === 'bind') {
+        if (!await bindPostHogRepository(session.userId, body.host, body.projectId, repo.id)) return new NextResponse('The PostHog connection changed. Refresh Connectors and try again.', { status: 409 });
+        return NextResponse.json({ connected: true });
+      }
       if (typeof body.projectId !== 'string' || !/^[1-9]\d{0,15}$/.test(body.projectId)) return new NextResponse('Project ID must be the number in your PostHog URL after /project/.', { status: 400 });
       if ((body.host !== 'https://us.posthog.com' && body.host !== 'https://eu.posthog.com') || typeof body.apiKey !== 'string' || !body.apiKey.trim() || body.apiKey.length > 1024 || /[\r\n]/.test(body.apiKey)) return new NextResponse('Select a region and enter a valid PostHog API key.', { status: 400 });
-      const connection = { host: body.host, projectId: body.projectId, apiKey: body.apiKey.trim() };
+      const connection = { host: body.host, projectId: body.projectId, apiKey: body.apiKey.trim(), repositoryId: repo.id };
       await fetchPostHogIssues(connection);
       await savePostHogConnection(session.userId, connection);
       captureServerEvent('posthog_connected', session.userId, { host: body.host });
@@ -34,13 +40,16 @@ export async function POST(request: NextRequest) {
     }
     const connection = await getPostHogConnection(session.userId);
     if (!connection) return new NextResponse('Connect PostHog first.', { status: 404 });
-    const saved = await getConnection(session.userId);
-    const repo = saved && (await repositories(session.token)).find(item => item.id === saved.id && item.installation === saved.installation && item.name === saved.name);
-    if (!repo) return new NextResponse('Select an accessible GitHub repository first.', { status: 403 });
+    if (!connection.repositoryId) return new NextResponse('Choose a GitHub repository for this PostHog project in Connectors.', { status: 409 });
+    const repo = postHogRepository(connection, await repositories(session.token));
+    if (!repo) return new NextResponse('The repository linked to PostHog is no longer accessible. Check Connectors.', { status: 403 });
+    const scope = postHogScope(connection);
+    if ((body.action === 'classify' || body.offset !== 0) && body.scope !== scope) return new NextResponse('The PostHog connection changed. Reload the error list.', { status: 409 });
+    if (body.repositoryId !== undefined && body.repositoryId !== repo.id) return new NextResponse(`This PostHog project is linked to ${repo.name}. Choose that repository for the workflow.`, { status: 409 });
     const offset = body.offset;
     if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset > 100000 || offset % 50 !== 0) return new NextResponse('Invalid page.', { status: 400 });
     const page = await fetchPostHogIssues(connection, fetch, offset);
-    if (body.action === 'list') return NextResponse.json({ ...page, repository: repo.name, repositoryId: repo.id, host: connection.host, projectId: connection.projectId });
+    if (body.action === 'list') return NextResponse.json({ ...page, scope, repository: repo.name, repositoryId: repo.id, host: connection.host, projectId: connection.projectId });
     if (body.action === 'classify') {
       const issue = page.issues.find(item => item.id === body.issueId && item.status === 'active');
       if (!issue) return new NextResponse('The active issue is no longer on this page. Refresh the list.', { status: 409 });
