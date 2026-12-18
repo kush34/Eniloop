@@ -37,10 +37,16 @@ export async function POST(request: NextRequest) {
     if (Buffer.byteLength(raw) > 1024 * 1024) return reply({ error: 'Request too large.' }, 413);
     const body: Record<string, unknown> = JSON.parse(raw);
     if (!body || typeof body !== 'object' || Array.isArray(body)) return reply({ error: 'Invalid request.' }, 400);
-    if (body.action === 'poll' || body.action === 'disconnect') {
+    if (body.action === 'poll' || body.action === 'disconnect' || body.action === 'exec-result') {
       if (typeof body.id !== 'string' || !uuid.test(body.id) || typeof body.secret !== 'string' || !/^[a-f0-9]{64}$/.test(body.secret)) return reply({ error: 'Invalid machine.' }, 400);
       const machine = await pool.query('SELECT id, owner, device_id, name FROM remote_machines WHERE id=$1 AND secret_hash=$2', [body.id, digest(body.secret)]);
       if (!machine.rowCount) return reply({ error: 'Machine not found.' }, 404);
+      if (body.action === 'exec-result') {
+        const result = body.result;
+        if (typeof body.op !== 'string' || !/^\d{1,18}$/.test(body.op) || !result || typeof result !== 'object' || Array.isArray(result)) return reply({ error: 'Invalid result.' }, 400);
+        const done = await pool.query("UPDATE machine_exec SET status='done', result=$3, updated_at=now() WHERE id=$2 AND machine_id=$1 AND status='running'", [body.id, body.op, JSON.stringify(result)]);
+        return reply({ ok: done.rowCount === 1 });
+      }
       if (body.action === 'disconnect') { await pool.query("UPDATE remote_machines SET seen_at=LEAST(seen_at, now() - interval '21 seconds'), snapshot='{}'::jsonb WHERE id=$1 AND secret_hash=$2", [body.id, digest(body.secret)]); return reply({ ok: true }); }
       if (!body.snapshot || typeof body.snapshot !== 'object' || Array.isArray(body.snapshot)) return reply({ error: 'Invalid snapshot.' }, 400);
       if (body.ack !== undefined && (typeof body.ack !== 'string' || !/^\d{1,18}$/.test(body.ack))) return reply({ error: 'Invalid acknowledgment.' }, 400);
@@ -71,8 +77,17 @@ export async function POST(request: NextRequest) {
             WHERE d.machine_id=$1 AND r.requester=$2 AND d.status IN ('queued','running')`, [body.id, machine.rows[0].owner]);
           parents = rows.rows;
         }
+        // Workflow operations are only handed to a CLI that opted in, and only while they are fresh.
+        let exec: { id: string; box: string; op: unknown }[] = [];
+        const execTable = await client.query<{ available: boolean }>("SELECT to_regclass('public.machine_exec') IS NOT NULL AS available");
+        if (execTable.rows[0].available && (body.snapshot as { workflows?: unknown }).workflows === true) {
+          const claimed = await client.query<{ id: string; box: string; op: unknown }>(`UPDATE machine_exec SET status='running', updated_at=now() WHERE id IN (
+            SELECT id FROM machine_exec WHERE machine_id=$1 AND status='pending' AND created_at > now() - interval '10 minutes' ORDER BY id LIMIT 4 FOR UPDATE SKIP LOCKED)
+            RETURNING id::text, box, op`, [body.id]);
+          exec = claimed.rows.sort((a, b) => Number(BigInt(a.id) - BigInt(b.id)));
+        }
         await client.query('COMMIT');
-        return reply({ commands: commands.rows, machines: peers.rows, parents });
+        return reply({ commands: commands.rows, machines: peers.rows, parents, exec });
       } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
     }
     const user = await owner(request, body.csrf);

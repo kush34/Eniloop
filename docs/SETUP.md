@@ -32,6 +32,8 @@ For an existing database, stop the worker and apply `psql "$DATABASE_URL" -f src
 
 For an existing database, also apply `psql "$DATABASE_URL" -f src/worker/db/migrate-stop-runs.sql` before starting the app and worker. Set `SIE_CODE_MODEL` to a generation model served by your SIE server with tool calling enabled. The example model must be deployed on that server.
 
+For workflows that run on a connected CLI machine on an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-machine-exec.sql`.
+
 For Rules on an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-rules.sql`. The Rules tab initially shows an empty state. Repository maintainers can add rules manually and change their saved enablement. New manual rules start disabled. Rules approved from feedback start enabled and are included in subsequent runs.
 
 Set `E2B_API_KEY` in `.env` to run the coding agent. Each attempt creates a sandbox that can reach only package registries, checks out the pinned commit, runs agent commands, records a diff, publishes a branch and opens a pull request, and destroys the sandbox. Sandbox creation may incur E2B charges. The worker runs `npm ci` in the sandbox when the repository root has a `package-lock.json`; the agent installs anything else from the allowed registries (`PACKAGE_REGISTRIES` in `src/worker/sandbox/dependencies.ts`). Other hosts, including GitHub, are blocked. Branch protections or repository policy may prevent publication.

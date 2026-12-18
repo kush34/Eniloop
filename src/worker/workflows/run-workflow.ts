@@ -1,6 +1,7 @@
 import { SIEClient } from '@superlinked/sie-sdk';
 import { connectedInstallationToken } from '../github/github-app.ts';
 import { createAgentSandbox } from '../sandbox/dependencies.ts';
+import { createMachineSandbox, findMachine, type MachineTarget } from '../sandbox/machine-sandbox.ts';
 import { writeSandboxContext } from '../sandbox/sandbox-context.ts';
 import { checkout, WORKSPACE } from '../sandbox/checkout.ts';
 import { runAgent } from '../agent/agent.ts';
@@ -49,18 +50,20 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
   };
   const event = workflowLogger(log, assertActive, () => state.lost);
 
+  // A workflow can name one of the owner's machines. It is resolved from its stable device id on every attempt.
+  const machine: MachineTarget | undefined = workflow.machine ? await findMachine(pool, job.requester, workflow.machine) : undefined;
   let workspace: Sandbox | undefined;
   let environment: string | undefined;
   async function createSandbox(sha: string): Promise<Sandbox> {
     await assertActive();
-    const sandbox = await createAgentSandbox({ timeoutMs: remaining() });
+    const sandbox = machine ? await createMachineSandbox(pool, machine) : await createAgentSandbox({ timeoutMs: remaining() });
     state.sandbox = sandbox;
     try {
       await assertActive();
       const setup = await checkout(sandbox, job.repository, sha, token);
       if (sha === job.base_sha && !workspace) {
         environment = setup;
-        await writeSandboxContext(sandbox, setup, 'Workflow steps control verification, approval, and publication.');
+        await writeSandboxContext(sandbox, machine ? `This run executes on the owner's own machine “${machine.name}”, not in an isolated cloud sandbox: the sandbox description below does not apply, network access is not restricted by Eniloop, and every command acts on a real computer. Keep commands inside the checkout.\n${setup}` : setup, 'Workflow steps control verification, approval, and publication.');
       }
       await assertActive();
       return sandbox;

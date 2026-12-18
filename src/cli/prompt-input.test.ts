@@ -66,8 +66,8 @@ test('slash menu filters commands and supports arrow selection and escape', asyn
     await screen.mockInput.typeText('/');
     await screen.renderOnce();
     assert.equal(menu.isOpen(), true);
-    const firstSelection = screen.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes('/new'));
-    assert.deepEqual(firstSelection?.bg.toInts().slice(0, 3), [49, 65, 85]);
+    const firstSelection = screen.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes('❯ /new'));
+    assert.deepEqual(firstSelection?.fg.toInts().slice(0, 3), [108, 178, 245]);
     screen.mockInput.pressArrow('down');
     screen.mockInput.pressEnter();
     await screen.renderOnce();

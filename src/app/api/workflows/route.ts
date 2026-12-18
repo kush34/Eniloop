@@ -16,7 +16,7 @@ export async function POST(request: NextRequest) {
     try { payload = JSON.parse(body); } catch { return new NextResponse('Invalid workflow.', { status: 400 }); }
     const errors = validateWorkflow(payload?.definition);
     if (errors.length) return new NextResponse(errors.join(' '), { status: 400 });
-    const { name, description, retries, minutes, nodes, edges } = payload.definition as Workflow;
+    const { name, description, retries, minutes, machine, nodes, edges } = payload.definition as Workflow;
     const autoMerge = nodes.filter(node => node.type === 'pr' && node.config);
     const issueNodes = nodes.filter(node => node.type === 'github-issue' && parseIssueLabels(node.config).length);
     const configuredTrigger = nodes.some(node => node.type === 'trigger' && node.config);
@@ -42,7 +42,7 @@ export async function POST(request: NextRequest) {
       return new NextResponse('Invalid workflow version.', { status: 400 });
     }
     const workflow = await saveWorkflow(session.userId, {
-      name: name.trim(), description: description.trim(), retries, minutes,
+      name: name.trim(), description: description.trim(), retries, minutes, ...(machine ? { machine: machine.toLowerCase() } : {}),
       nodes: nodes.map(({ id, type, name, config, x, y }) => ({ id, type, name: name.trim(), config: type === 'trigger' && config && triggerRepository ? `${config.split(':').slice(0, 2).join(':')}:${triggerRepository.id}:${triggerRepository.installation}` : config, x, y })),
       edges: edges.map(({ from, to, port }) => ({ from, to, port }))
     }, payload.previous);

@@ -68,7 +68,7 @@ export async function POST(request: NextRequest) {
     const validSource = typeof sourceRun === 'string' && /^[1-9]\d{0,17}$/.test(sourceRun);
     const sharedSource = sharedFeedback && validSource ? await feedbackSource(repo, sourceRun) : undefined;
     const source = sharedFeedback ? sharedSource : validSource ? (await workflowRunSources(session.userId, repo, sourceRun))[0] : undefined;
-    const workflow = sharedFeedback ? sharedSource?.workflow : workflowRequested ? await getWorkflow(session.userId, String(workflowKey), Number(version)) : undefined;
+    const workflow = sharedFeedback ? sharedSource?.workflow && { ...sharedSource.workflow, machine: undefined } : workflowRequested ? await getWorkflow(session.userId, String(workflowKey), Number(version)) : undefined;
     if (workflowRequested && (!workflow || validateWorkflow(workflow).length)) return fail('connection', 'This workflow version is unavailable or invalid.', 400);
     if (sourceRequested && (!workflow || typeof sourceRun !== 'string' || !/^[1-9]\d{0,17}$/.test(sourceRun) ||
         typeof notes !== 'string' || notes.length > 2000 || (sharedFeedback && !notes.trim()) || validateWorkflow(workflow).length)) return fail('connection', 'Invalid source execution or feedback.', 400);

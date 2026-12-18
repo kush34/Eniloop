@@ -1,3 +1,4 @@
+import { theme } from './theme.ts';
 import { BoxRenderable, TextRenderable, type CliRenderer } from '@opentui/core';
 
 export type ConfirmChoice = 'yes' | 'no';
@@ -15,9 +16,9 @@ export function createConfirmSelector(renderer: CliRenderer) {
   const hint = new TextRenderable(renderer, { content: '  ←/→ select · Enter confirm', height: 1, flexGrow: 1 });
   panel.add(yes); panel.add(no); panel.add(hint);
   const update = (choice?: ConfirmChoice) => {
-    panel.height = choice ? 1 : 0;
-    yes.bg = choice === 'yes' ? '#314155' : 'transparent'; yes.fg = choice === 'yes' ? '#ffffff' : '#aab6c7';
-    no.bg = choice === 'no' ? '#314155' : 'transparent'; no.fg = choice === 'no' ? '#ffffff' : '#aab6c7';
+    panel.height = choice ? 1 : 0; panel.visible = !!choice;
+    yes.bg = choice === 'yes' ? theme.accent : 'transparent'; yes.fg = choice === 'yes' ? '#111112' : theme.dim;
+    no.bg = choice === 'no' ? theme.accent : 'transparent'; no.fg = choice === 'no' ? '#111112' : theme.dim;
   };
   update();
   return { panel, update };

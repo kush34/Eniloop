@@ -13,12 +13,12 @@ test('confirmation highlights Yes by default and follows left and right arrows',
   const background = (label: string) => screen.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes(label))?.bg.toInts().slice(0, 3);
   try {
     await screen.renderOnce();
-    assert.deepEqual(background('Yes'), [49, 65, 85]);
+    assert.deepEqual(background('Yes'), [108, 178, 245]);
     screen.mockInput.pressArrow('right'); await screen.renderOnce();
     assert.equal(choice, 'no');
-    assert.deepEqual(background('No'), [49, 65, 85]);
+    assert.deepEqual(background('No'), [108, 178, 245]);
     screen.mockInput.pressArrow('left'); await screen.renderOnce();
     assert.equal(choice, 'yes');
-    assert.deepEqual(background('Yes'), [49, 65, 85]);
+    assert.deepEqual(background('Yes'), [108, 178, 245]);
   } finally { await screen.dispose(); }
 });
