@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { BrandLogo, Button, Kbd, Segmented, SettingsGroup, SettingsRow, Toggle } from '../components/ui';
 import { ExecutionLink, useExecutionCache } from './execution-cache';
@@ -18,7 +17,7 @@ import { createContext, useContext, useEffect, useRef, useState, useSyncExternal
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Connectors', 'Machines', 'Settings'];
 const modes = ['full', 'collapsed', 'hidden', 'hover'] as const;
 type Mode = typeof modes[number];
-type Theme = 'light' | 'dark' | 'system';
+type Theme = 'light' | 'dark' | 'midnight' | 'system';
 const resolveTheme = (theme: Theme) => theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : theme;
 const SidebarContext = createContext<{ mode: Mode; setMode: (mode: Mode) => void; theme: Theme; setTheme: (theme: Theme) => void; pendingTab: string | null; setPendingTab: (tab: string | null) => void }>({ mode: 'full', setMode: () => {}, theme: 'dark', setTheme: () => {}, pendingTab: null, setPendingTab: () => {} });
 
@@ -99,7 +98,7 @@ export function SidebarProvider({ children, initialMode }: { children: ReactNode
   useEffect(() => setPendingTab(null), [params]);
   useEffect(() => {
     const saved = document.cookie.match(/(?:^|; )eniloo-theme=([^;]*)/)?.[1];
-    setThemeState(saved === 'system' ? 'system' : document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+    setThemeState(saved === 'system' ? 'system' : (['light', 'dark', 'midnight'] as const).find(name => name === document.documentElement.dataset.theme) ?? 'midnight');
     try { const saved = localStorage.getItem('eniloo-sidebar'); if (modes.includes(saved as Mode)) { setModeState(saved as Mode); document.cookie = `eniloo-sidebar=${saved}; Path=/; Max-Age=31536000; SameSite=Lax`; } } catch { /* The cookie still stores the preference. */ }
     document.documentElement.classList.remove('sidebar-pending');
   }, []);
@@ -163,7 +162,7 @@ function Navigation({ activeTab }: { activeTab: string }) {
 }
 const groups = [['Home', 'Loops', 'Executions', 'Tickets'], ['Rules', 'Connectors', 'Machines', 'Settings']];
 
-export function Sidebar({ activeTab: serverTab, user, repository, attention = [], scope = '' }: { activeTab?: string; user?: string; repository?: string; attention?: string[]; scope?: string }) {
+export function Sidebar({ activeTab: serverTab, user, attention = [], scope = '' }: { activeTab?: string; user?: string; attention?: string[]; scope?: string }) {
   const params = useSearchParams();
   const activeTab = serverTab ?? tabs.find(name => name.toLowerCase() === params.get('tab')) ?? 'Home';
   const { setMode } = useContext(SidebarContext);
@@ -194,8 +193,7 @@ export function Sidebar({ activeTab: serverTab, user, repository, attention = []
       {group.map(name => <TabLink key={name} name={name} activeTab={activeTab}><Icon name={name}/><span>{name}</span>{name === 'Home' && count > 0 && <span className="side-badge" aria-label={`${count} need attention`}>{count}</span>}</TabLink>)}
     </div>)}</nav>
     <div className="side-foot">
-      <Link href="/?tab=connectors" className="side-repo"><span className="side-repo-label">Repository</span><span className="side-repo-name"><span className={`ui-dot ${repository ? 'ui-tone-success' : 'ui-tone-neutral'}`} aria-hidden="true"/><span>{repository ?? 'Not connected'}</span></span></Link>
-      {user ? <div className="side-user"><span className="side-avatar" aria-hidden="true">{user.charAt(0).toUpperCase()}</span><span className="side-user-text"><span>{user}</span><small>GitHub</small></span></div>
+      {user ? <div className="side-user"><span className="side-avatar" aria-hidden="true">{user.charAt(0).toUpperCase()}<img src={`https://github.com/${encodeURIComponent(user)}.png?size=56`} alt="" onError={event => { event.currentTarget.hidden = true; }}/></span><span className="side-user-text"><span>{user}</span><small>GitHub</small></span></div>
         : <a className="side-user" href="/api/auth/login"><span className="side-avatar" aria-hidden="true">?</span><span className="side-user-text"><span>Sign in</span><small>GitHub</small></span></a>}
     </div>
   </aside>;
@@ -209,7 +207,7 @@ export function SidebarSettings({ csrfToken }: { csrfToken?: string }) {
   const developerMode = useDeveloperMode();
   const createPullRequest = usePullRequestPreference();
   const modeLabels: Record<Mode, string> = { full: 'Full', collapsed: 'Collapsed', hidden: 'Hidden', hover: 'On hover' };
-  const themes: { id: Theme; label: string }[] = [{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'System' }];
+  const themes: { id: Theme; label: string }[] = [{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'midnight', label: 'Midnight' }, { id: 'system', label: 'System' }];
   return <div className="settings-page">
     <div><h1>Settings</h1><p>Preferences saved in this browser.</p></div>
     <SettingsGroup title="Appearance">

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import * as Select from '@radix-ui/react-select';
 import { useRouter } from 'next/navigation';
 import { ComposerField } from './composer-field';
-import { Button, GitHubIcon, ProviderLogo } from '../components/ui';
+import { ArrowUp } from 'lucide-react';
+import { GitHubIcon, ProviderLogo } from '../components/ui';
 import type { IssueSummary } from '../lib/github';
 import { ModelPicker } from '../components/model-picker';
 import { useExecutionCache } from './execution-cache';
@@ -111,24 +112,26 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   const chatting = mode === 'chat';
   const parsed = parseAgentRequest(value);
   const blocked = pending || !!switching || !value.trim() || (remote ? !machine?.online || value.trim().startsWith('/') || value.length > 16000 : !model || (!chatting && ((!parsed.number && !parsed.instructions) || (!!parsed.number && !issues.length))));
+  const modelPicker = (remote ? machine?.snapshot.models?.length : models.length) ? <ModelPicker className="home-model-picker" models={remote ? machine!.snapshot.models!.map(item => ({ id: item.id, name: item.name })) : models.map(name => ({ id: name, name: modelLabel(name), provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={remote ? (machine?.snapshot.models?.some(item => item.id === remoteModel) ? remoteModel : machine?.snapshot.models?.[0]?.id ?? '') : model} onChange={remote ? setRemoteModel : setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>;
   return <div className="home-prompt" onKeyDown={event => { if (!remote && !chatting && !pending && !switching && isAgentModeShortcut(event)) { event.preventDefault(); setAgentMode(current => nextAgentMode(current)); } }}>
-    <div className="composer-mode" role="group" aria-label="Mode">
-      <button type="button" aria-pressed={chatting} disabled={pending || !!switching || remote} onClick={() => setMode('chat')}>Chat</button>
-      <button type="button" aria-pressed={!chatting} disabled={pending || !!switching} onClick={() => setMode('agent')}>Agent</button>
-    </div>
     <div className="composer-box">
       <label htmlFor="home-issue" className="sr-only">Describe a task or chat with the model</label>
-      <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={remote ? [] : issues} files={remote ? [] : files} repository={repository.name} disabled={pending || !!switching} describedBy="issue-help" placeholder={remote ? 'Describe a task for this machine' : 'Describe a task, or include #123 to work on an issue'}/>
-      <p id="issue-help" className="composer-hint">{remote ? 'Uses the workspace selected in the machine’s CLI.' : <>Describe a task or type <b className="hint-issue">#</b> to select an issue · <b className="hint-file">@</b> to mention a file{!chatting && ' · Shift+Tab to switch agent mode'}</>}</p>
+      <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={remote ? [] : issues} files={remote ? [] : files} repository={repository.name} disabled={pending || !!switching} describedBy="issue-help" placeholder={remote ? 'Describe a task for this machine' : 'Ask anything. # issues, @ files'}/>
+      <p id="issue-help" className="sr-only">{remote ? 'Uses the workspace selected in the machine’s CLI.' : <>Describe a task or type # to select an issue, @ to mention a file{!chatting && ', Shift+Tab to switch agent mode'}</>}</p>
       <div className="composer-bar">
-    <div className="composer-selects">
-      <Picker label="Repository" value={String(repository.id)} disabled={pending || !!switching || remote} onChange={switchRepository} options={repositories.map(repo => ({ value: String(repo.id), label: repo.name }))}/>
-      {(remote ? machine?.snapshot.models?.length : models.length) ? <ModelPicker className="home-model-picker" models={remote ? machine!.snapshot.models!.map(item => ({ id: item.id, name: item.name })) : models.map(name => ({ id: name, name: modelLabel(name), provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={remote ? (machine?.snapshot.models?.some(item => item.id === remoteModel) ? remoteModel : machine?.snapshot.models?.[0]?.id ?? '') : model} onChange={remote ? setRemoteModel : setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>}
-      <MachinePicker machines={machines} value={destination} disabled={pending || !!switching} onChange={value => { setDestination(value); if (value !== 'e2b') setMode('agent'); }}/>
-      {!remote && !chatting && <AgentModePicker mode={agentMode} disabled={pending || !!switching} onChange={setAgentMode}/>}
-    </div>
-      <span className="composer-spacer"/><Button variant="primary" disabled={blocked} onClick={() => void submit(value)}>{pending ? 'Starting…' : chatting ? 'Start chat' : 'Start run'}</Button>
+        <div className="composer-mode" role="group" aria-label="Mode">
+          <button type="button" aria-pressed={chatting} disabled={pending || !!switching || remote} onClick={() => setMode('chat')}>Chat</button>
+          <button type="button" aria-pressed={!chatting} disabled={pending || !!switching} onClick={() => setMode('agent')}>Agent</button>
+        </div>
+        <span className="composer-spacer"/>{modelPicker}
+        <button type="button" className="composer-send" disabled={blocked} aria-label={pending ? 'Starting…' : chatting ? 'Start chat' : 'Start run'} title={chatting ? 'Start chat' : 'Start run'} onClick={() => void submit(value)}><ArrowUp size={18} aria-hidden="true"/></button>
       </div>
+    </div>
+    <div className="composer-foot">
+      <MachinePicker machines={machines} value={destination} disabled={pending || !!switching} onChange={value => { setDestination(value); if (value !== 'e2b') setMode('agent'); }}/>
+      <span className="composer-spacer"/>
+      <Picker label="Repository" value={String(repository.id)} disabled={pending || !!switching || remote} onChange={switchRepository} options={repositories.map(repo => ({ value: String(repo.id), label: repo.name }))}/>
+      {!remote && !chatting && <AgentModePicker mode={agentMode} disabled={pending || !!switching} onChange={setAgentMode}/>}
     </div>
     {!models.length && !remote && <p className="notice" role="alert">No tool-capable models available. Check the SIE connection.</p>}
     {error && <p className="notice" role="alert">{error}</p>}

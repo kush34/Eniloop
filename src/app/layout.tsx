@@ -12,7 +12,8 @@ export const metadata = { title: 'Eniloop' };
 export default async function Layout({ children }: { children: React.ReactNode }) {
   const openedAt = Date.now();
   const cookieStore = await cookies();
-  const theme = cookieStore.get('eniloo-theme')?.value === 'light' ? 'light' : 'dark';
+  const saved = cookieStore.get('eniloo-theme')?.value;
+  const theme = saved === 'light' || saved === 'dark' ? saved : 'midnight'; // 'system' is resolved before first paint; no cookie or an old 't3' value gets the default
   const session = cookieStore.get('eniloo')?.value;
   const notificationKey = session ? createHash('sha256').update('completion-notifications:').update(session).digest('hex') : undefined;
   // "system" is resolved in the browser by the script below, before first paint.

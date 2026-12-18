@@ -4,8 +4,8 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useState } from 'react';
 import { ArrowRight, Bot, Bug, CalendarDays, CircleDollarSign, FileText, GitPullRequest, Headset, MessageCircle, ReceiptText, Sparkles, UserRoundCheck } from 'lucide-react';
-import { SieModelBadge } from '../components/sie-model-badge';
-import { ButtonLink, Card, ChipButtons, EmptyState, Page, PageHeader, Table, Tag } from '../components/ui';
+import { LogoStack, type StackLogo } from '../components/logo-stack';
+import { BrandMark, ButtonLink, ProviderLogo, Card, ChipButtons, EmptyState, Page, PageHeader, Table, Tag } from '../components/ui';
 import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
 import { businessTemplates, softwareTemplates } from './workflow-templates';
 
@@ -19,6 +19,15 @@ const softwareDetails = [
   { icon: FileText, steps: ['Issue', 'Update docs', 'Verify', 'Draft PR'] },
   { icon: Bug, steps: ['PostHog error', 'Classify', 'Create issue', 'Implement', 'Verify', 'Draft PR'] },
 ];
+/** Model, SIE (always) and the platforms a workflow touches, in that order. */
+function workflowLogos({ nodes }: SavedWorkflow, model?: string): StackLogo[] {
+  const logos: StackLogo[] = [];
+  if (model && nodes.some(node => node.type === 'agent')) logos.push({ id: 'model', label: model, logo: <ProviderLogo name={model}/> });
+  logos.push({ id: 'sie', label: 'Superlinked SIE', logo: null, className: 'logo-stack-sie' });
+  if (nodes.some(node => node.type === 'trigger' && node.config.startsWith('posthog:'))) logos.push({ id: 'posthog', label: 'PostHog', logo: <BrandMark slug="posthog" mono size={15}/> });
+  if (nodes.some(node => ['github-issue', 'pr'].includes(node.type) || (node.type === 'trigger' && !node.config.startsWith('posthog:')))) logos.push({ id: 'github', label: 'GitHub', logo: <BrandMark slug="github" mono size={15}/> });
+  return logos;
+}
 const businessIcons = [MessageCircle, CalendarDays, CircleDollarSign, Headset, ReceiptText];
 
 export const WorkflowEditor = dynamic(() => import('./workflow-editor').then(module => module.WorkflowEditor), {
@@ -28,20 +37,20 @@ export const WorkflowEditor = dynamic(() => import('./workflow-editor').then(mod
 export function WorkflowList({ workflows, model }: { workflows: SavedWorkflow[]; model?: string }) {
   const [layout, setLayout] = useState<'table' | 'cards'>('table');
   const [templateCategory, setTemplateCategory] = useState<'software' | 'business'>('software');
-  const workflowLink = ({ id, name, nodes }: SavedWorkflow) => <Link className="workflow-link workflow-model-title" href={`${loops}&workflow=${id}`}>
-    {model && nodes.some(node => node.type === 'agent') && <SieModelBadge model={model}/>}
-    <span>{name}</span>
-  </Link>;
+  const workflowLink = (workflow: SavedWorkflow) => <Link className="workflow-link" href={`${loops}&workflow=${workflow.id}`}>{workflow.name}</Link>;
   return <Page>
     <PageHeader title="Loops" description="Design the workflow. Follow every execution." actions={<ButtonLink variant="primary" href={`${loops}&workflow=new`}>+ New workflow</ButtonLink>}/>
     {!!workflows.length && <ChipButtons label="Workflow view" value={layout} onChange={setLayout} items={[{ id: 'table', label: 'Table', icon: tableIcon }, { id: 'cards', label: 'Cards', icon: cardsIcon }]}/>}
     {!workflows.length ? <EmptyState title="No workflows yet" action={<ButtonLink variant="primary" href={`${loops}&workflow=new&version=starter`}>Use the issue-to-draft-PR template</ButtonLink>}>Start with an empty canvas or the issue-to-draft-PR template.</EmptyState>
       : layout === 'table' ? <Table label="Workflows"><thead><tr><th scope="col">Workflow</th><th scope="col">Steps</th><th scope="col">Connections</th><th scope="col">Version</th></tr></thead>
         <tbody>{workflows.map(workflow => <tr className="workflow-list-item" key={workflow.id}>
-          <td><strong>{workflowLink(workflow)}</strong><small>{workflow.description}</small></td>
+          <td className="workflow-name-cell"><div className="workflow-identity">
+            <LogoStack logos={workflowLogos(workflow, model)}/>
+            <div className="workflow-identity-text"><strong>{workflowLink(workflow)}</strong>{workflow.description && <small title={workflow.description}>{workflow.description}</small>}</div>
+          </div></td>
           <td>{workflow.nodes.length}</td><td>{workflow.edges.length}</td><td><Tag>v{workflow.version}</Tag></td>
         </tr>)}</tbody></Table>
-      : <div className="workflow-cards">{workflows.map(workflow => <Card className="workflow-list-item" key={workflow.id} title={workflowLink(workflow)}>
+      : <div className="workflow-cards">{workflows.map(workflow => <Card className="workflow-list-item" key={workflow.id} title={<span className="workflow-model-title"><LogoStack logos={workflowLogos(workflow, model)}/>{workflowLink(workflow)}</span>}>
         <p className="muted">{workflow.description}</p><p className="muted">{workflow.nodes.length} steps · {workflow.edges.length} connections · v{workflow.version}</p>
       </Card>)}</div>}
     <section className="workflow-templates" aria-labelledby="templates-title">

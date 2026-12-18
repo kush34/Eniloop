@@ -13,6 +13,7 @@ import type { Repository } from '../lib/github';
 import { WorkflowCanvas, arrangeSteps, canConnect, nodeWidth, nodeHeight, stepIcons, type StepEdge } from './workflow-canvas';
 import { createWorkflowTemplate } from './workflow-templates';
 import { useRemoteMachines } from './remote-machines';
+import { Dropdown } from '../components/dropdown';
 
 const loops = '/?tab=loops';
 const assistantSuggestions = [
@@ -300,9 +301,9 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
             onSelect={selectStep} onConnect={connect} onPositions={moveSteps}/>
           <div className="workflow-toolbar" role="group" aria-label="Canvas tools">
             {!historical && <>
-              <select aria-label="Step type to add" value={stepType} onChange={event => setStepType(event.target.value as StepType)}>
+              <Dropdown aria-label="Step type to add" value={stepType} onChange={event => setStepType(event.target.value as StepType)}>
                 {Object.entries(stepLabels).filter(([type]) => type !== 'trigger' || !draft.nodes.some(step => step.type === 'trigger')).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
-              </select>
+              </Dropdown>
               <button className="workflow-quiet" onClick={addStep} disabled={draft.nodes.length >= 50}>+ Add step</button>
             </>}
             <button className="workflow-quiet" aria-label="Zoom out" onClick={() => void zoomOut()}>−</button>
@@ -329,23 +330,23 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
             {panel === 'step' && picked && <>
               <p>{stepHints[picked.type]}</p>
               <label>Step name<input value={picked.name} maxLength={80} readOnly={historical} onChange={event => updateStep(picked.id, { name: event.target.value })}/></label>
-              {picked.type === 'trigger' && <label>Start workflow<select value={triggerKind} disabled={historical} onChange={event => updateStep(picked.id, { config: event.target.value })}><option value="">Manually</option><option value="github:opened">When a GitHub issue is opened</option><option value="posthog:issue">From a selected PostHog error</option><option value="webhook:task">When an integration sends a task</option></select></label>}
+              {picked.type === 'trigger' && <label>Start workflow<Dropdown value={triggerKind} disabled={historical} onChange={event => updateStep(picked.id, { config: event.target.value })}><option value="">Manually</option><option value="github:opened">When a GitHub issue is opened</option><option value="posthog:issue">From a selected PostHog error</option><option value="webhook:task">When an integration sends a task</option></Dropdown></label>}
               {picked.type === 'classify' && classifyPolicy && <>
                 <label>Maximum complexity
-                  <select value={classifyPolicy.maxComplexity} disabled={historical} onChange={event => updateClassify({ maxComplexity: Number(event.target.value) })}>
+                  <Dropdown value={classifyPolicy.maxComplexity} disabled={historical} onChange={event => updateClassify({ maxComplexity: Number(event.target.value) })}>
                     <option value={1}>1 · Tiny, obvious fix</option><option value={2}>2 · Small, focused fix</option><option value={3}>3 · Moderate change</option><option value={4}>4 · Larger change</option><option value={5}>5 · Complex or risky</option>
-                  </select>
+                  </Dropdown>
                 </label>
                 <label className="workflow-check"><input type="checkbox" checked={classifyPolicy.autoMerge} disabled={historical} onChange={event => updateClassify({ autoMerge: event.target.checked })}/> Allow auto-merge when the classifier says no human input is needed</label>
                 <p className="muted">Errors above this complexity or needing human input pause for review and do not create a GitHub issue. Complexity asks the model for an integer from 1 to 5.</p>
               </>}
               {picked.type === 'github-issue' && <>
                 <label>Labels
-                  <select value="" disabled={historical || !labels?.length || issueLabels.length >= 20 || issueLabels.length === labels.length}
+                  <Dropdown value="" disabled={historical || !labels?.length || issueLabels.length >= 20 || issueLabels.length === labels.length}
                     onChange={event => setIssueLabels([...issueLabels, event.target.value])}>
                     <option value="" disabled>{!labels ? 'Labels unavailable' : !labels.length ? 'No repository labels' : 'Add a label'}</option>
                     {labels?.filter(label => !issueLabels.includes(label)).map(label => <option key={label} value={label}>{label}</option>)}
-                  </select>
+                  </Dropdown>
                 </label>
                 {!!issueLabels.length && <div className="ui-chips" aria-label="Issue labels" role="group">
                   {issueLabels.map(label => <button className="ui-chip" type="button" key={label} disabled={historical} aria-label={`Remove label ${label}`}
@@ -360,14 +361,14 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
               </label>}
               {picked.type === 'pr' && <>
                 <label>Auto-merge issue label
-                  <select value={autoMergeLabel} disabled={historical || (!autoMergeLabel && !labels?.length)}
+                  <Dropdown value={autoMergeLabel} disabled={historical || (!autoMergeLabel && !labels?.length)}
                     onChange={event => updateStep(picked.id, { config: event.target.value ? `auto-merge:${event.target.value}` : '' })}>
                     <option value="">Disabled</option>
                     {autoMergeLabel && !labels?.includes(autoMergeLabel) && <option value={autoMergeLabel} disabled>
                       {autoMergeLabel}{!historical && labels && ' (unavailable)'}
                     </option>}
                     {labels?.map(label => <option key={label} value={label}>{label}</option>)}
-                  </select>
+                  </Dropdown>
                 </label>
                 {!historical && <p className="muted">{!repository ? <>Check GitHub App access in <Link href="/?tab=connectors">Connectors</Link> to select a label.</>
                   : !labels ? 'Unable to load GitHub labels. Refresh to try again.'
@@ -386,8 +387,8 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
               {!draft.edges.some(edge => edge.from === picked.id) && <p>No outgoing connections.</p>}
               {!historical && !!stepOutputs(picked.type).length && draft.nodes.some(step => step.type !== 'trigger' && step.id !== picked.id) &&
                 <form key={picked.id} onSubmit={event => connectFromInspector(event, picked)}>
-                  <label>Output<select name="port">{stepOutputs(picked.type).map(port => <option key={port}>{port}</option>)}</select></label>
-                  <label>Connect to<select name="target" required defaultValue=""><option value="" disabled>Select a step</option>{draft.nodes.filter(step => step.type !== 'trigger' && step.id !== picked.id).map(step => <option key={step.id} value={step.id}>{step.name}</option>)}</select></label>
+                  <label>Output<Dropdown name="port">{stepOutputs(picked.type).map(port => <option key={port}>{port}</option>)}</Dropdown></label>
+                  <label>Connect to<Dropdown name="target" required defaultValue=""><option value="" disabled>Select a step</option>{draft.nodes.filter(step => step.type !== 'trigger' && step.id !== picked.id).map(step => <option key={step.id} value={step.id}>{step.name}</option>)}</Dropdown></label>
                   <button className="workflow-quiet">Connect steps</button>
                 </form>}
               {!historical && <button className="workflow-delete workflow-quiet" onClick={() => {
@@ -400,14 +401,14 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
               <label>Description<textarea value={draft.description} maxLength={300} rows={3} readOnly={historical} onChange={event => change({ ...draft, description: event.target.value })}/></label>
               <label>Retries after an execution error<input type="number" value={draft.retries} min={0} max={2} readOnly={historical} onChange={event => change({ ...draft, retries: Number(event.target.value) })}/></label>
               <label>Time limit per attempt (minutes)<input type="number" value={draft.minutes} min={1} max={30} readOnly={historical} onChange={event => change({ ...draft, minutes: Number(event.target.value) })}/></label>
-              <label>Run on<select value={draft.machine ?? ''} disabled={historical} onChange={event => change({ ...draft, machine: event.target.value || undefined })}>
+              <label>Run on<Dropdown value={draft.machine ?? ''} disabled={historical} onChange={event => change({ ...draft, machine: event.target.value || undefined })}>
                 <option value="">Cloud sandbox</option>
                 {draft.machine && !devices.some(device => device.id === draft.machine) && <option value={draft.machine}>Saved machine · not connected</option>}
                 {devices.filter(device => !device.shelved || device.id === draft.machine).map(device => {
                   const allowed = machines.some(machine => machine.device_id === device.id && machine.online && machine.snapshot.workflows === true);
                   return <option key={device.id} value={device.id}>{device.name}{!device.online ? ' · offline' : allowed ? '' : ' · workflows off'}</option>;
                 })}
-              </select></label>
+              </Dropdown></label>
               {draft.machine && <p>Every step runs on that computer, including repository install scripts. Turn it on there with /settings workflows on.</p>}
               {historical && <Link href={`${loops}&workflow=${saved?.id}`}>Open latest version</Link>}
             </>}
@@ -424,10 +425,10 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
                     <input type="hidden" name="request_key" value={runKey}/><input type="hidden" name="workflow" value={saved.id}/>
                     <input type="hidden" name="workflow_version" value={saved.version}/>
                     <input type="hidden" name="posthog_offset" value={pickedPosthog?.offset ?? 0}/>
-                    <label>PostHog error<select name="posthog_issue" required value={pickedPosthog?.id ?? ''} onChange={event => setPickedPosthog(posthogErrors.find(issue => issue.id === event.target.value))}>
+                    <label>PostHog error<Dropdown name="posthog_issue" required value={pickedPosthog?.id ?? ''} onChange={event => setPickedPosthog(posthogErrors.find(issue => issue.id === event.target.value))}>
                       <option value="" disabled>Select an active PostHog error</option>
                       {posthogErrors.map(issue => <option key={issue.id} value={issue.id}>{issue.name} — {issue.description.slice(0, 80) || 'No description'}</option>)}
-                    </select></label>
+                    </Dropdown></label>
                     {posthogNext !== null && <button type="button" className="workflow-quiet" disabled={posthogState === 'loading'} onClick={() => loadPosthog(posthogNext)}>{posthogState === 'loading' ? 'Loading…' : 'Load more PostHog errors'}</button>}
                     {posthog?.host && posthog?.projectId && <p className="muted">PostHog project {posthog.projectId} · the classifier runs before any GitHub issue is created.</p>}
                     <button disabled={!pickedPosthog}>Start run</button>
@@ -439,16 +440,16 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
                 <input type="hidden" name="request_key" value={runKey}/><input type="hidden" name="workflow" value={saved.id}/>
                 <input type="hidden" name="workflow_version" value={saved.version}/>
                 <p>{repository.name} · v{saved.version}</p>
-                {!!sources.length && !!issues.length && <label>Start from<select value={sourceMode ? 'feedback' : 'issue'} onChange={event => setSourceMode(event.target.value === 'feedback')}>
+                {!!sources.length && !!issues.length && <label>Start from<Dropdown value={sourceMode ? 'feedback' : 'issue'} onChange={event => setSourceMode(event.target.value === 'feedback')}>
                   <option value="issue">Open issue</option><option value="feedback">Feedback on an execution</option>
-                </select></label>}
+                </Dropdown></label>}
                 {sources.length && (sourceMode || !issues.length) ? <>
-                  <label>Previous execution<select name="source_run" required defaultValue=""><option value="" disabled>Select an execution</option>{sources.map(source =>
-                    <option key={source.id} value={source.id}>Run #{source.id} · {source.title || `Issue #${source.number}`}</option>)}</select></label>
+                  <label>Previous execution<Dropdown name="source_run" required defaultValue=""><option value="" disabled>Select an execution</option>{sources.map(source =>
+                    <option key={source.id} value={source.id}>Run #{source.id} · {source.title || `Issue #${source.number}`}</option>)}</Dropdown></label>
                   <label>Feedback<textarea name="feedback_notes" maxLength={2000} rows={4} placeholder="Your feedback, a colleague's comments, or a GitHub review or issue link"/></label>
                   <p className="muted">Write your own feedback or paste what someone told you. You can also add a GitHub link.</p>
-                </> : <label>Open issue<select name="issue" required defaultValue=""><option value="" disabled>Select an issue</option>{issues.map(issue =>
-                  <option key={issue.number} value={issue.number}>#{issue.number} {issue.title}</option>)}</select></label>}
+                </> : <label>Open issue<Dropdown name="issue" required defaultValue=""><option value="" disabled>Select an issue</option>{issues.map(issue =>
+                  <option key={issue.number} value={issue.number}>#{issue.number} {issue.title}</option>)}</Dropdown></label>}
                 <button>Start run</button>
               </form>)}
           </section> : <p className="workflow-side-empty">Select a step on the canvas to edit it, or open Workflow settings.</p>}

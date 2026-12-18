@@ -20,6 +20,7 @@ import { RunDetail, modelName } from './run-detail';
 import { WorkspaceHeader } from './sidebar';
 import { ExecutionForm, ExecutionLink, navigateExecution, useExecutionCache } from './execution-cache';
 import { useHomeCache } from './thread-navigation';
+import { Dropdown } from '../components/dropdown';
 
 const issuesLifetime = 30_000;
 const filters = [
@@ -71,7 +72,7 @@ function ExecutionsList({ workspace, workflowFilter, options, runs, queued, stat
       {!options ? <LoadingIndicator label="Loading issues" compact/> : options.error ? <Notice tone="danger" role="alert">{options.error}</Notice> : options.issues.length ? <ExecutionForm action="/api/runs" newRun>
         <input type="hidden" name="csrf" value={csrf}/><input type="hidden" name="repository" value={repository.id}/>
         <label htmlFor="issue">Open issue · {repository.name}</label>
-        <div className="row"><select id="issue" name="issue" defaultValue="" required><option value="" disabled>Select an issue</option>{options.issues.map(issue => <option key={issue.number} value={issue.number}>#{issue.number} {issue.title}</option>)}</select><Button type="submit" variant="primary">Start run</Button></div>
+        <div className="row"><Dropdown id="issue" name="issue" defaultValue="" required><option value="" disabled>Select an issue</option>{options.issues.map(issue => <option key={issue.number} value={issue.number}>#{issue.number} {issue.title}</option>)}</Dropdown><Button type="submit" variant="primary">Start run</Button></div>
         <p className="muted">Showing up to the first 100 open items. The worker runs an agent in an offline sandbox, then publishes a branch and opens a pull request.</p>
       </ExecutionForm> : null}
     </details>}

@@ -45,8 +45,8 @@ function Layout({ panel, children }: { panel: ReactNode; children: ReactNode }) 
   return <div className="home-layout">{panel}<div className="home-main">{children}</div></div>;
 }
 
-function Intro({ children, description }: { children: ReactNode; description?: string }) {
-  return <div className="home-compose"><h1>What are we working on?</h1>{description && <p className="home-lede">{description}</p>}{children}</div>;
+function Intro({ children, description, repository }: { children: ReactNode; description?: string; repository?: string }) {
+  return <div className="home-compose"><h1>{repository ? `What should we build in ${repository.split('/').pop()}?` : 'What should we build?'}</h1>{description && <p className="home-lede">{description}</p>}{children}</div>;
 }
 
 function HomeSkeleton() {
@@ -274,7 +274,7 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
       </div>;
     }
     const error = params.get('error');
-    return <Intro description="Describe a task for the agent, or switch to Chat mode.">
+    return <Intro repository={workspace.repository.name} description="Describe a task for the agent, or switch to Chat mode.">
       {error && Object.hasOwn(startErrors, error) && <p className="notice" role="alert">{startErrors[error]}</p>}
       {composer(params.get('issue') ?? undefined)}
     </Intro>;

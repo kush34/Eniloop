@@ -3,7 +3,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { matchesThread, threadDescendants, threadGroup, threadHref, threadParentId, threadPreferenceKey, sidebarThreads, threadTreeGroup, type ThreadSummary } from '../lib/threads';
 import { CheckCircle2, CircleHelp, LoaderCircle } from 'lucide-react';
-import { Icon } from './sidebar';
 import { ThreadActions, useDispositions } from './thread-preferences';
 import { NewThreadLink } from './thread-navigation';
 import { WorkspaceLink } from './workspace-navigation';
@@ -93,6 +92,5 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
       </>}
     </div>
     {children}
-    <div className="thread-footer">{['Settings', 'Executions', 'Tickets'].map(name => <WorkspaceLink key={name} href={`/?tab=${name.toLowerCase()}`} aria-label={name} title={name}><Icon name={name}/></WorkspaceLink>)}</div>
   </section>;
 }
