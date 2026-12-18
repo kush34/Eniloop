@@ -64,7 +64,7 @@ export function SidebarProvider({ children, initialMode }: { children: ReactNode
       const { home, executions } = latest.current;
       if (currentTab !== 'home' && !home.cache.list) {
         const read = { revision: home.revision, readAt: Date.now() };
-        void fetch('/api/home?list=1&composer=1', { cache: 'no-store', signal: controller.signal })
+        void fetch('/api/home?list=1', { cache: 'no-store', signal: controller.signal })
           .then(response => response.ok ? response.json() as Promise<HomeResponse> : null)
           .then(data => {
             if (data?.status === 'ready' && !controller.signal.aborted && !latest.current.home.cache.list && latest.current.home.revision === read.revision) home.store(data, undefined, read);

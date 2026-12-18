@@ -5,13 +5,14 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { SquarePen } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { isPullRequestUrl, threadState } from '../lib/threads';
 import { LoadingIndicator } from '../components/loading-indicator';
 import type { HomeResponse, HomeRun } from '../lib/home-data';
 import type { ThreadMessage } from '../lib/thread-chat';
 import { isFresh, pollInterval } from '../lib/view-cache';
 import { Composer } from './composer';
+import { useHomeProjectData } from './home-project-data';
 import { StopRun } from './stop-run';
 import { RetryRun } from './retry-run';
 import { ThreadPanel } from './thread-panel';
@@ -45,8 +46,8 @@ function Layout({ panel, children }: { panel: ReactNode; children: ReactNode }) 
   return <div className="home-layout">{panel}<div className="home-main">{children}</div></div>;
 }
 
-function Intro({ children, description, repository }: { children: ReactNode; description?: string; repository?: string }) {
-  return <div className="home-compose"><h1>{repository ? `What should we build in ${repository.split('/').pop()}?` : 'What should we build?'}</h1>{description && <p className="home-lede">{description}</p>}{children}</div>;
+function Intro({ children, description }: { children: ReactNode; description?: string }) {
+  return <div className="home-compose"><h1>What should we build?</h1>{description && <p className="home-lede">{description}</p>}{children}</div>;
 }
 
 function HomeSkeleton() {
@@ -117,7 +118,6 @@ function Thread({ run, csrf, queued, repository, messages, workingKey, onChanged
   </div>;
 }
 
-const composerLifetime = 30_000;
 const validId = /^[1-9]\d{0,17}$/;
 
 async function requestHome(params: URLSearchParams, signal: AbortSignal): Promise<HomeResponse> {
@@ -137,12 +137,15 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
   const chatId = chat && validId.test(chat) ? chat : null;
   const runId = chatId ? null : params.get('run');
   const key = chatId ? `chat-${chatId}` : runId ?? undefined;
-  const { cache, revision, setLastHref, store, storeComposer, storeExchange, refresh, workingThreads } = useHomeCache();
+  const { cache, revision, setLastHref, store, storeExchange, refresh, workingThreads } = useHomeCache();
   const { workspace, status } = cache;
   const list = cache.list?.data;
   const allThreads = mergeThreads(list?.threads ?? [], machineThreads);
   const remoteView = remoteThread && csrfToken ? <RemoteThread key={`${remoteMachineId}:${remoteSessionId}`} machine={machines.find(machine => machine.id === remoteMachineId)} sessionId={remoteSessionId!} csrf={csrfToken} loaded={machinesLoaded} threads={allThreads}/> : null;
   const detail = key ? cache.details.get(key)?.data : undefined;
+  const foreground = useRef(false);
+  const composerBusy = useRef(false);
+  const setComposerBusy = useCallback((busy: boolean) => { composerBusy.current = busy; }, []);
   const [result, setResult] = useState<{ key?: string; error?: boolean }>({});
   const latest = useRef(cache);
   const { refresh: refreshExecutions } = useExecutionCache();
@@ -167,6 +170,7 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
       const needsList = !isFresh(current.list, revision);
       if (!needsDetail && !needsList) return;
       pending = true;
+      foreground.current = true;
       const read = { revision, readAt: Date.now() };
       const query = new URLSearchParams();
       if (current.workspace) query.set('scope', current.workspace.scope);
@@ -176,20 +180,21 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
       try {
         const data = await requestHome(query, controller.signal);
         if (controller.signal.aborted) return;
-        store(data, key, read);
+        store(data, key, read, current.workspace?.scope);
         if (data.status === 'ready' && !data.list && data.workspace.csrf !== current.workspace?.csrf) {
           query.delete('chat');
           query.delete('run');
           query.set('list', '1');
           const workspaceData = await requestHome(query, controller.signal);
           if (controller.signal.aborted) return;
-          store(workspaceData, undefined, read);
+          store(workspaceData, undefined, read, data.workspace.scope);
         }
         setResult({ key });
       } catch {
         if (!controller.signal.aborted) setResult({ key, error: true });
       } finally {
         pending = false;
+        if (!controller.signal.aborted) foreground.current = false;
       }
     };
     setResult({});
@@ -199,32 +204,18 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
     document.addEventListener('visibilitychange', poll);
     return () => {
       controller.abort();
+      foreground.current = false;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', poll);
     };
   }, [chatId, runId, key, revision, store]);
 
   const needsComposer = !!workspace && !remoteThread && (!key || !!chatId);
-  const workspaceScope = workspace?.scope;
-  const csrf = workspace?.csrf;
-  const [composerError, setComposerError] = useState(false);
-  useEffect(() => {
-    if (!needsComposer || (cache.composer && Date.now() - cache.composer.updatedAt < composerLifetime)) return;
-    const controller = new AbortController();
-    setComposerError(false);
-    const query = new URLSearchParams({ composer: '1', scope: workspaceScope ?? '' });
-    void requestHome(query, controller.signal).then(data => {
-      if (!controller.signal.aborted) {
-        if (data.status === 'ready' && data.workspace.scope === workspaceScope && data.workspace.csrf === csrf) storeComposer(data);
-        else refresh();
-      }
-    }).catch(() => { if (!controller.signal.aborted) setComposerError(true); });
-    return () => controller.abort();
-  }, [needsComposer, workspaceScope, csrf, cache.composer, revision, refresh, storeComposer]);
+  const projectData = useHomeProjectData(workspace, needsComposer, foreground, composerBusy, revision);
 
   const failed = result.key === key && result.error;
   const retry = <button className="secondary" type="button" onClick={refresh}>Retry</button>;
-  if (!workspace || !list) {
+  if (!workspace) {
     if (remoteView) return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "Web threads are unavailable."}/>}>{remoteView}</Layout>;
     if (failed) return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "Threads are unavailable."}/>}><Intro><p className="notice" role="alert">Unable to load your workspace. Check the server setup and your GitHub access, then try again.</p>{retry}</Intro></Layout>;
     if (status === 'signed-out') return <Layout panel={<ThreadPanel threads={[]} message="Sign in to see your threads."/>}><Intro><p>Sign in to start a thread using a repository available to the GitHub App.</p><p><a className="button" href="/api/auth/login">Sign in with GitHub ↗</a></p></Intro></Layout>;
@@ -232,22 +223,25 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
     return <HomeSkeleton/>;
   }
 
-  const panel = <ThreadPanel threads={allThreads} repository={workspace.repository.name} activeId={remoteActiveId ?? key} scope={workspace.scope} workingThreads={workingThreads}>
-    {list.runs.some(run => activeStatuses.includes(run.status)) && <p className="thread-live"><span className="muted">Updates automatically</span></p>}
+  const panel = <ThreadPanel threads={allThreads} repository={workspace.repository.name} activeId={remoteActiveId ?? key} scope={workspace.scope} workingThreads={workingThreads} message={!list ? (failed ? "Unable to load threads." : "Loading threads…") : undefined}>
+    {failed && !list && retry}
+    {list?.runs.some(run => activeStatuses.includes(run.status)) && <p className="thread-live"><span className="muted">Updates automatically</span></p>}
   </ThreadPanel>;
-  const options = cache.composer?.data;
+  const options = projectData.data;
   const refreshMessages = (change?: { exchange: ThreadMessage[]; previousCount: number }) => {
     if (key && change) storeExchange(workspace, key, change.exchange, change.previousCount);
     refresh();
   };
   const counts: Record<number, number> = {};
-  for (const thread of list.threads) if (thread.issue !== null) counts[thread.issue] = (counts[thread.issue] ?? 0) + 1;
-  const composer = (issue?: string) => options ? <>
-    <Composer models={options.models} defaultModel={workspace.defaultModel} csrf={workspace.csrf} repository={workspace.repository}
-      repositories={workspace.repositories} issues={options.issues.map(item => ({ ...item, runs: counts[item.number] ?? 0 }))}
-      files={options.files} defaultIssue={issue} machines={machines}/>
-    {options.issueError ? <p className="notice" role="alert">Unable to load issues. Check repository access and try again.</p> : null}
-  </> : composerError ? <><p className="notice" role="alert">Unable to load the composer.</p>{retry}</> : <LoadingIndicator label="Loading composer" compact/>;
+  for (const thread of list?.threads ?? []) if (thread.issue !== null) counts[thread.issue] = (counts[thread.issue] ?? 0) + 1;
+  const composer = (issue?: string) => <>
+    <Composer models={projectData.models ?? []} defaultModel={workspace.defaultModel} csrf={workspace.csrf} repository={workspace.repository}
+      repositories={workspace.repositories} issues={(options?.issues ?? []).map(item => ({ ...item, runs: counts[item.number] ?? 0 }))}
+      files={options?.files} defaultIssue={issue} machines={machines} projectLoading={!options && !projectData.failed}
+      modelsLoading={!projectData.models && !projectData.modelFailed} onBusyChange={setComposerBusy}/>
+    {(projectData.failed || options?.issueError || options?.fileError || projectData.modelFailed) &&
+      <p className="notice" role="status">Some composer options couldn’t be loaded. {retry}</p>}
+  </>;
 
   const renderContent = () => {
     if (remoteView) return remoteView;
@@ -256,7 +250,7 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
       return <div className="thread-chat" key={key}>
         <div className="thread-header"><div><h1>{current.title}</h1><p>Chat</p></div><div className="thread-actions"><NewThreadIcon/></div></div>
         <ThreadChat endpoint={`/api/chats/${current.id}/messages`} title="Chat" suggestions={['Ask a follow-up…']} csrf={workspace.csrf} initial={messages} workingKey={`${workspace.scope}:${key}`}
-          opening={result.key === key && !result.error ? current.prompt : undefined} onChanged={refreshMessages} model={current.model} models={options?.models} notification={{ title: current.title, href: `/?tab=home&chat=${current.id}`, id: `chat-${current.id}` }}/>
+          opening={result.key === key && !result.error ? current.prompt : undefined} onChanged={refreshMessages} model={current.model} models={projectData.models} notification={{ title: current.title, href: `/?tab=home&chat=${current.id}`, id: `chat-${current.id}` }}/>
       </div>;
     }
     if (detail?.kind === 'run') {
@@ -267,17 +261,17 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
     if (key) {
       if (failed) return <div className="thread-chat"><p className="notice" role="alert">Unable to load this thread.</p>{retry}</div>;
       if (detail === null) return <div className="thread-chat"><h1>{chatId ? 'Chat' : 'Thread'} not found</h1><p>This thread is not part of your connected repository.</p><NewThreadLink>New thread</NewThreadLink></div>;
-      const summary = list.threads.find(thread => thread.id === key);
+      const summary = list?.threads.find(thread => thread.id === key);
       return <div className="thread-chat">
         {summary && <div className="thread-header"><div><h1>{summary.title}</h1><p>{summary.chat ? 'Chat' : `Run #${key}`} · <span className={`thread-status tone-${summary.tone}`}>{summary.label}</span></p></div><NewThreadIcon/></div>}
         <LoadingIndicator label="Loading thread"/>
       </div>;
     }
     const error = params.get('error');
-    return <Intro repository={workspace.repository.name} description="Describe a task for the agent, or switch to Chat mode.">
+    return <div className="home-compose">
       {error && Object.hasOwn(startErrors, error) && <p className="notice" role="alert">{startErrors[error]}</p>}
       {composer(params.get('issue') ?? undefined)}
-    </Intro>;
+    </div>;
   };
   return <Layout panel={panel}>{renderContent()}</Layout>;
 }

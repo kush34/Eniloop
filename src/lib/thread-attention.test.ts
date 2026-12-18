@@ -17,14 +17,21 @@ test('thread lists include the latest assistant reply and run update', { skip: !
     assert.equal((await getThreadRuns(user, repo))[0].last_reply_id, null);
     const chatReply = (await pool.query("INSERT INTO thread_messages (chat_id, author, role, content) VALUES ($1,$2,'assistant','Hello') RETURNING id::text", [chatId, user])).rows[0].id;
     const runReply = (await pool.query("INSERT INTO thread_messages (run_id, author, role, content) VALUES ($1,$2,'assistant','Done') RETURNING id::text", [runId, user])).rows[0].id;
+    await pool.query("INSERT INTO run_events (run_id, attempt, kind, message) VALUES ($1,1,'pull_request',$2), ($1,2,'pull_request',$3)",
+      [runId, 'https://github.com/attention/test/pull/70', 'https://github.com/attention/test/pull/71']);
     assert.equal((await getChats(user, repo))[0].last_reply_id, chatReply);
     const run = (await getThreadRuns(user, repo))[0];
     assert.equal(run.last_reply_id, runReply);
+    assert.equal(run.has_pull_request, true);
+    assert.equal(run.pull_request_number, '71');
     assert.ok(run.updated_at instanceof Date);
   } finally {
     if (chatId || runId) await pool.query('DELETE FROM thread_messages WHERE chat_id=$1 OR run_id=$2', [chatId || null, runId || null]);
     if (chatId) await pool.query('DELETE FROM chats WHERE id=$1', [chatId]);
-    if (runId) await pool.query('DELETE FROM runs WHERE id=$1', [runId]);
+    if (runId) {
+      await pool.query('DELETE FROM run_events WHERE run_id=$1', [runId]);
+      await pool.query('DELETE FROM runs WHERE id=$1', [runId]);
+    }
     await pool.end();
   }
 });

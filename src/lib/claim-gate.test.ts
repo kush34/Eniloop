@@ -25,13 +25,16 @@ test('no work is claimed while a scaler holds the drain lock', { skip: !process.
     await pool.query("INSERT INTO github_deliveries (delivery_id,payload) VALUES ($1,'{\"kind\":\"unknown\"}')", [randomUUID()]);
 
     const scaler = await pool.connect();
-    await scaler.query('BEGIN');
-    assert.equal((await scaler.query('SELECT pg_try_advisory_xact_lock($1) AS locked', [DRAIN_LOCK_ID])).rows[0].locked, true);
-    assert.equal(await claimJob(pool), undefined);
-    assert.equal(await claimReplay(pool), undefined);
-    assert.equal(await processOneGithubDelivery(pool), false);
-    await scaler.query('ROLLBACK');
-    scaler.release();
+    try {
+      await scaler.query('BEGIN');
+      assert.equal((await scaler.query('SELECT pg_try_advisory_xact_lock($1) AS locked', [DRAIN_LOCK_ID])).rows[0].locked, true);
+      assert.equal(await claimJob(pool), undefined);
+      assert.equal(await claimReplay(pool), undefined);
+      assert.equal(await processOneGithubDelivery(pool), false);
+      await scaler.query('ROLLBACK');
+    } finally {
+      scaler.release(true);
+    }
 
     assert.ok(await claimJob(pool));
     assert.ok(await claimReplay(pool));
@@ -39,14 +42,21 @@ test('no work is claimed while a scaler holds the drain lock', { skip: !process.
 
     // Claims in flight do not block each other, and a scaler cannot take the lock while one runs.
     const claim = await pool.connect();
-    await claim.query('BEGIN');
-    await claim.query('SELECT pg_try_advisory_xact_lock_shared($1)', [DRAIN_LOCK_ID]);
-    assert.equal((await pool.query('SELECT pg_try_advisory_lock($1) AS locked', [DRAIN_LOCK_ID])).rows[0].locked, false);
-    await claim.query('ROLLBACK');
-    claim.release();
+    try {
+      await claim.query('BEGIN');
+      await claim.query('SELECT pg_try_advisory_xact_lock_shared($1)', [DRAIN_LOCK_ID]);
+      assert.equal((await pool.query('SELECT pg_try_advisory_lock($1) AS locked', [DRAIN_LOCK_ID])).rows[0].locked, false);
+      await claim.query('ROLLBACK');
+    } finally {
+      claim.release(true);
+    }
   } finally {
-    await pool.end();
-    await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
-    await admin.end();
+    try {
+      await pool.end();
+      // A normal drop lets PostgreSQL finish closing the pool's connections.
+      await admin.query(`DROP DATABASE ${name}`);
+    } finally {
+      await admin.end();
+    }
   }
 });

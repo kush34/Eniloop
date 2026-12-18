@@ -1,15 +1,15 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import * as Select from '@radix-ui/react-select';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ComposerField } from './composer-field';
-import { ArrowUp } from 'lucide-react';
-import { GitHubIcon, ProviderLogo } from '../components/ui';
+import { ArrowUp, Check, FolderGit2, Search } from 'lucide-react';
+import { ProviderLogo } from '../components/ui';
 import type { IssueSummary } from '../lib/github';
 import { ModelPicker } from '../components/model-picker';
 import { useExecutionCache } from './execution-cache';
-import { useHomeCache } from './thread-navigation';
+import { homeHref, useHomeCache } from './thread-navigation';
+import type { HomeWorkspace } from '../lib/home-data';
 import { navigateWorkspace } from './workspace-navigation';
 import { usePullRequestPreference } from './pull-request-preference';
 import { parseAgentRequest } from '../lib/agent-request';
@@ -20,13 +20,15 @@ import { AgentModePicker } from './agent-mode-picker';
 import { isAgentModeShortcut, nextAgentMode, type AgentMode } from '../lib/agent-mode';
 import type { RemoteMachine } from './remote-machines';
 
-type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string; machines?: RemoteMachine[] };
+type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string; machines?: RemoteMachine[]; projectLoading: boolean; modelsLoading: boolean; onBusyChange: (busy: boolean) => void };
 
-export function Composer({ models, defaultModel, csrf, repository, repositories, issues, files = [], defaultIssue = '', machines = [] }: Props) {
-  const { refresh, reset } = useHomeCache();
+export function Composer({ models, defaultModel, csrf, repository, repositories, issues, files = [], defaultIssue = '', machines = [], projectLoading, modelsLoading, onBusyChange }: Props) {
+  const router = useRouter();
+  const { refresh, selectProject } = useHomeCache();
   const { refresh: refreshExecutions, reset: resetExecutions } = useExecutionCache();
   const request = useRef<{ prompt: string; model: string; publish: boolean; agentMode: AgentMode; key: string } | null>(null);
-  const [model, setModel] = useState(models.includes(defaultModel) ? defaultModel : models[0] ?? '');
+  const [preferredModel, setModel] = useState('');
+  const model = models.includes(preferredModel) ? preferredModel : models.includes(defaultModel) ? defaultModel : models[0] ?? '';
   const [remoteModel, setRemoteModel] = useState('');
   const [pending, setPending] = useState(false);
   const [mode, setMode] = useState('agent');
@@ -37,21 +39,31 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   const createPullRequest = usePullRequestPreference();
   const [error, setError] = useState('');
   const [switching, setSwitching] = useState<string | null>(null);
-  useEffect(() => { if (switching === String(repository.id)) setSwitching(null); }, [repository.id, switching]);
+  useEffect(() => {
+    onBusyChange(pending || !!switching);
+    return () => onBusyChange(false);
+  }, [onBusyChange, pending, switching]);
   async function switchRepository(id: string) {
-    if (id === String(repository.id)) return;
+    if (pending || switching || id === String(repository.id)) return;
     setSwitching(id); setError('');
-    const data = new FormData(); data.set('csrf', csrf); data.set('repository', id); data.set('return_to', 'home');
+    const data = new FormData(); data.set('csrf', csrf); data.set('repository', id); data.set('return_to', 'home'); data.set('response', 'json');
     try {
       const response = await fetch('/api/repository', { method: 'POST', body: data });
-      if (!response.ok || !response.redirected || new URL(response.url).origin !== window.location.origin) throw new Error();
-      setValue(''); reset(); resetExecutions(); router.refresh();
-    } catch { setSwitching(null); setError('Unable to switch repositories. Please try again.'); }
+      if (!response.ok) throw new Error();
+      const selection: Pick<HomeWorkspace, 'scope' | 'repository'> = await response.json();
+      if (String(selection.repository.id) !== id) throw new Error();
+      request.current = null;
+      setValue(current => defaultIssue && current === `#${defaultIssue}` ? '' : current);
+      selectProject(selection, csrf);
+      resetExecutions();
+      if (new URLSearchParams(window.location.search).has('issue')) navigateWorkspace(homeHref);
+      router.refresh();
+    } catch { setError('Unable to switch repositories. Please try again.'); }
+    finally { setSwitching(null); }
   }
-  const router = useRouter();
   const [value, setValue] = useState(defaultIssue ? `#${defaultIssue}` : '');
   async function submit(prompt: string) {
-    if (pending) return;
+    if (pending || switching) return;
     if (remote) {
       if (!machine?.online || !prompt.trim() || prompt.trim().startsWith('/') || prompt.length > 16000) return;
       const search = window.location.search;
@@ -111,12 +123,17 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   }
   const chatting = mode === 'chat';
   const parsed = parseAgentRequest(value);
-  const blocked = pending || !!switching || !value.trim() || (remote ? !machine?.online || value.trim().startsWith('/') || value.length > 16000 : !model || (!chatting && ((!parsed.number && !parsed.instructions) || (!!parsed.number && !issues.length))));
-  const modelPicker = (remote ? machine?.snapshot.models?.length : models.length) ? <ModelPicker className="home-model-picker" models={remote ? machine!.snapshot.models!.map(item => ({ id: item.id, name: item.name })) : models.map(name => ({ id: name, name: modelLabel(name), provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={remote ? (machine?.snapshot.models?.some(item => item.id === remoteModel) ? remoteModel : machine?.snapshot.models?.[0]?.id ?? '') : model} onChange={remote ? setRemoteModel : setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>No models available</button>;
-  return <div className="home-prompt" onKeyDown={event => { if (!remote && !chatting && !pending && !switching && isAgentModeShortcut(event)) { event.preventDefault(); setAgentMode(current => nextAgentMode(current)); } }}>
+  const waitingForIssue = !remote && !chatting && !!parsed.number && projectLoading;
+  const blocked = waitingForIssue || pending || !!switching || !value.trim() || (remote ? !machine?.online || value.trim().startsWith('/') || value.length > 16000 : !model || (!chatting && !parsed.number && !parsed.instructions));
+  const modelPicker = (remote ? machine?.snapshot.models?.length : models.length) ? <ModelPicker className="home-model-picker" models={remote ? machine!.snapshot.models!.map(item => ({ id: item.id, name: item.name })) : models.map(name => ({ id: name, name: modelLabel(name), provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={remote ? (machine?.snapshot.models?.some(item => item.id === remoteModel) ? remoteModel : machine?.snapshot.models?.[0]?.id ?? '') : model} onChange={remote ? setRemoteModel : setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>{modelsLoading && !remote ? 'Loading models…' : 'No models available'}</button>;
+  return <>
+    <ProjectHeading repository={repository} repositories={repositories}
+      disabled={pending || !!switching || remote} onChange={switchRepository}/>
+    <p className="home-lede">Describe a task for the agent, or switch to Chat mode.</p>
+    <div className="home-prompt" onKeyDown={event => { if (!remote && !chatting && !pending && !switching && isAgentModeShortcut(event)) { event.preventDefault(); setAgentMode(current => nextAgentMode(current)); } }}>
     <div className="composer-box">
       <label htmlFor="home-issue" className="sr-only">Describe a task or chat with the model</label>
-      <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={remote ? [] : issues} files={remote ? [] : files} repository={repository.name} disabled={pending || !!switching} describedBy="issue-help" placeholder={remote ? 'Describe a task for this machine' : 'Ask anything. # issues, @ files'}/>
+      <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={remote ? [] : issues} files={remote ? [] : files} repository={repository.name} disabled={pending} describedBy="issue-help" placeholder={remote ? 'Describe a task for this machine' : 'Ask anything. # issues, @ files'}/>
       <p id="issue-help" className="sr-only">{remote ? 'Uses the workspace selected in the machine’s CLI.' : <>Describe a task or type # to select an issue, @ to mention a file{!chatting && ', Shift+Tab to switch agent mode'}</>}</p>
       <div className="composer-bar">
         <div className="composer-mode" role="group" aria-label="Mode">
@@ -130,18 +147,92 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     <div className="composer-foot">
       <MachinePicker machines={machines} value={destination} disabled={pending || !!switching} onChange={value => { setDestination(value); if (value !== 'e2b') setMode('agent'); }}/>
       <span className="composer-spacer"/>
-      <Picker label="Repository" value={String(repository.id)} disabled={pending || !!switching || remote} onChange={switchRepository} options={repositories.map(repo => ({ value: String(repo.id), label: repo.name }))}/>
       {!remote && !chatting && <AgentModePicker mode={agentMode} disabled={pending || !!switching} onChange={setAgentMode}/>}
     </div>
-    {!models.length && !remote && <p className="notice" role="alert">No tool-capable models available. Check the SIE connection.</p>}
+    {!models.length && !remote && !modelsLoading && <p className="notice" role="alert">No tool-capable models available. Check the SIE connection.</p>}
     {error && <p className="notice" role="alert">{error}</p>}
-    {(pending || switching) && <p role="status">{switching ? 'Loading repository…' : 'Starting loop…'}</p>}
-  </div>;
+    {(pending || switching || (!remote && projectLoading)) && <p className="composer-hint" role="status">
+      {switching ? 'Switching project…' : pending ? 'Starting thread…' : 'Loading issues and files…'}
+    </p>}
+    </div>
+  </>;
 }
 
-function Picker({ label, value, options, disabled, onChange }: { label: string; value: string; options: { value: string; label: string }[]; disabled: boolean; onChange: (value: string) => void }) {
-  return <Select.Root value={value} onValueChange={onChange} disabled={disabled}>
-    <Select.Trigger className="composer-select-trigger" aria-label={label}>{label === 'Repository' ? <span className="composer-select-leading"><GitHubIcon size={14}/></span> : <svg className="composer-select-leading" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{label === 'Model' ? <><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9zM9 2v2m6-2v2M9 20v2m6-2v2M2 9h2m-2 6h2m16-6h2m-2 6h2"/></> : label === 'Repository' ? <><path d="M4 5a3 3 0 0 1 3-3h13v17H7a3 3 0 0 0 0 3h13"/><path d="M4 5v14a3 3 0 0 1 3-3h13M8 7h7"/></> : <><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 17h.01"/></>}</svg>}<span className="composer-select-value"><Select.Value placeholder={`Choose ${label.toLowerCase()}`}/></span><Select.Icon className="composer-select-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6"/></svg></Select.Icon></Select.Trigger>
-    <Select.Portal><Select.Content className="composer-select-content" position="popper" sideOffset={5} align="start"><Select.ScrollUpButton className="composer-select-scroll">⌃</Select.ScrollUpButton><Select.Viewport className="composer-select-viewport">{options.map(option => <Select.Item className="composer-select-item" key={option.value} value={option.value}><Select.ItemText>{option.label}</Select.ItemText><Select.ItemIndicator className="composer-select-check">✓</Select.ItemIndicator></Select.Item>)}</Select.Viewport><Select.ScrollDownButton className="composer-select-scroll">⌄</Select.ScrollDownButton></Select.Content></Select.Portal>
-  </Select.Root>;
+function ProjectHeading({ repository, repositories, disabled, onChange }: Pick<Props, 'repository' | 'repositories'> & {
+  disabled: boolean; onChange: (id: string) => void;
+}) {
+  const listId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const search = query.trim().toLowerCase();
+  const results = [repository, ...repositories.filter(repo => repo.id !== repository.id)]
+    .filter(repo => repo.name.toLowerCase().includes(search));
+  const projectName = (name: string) => name.split('/').at(-1);
+  const optionId = (id: number) => `${listId}-${id}`;
+
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [open]);
+
+  function select(id: number) {
+    setOpen(false);
+    trigger.current?.focus();
+    onChange(String(id));
+  }
+
+  return <div className="home-project" ref={root} onBlur={event => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+  }}>
+    <h1>What should we build in <button ref={trigger} type="button" className="home-project-trigger"
+      aria-label={`Choose project, current project ${repository.name}`}
+      aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined} disabled={disabled}
+      onClick={() => { setQuery(''); setActiveIndex(0); setOpen(!open); }}>
+      {projectName(repository.name)}
+    </button>?</h1>
+    {open && <div className="home-project-popup">
+      <div className="home-project-search">
+        <Search size={17} aria-hidden="true"/>
+        <input autoFocus role="combobox" aria-label="Search projects" aria-expanded="true" aria-controls={listId}
+          aria-autocomplete="list" aria-activedescendant={results[activeIndex] ? optionId(results[activeIndex].id) : undefined}
+          placeholder="Search projects…" value={query} onChange={event => {
+            setQuery(event.target.value);
+            setActiveIndex(0);
+            document.getElementById(listId)?.scrollTo({ top: 0 });
+          }} onKeyDown={event => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              setOpen(false);
+              trigger.current?.focus();
+            } else if (event.key === 'Enter' && results[activeIndex]) {
+              event.preventDefault();
+              select(results[activeIndex].id);
+            } else if (results.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+              event.preventDefault();
+              const next = (activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length;
+              setActiveIndex(next);
+              document.getElementById(optionId(results[next].id))?.scrollIntoView({ block: 'nearest' });
+            }
+          }}/>
+      </div>
+      <div className="home-project-list" id={listId} role="listbox" aria-label="Projects">
+        {results.map((repo, index) => <div key={repo.id} id={optionId(repo.id)} role="option"
+          aria-selected={repo.id === repository.id} aria-label={repo.name} className="home-project-option"
+          data-active={activeIndex === index} onPointerMove={() => setActiveIndex(index)}
+          onMouseDown={event => event.preventDefault()} onClick={() => select(repo.id)}>
+          <span className="home-project-icon"><FolderGit2 size={15} aria-hidden="true"/></span>
+          <span className="home-project-name">{projectName(repo.name)}<small>{repo.name.split('/')[0]}</small></span>
+          {repo.id === repository.id && <Check size={16} className="home-project-check" aria-hidden="true"/>}
+        </div>)}
+      </div>
+      {!results.length && <p className="home-project-empty" role="status">No matching projects.</p>}
+    </div>}
+  </div>;
 }
