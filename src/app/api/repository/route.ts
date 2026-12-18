@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { saveConnection } from '../../../lib/connections';
 import { config, equal, getSession, repositories } from '../../../lib/github';
+import { captureServerEvent } from '../../../lib/posthog-server';
 export async function POST(request: NextRequest) {
   try {
     const { origin } = config(), session = await getSession(request.cookies.get('eniloo')?.value);
@@ -11,6 +12,7 @@ export async function POST(request: NextRequest) {
     const repo = repos.find(item => String(item.id) === form.get('repository'));
     if (!repo) return new NextResponse('Repository is no longer available.', { status: 403 });
     await saveConnection(session.userId, session.user, repo, session.token, session.expires);
+    captureServerEvent('repository_selected', session.userId);
     session.selected = repo;
     return NextResponse.redirect(`${origin}/?tab=${form.get('return_to') === 'home' ? 'home' : 'connectors'}`, 303);
   } catch { return new NextResponse('Unable to verify repository access. Try again.', { status: 502 }); }

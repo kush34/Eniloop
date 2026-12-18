@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { canReviewRepository, config, equal, getSession } from '../../../lib/github';
+import { captureServerEvent } from '../../../lib/posthog-server';
 import { addManualRule, getRulesRepository, setRuleEnabled } from '../../../lib/rules';
 
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -36,6 +37,7 @@ export async function POST(request: NextRequest) {
       }
       const saved = await addManualRule(session.userId, repo, { id, title, trigger, instructions });
       if (!saved) return new NextResponse('The rule or repository changed. Refresh Rules and try again.', { status: 409 });
+      captureServerEvent('rule_updated', session.userId, { action: 'add-manual' });
       return NextResponse.json(saved, { status: 201 });
     }
 
@@ -48,6 +50,7 @@ export async function POST(request: NextRequest) {
     }
     const saved = await setRuleEnabled(session.userId, repo, id, enabled === 'true', Number(revision));
     if (!saved) return new NextResponse('The rule or repository changed. Refresh Rules and try again.', { status: 409 });
+    captureServerEvent('rule_updated', session.userId, { action: 'toggle', enabled: enabled === 'true' });
     return NextResponse.json(saved);
   } catch {
     return new NextResponse('Unable to save the rule. Try again.', { status: 500 });

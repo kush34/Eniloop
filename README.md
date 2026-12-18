@@ -139,18 +139,18 @@ A new trusted publisher expires unless it publishes successfully within 2 days, 
 
 ## Telemetry
 
-The app records browser and server errors in the `telemetry_events` table and prints them to the server log, so a failing page can be diagnosed after the fact. Browser reports cover uncaught errors, unhandled promise rejections (including stream failures such as `Error in input stream`) and React render errors. Server reports come from Next.js's `onRequestError` hook and cover page renders, route handlers, server actions and middleware.
+Eniloop sends product analytics and error tracking to PostHog using `@posthog/next` and the official PostHog SDKs. Browser pageviews, UI events, uncaught browser errors and React error-boundary errors are captured client-side. Next.js server request errors are captured through `onRequestError`, and key product actions (runs, chats, workflows, rule changes, proposals and connector changes) are captured server-side. Events are linked to the signed-in GitHub user.
 
-For an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-telemetry.sql`. Recent errors:
+To enable it, set these optional variables in `.env.local` and your hosting provider:
 
-```sql
-SELECT created_at, kind, route, source, message
-FROM telemetry_events ORDER BY id DESC LIMIT 50;
+```bash
+NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN=
+NEXT_PUBLIC_POSTHOG_HOST=https://us.i.posthog.com
 ```
 
-Reports include the error message, stack, route, source file, user agent and Next.js error digest. Cookies and request bodies are not stored. The public `/api/telemetry` endpoint accepts only the known error kinds, limits request size and throttles reports per client. Rows are kept until you delete them.
+Use the project token (`phc_...`), not a personal API key (`phx_...`). The legacy names `POSTHOG_PROJECT_TOKEN` and `POSTHOG_INGEST_HOST` are also accepted. When no token is set, telemetry is disabled and the app keeps working. Browser SDK traffic is proxied through `/ingest` by `src/middleware.ts`. Events are sent directly to PostHog; Eniloop no longer stores a `telemetry_events` table (an existing one can be dropped).
 
-The CLI reports uncaught crashes and command failures as `cli-error` once you are signed in, to the app you signed in to. Set `ENILOOP_TELEMETRY=0` to opt out; prompts and file contents are never included.
+The CLI reports uncaught crashes and command failures once you are signed in, to the app you signed in to, which forwards them to PostHog. Set `ENILOOP_TELEMETRY=0` to opt out; prompts and file contents are never sent, and common credential patterns and URL query strings are redacted.
 
 ## Try it out
 

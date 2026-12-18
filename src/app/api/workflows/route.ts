@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { parseIssueLabels, validateWorkflow, type Workflow } from '../../../worker/workflows/workflows.ts';
 import { canReviewRepository, config, equal, getSession, repositoryLabels, verifyRepository } from '../../../lib/github';
 import { getConnection } from '../../../lib/connections';
+import { captureServerEvent } from '../../../lib/posthog-server';
 import { saveWorkflow, workflowId } from '../../../lib/workflows';
 
 export async function POST(request: NextRequest) {
@@ -45,6 +46,7 @@ export async function POST(request: NextRequest) {
       nodes: nodes.map(({ id, type, name, config, x, y }) => ({ id, type, name: name.trim(), config: type === 'trigger' && config && triggerRepository ? `${config.split(':').slice(0, 2).join(':')}:${triggerRepository.id}:${triggerRepository.installation}` : config, x, y })),
       edges: edges.map(({ from, to, port }) => ({ from, to, port }))
     }, payload.previous);
+    if (workflow) captureServerEvent('workflow_saved', session.userId, { updated: Boolean(payload.previous) });
     return workflow ? NextResponse.json(workflow) : new NextResponse('A newer version was saved. Reload the workflow before saving again.', { status: 409 });
   } catch {
     return new NextResponse('Unable to save the workflow. Try again.', { status: 500 });

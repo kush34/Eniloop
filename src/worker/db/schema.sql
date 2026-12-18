@@ -362,19 +362,6 @@ CREATE TABLE web_cli_delegations (
   UNIQUE (machine_id, session_id)
 );
 
--- Errors reported by the browser or the server. Rows are insert-only.
-CREATE TABLE telemetry_events (
-  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  kind text NOT NULL CHECK (kind IN ('window-error', 'unhandled-rejection', 'react-error', 'server-error', 'cli-error')),
-  message text NOT NULL,
-  stack text,
-  route text,
-  source text,
-  user_agent text,
-  digest text,
-  created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX telemetry_events_created_at ON telemetry_events (created_at DESC);
 CREATE TABLE IF NOT EXISTS posthog_connections (
   github_user_id text PRIMARY KEY,
   host text NOT NULL,

@@ -3,6 +3,7 @@ import { getConnection } from '../../../lib/connections';
 import { config, equal, feedbackPullHead, getSession, repositories, reviewFeedback, snapshotDefaultBranch, snapshotIssue } from '../../../lib/github';
 import { availableModels } from '../../../lib/models';
 import { getPostHogConnection } from '../../../lib/posthog';
+import { captureServerEvent } from '../../../lib/posthog-server';
 import { enqueueRun, feedbackSource, scheduleQueuedRun, workflowRunSources } from '../../../lib/runs';
 import { getWorkflow, workflowId, workflowVersion } from '../../../lib/workflows';
 import { fetchPostHogIssues } from '../../../worker/posthog/issues.ts';
@@ -119,6 +120,7 @@ export async function POST(request: NextRequest) {
     if (agentMode !== null && (typeof agentMode !== 'string' || !['auto', 'plan', 'supervised'].includes(agentMode))) return fail('failed', 'Invalid agent mode.', 400);
     const snapshot = { ...issue, ...(!workflowRequested && agentMode && { _eniloo_agent_mode: agentMode }), ...(!workflowRequested && !sourceRequested && form.get('publish_task') === '0' && { _eniloo_no_pr: true }), ...(prompt && { _eniloo_prompt: prompt }), ...(feedback && { _eniloo_feedback: feedback }) };
     const id = await enqueueRun(session.userId, repo, snapshot, sha, requestKey, model, workflow);
+    captureServerEvent('run_started', session.userId, { source: directTask ? 'task' : sourceRequested ? 'feedback' : posthogRequested ? 'posthog' : 'issue', workflow: Boolean(workflow), model });
     scheduleQueuedRun(id, after);
     const done = encodeURIComponent(id);
     if (json) return NextResponse.json({ id });

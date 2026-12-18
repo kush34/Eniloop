@@ -1,11 +1,10 @@
-import pg from 'pg';
 import { after, NextResponse, type NextRequest } from 'next/server';
 import { telemetryEvent, type TelemetryEvent } from '../../../lib/telemetry';
-import { forwardTelemetry, telemetryPostHogClient } from '../../../lib/posthog-telemetry';
+import { forwardTelemetry } from '../../../lib/posthog-telemetry';
+import { posthogServer } from '../../../lib/posthog-server';
 
 export const runtime = 'nodejs';
 
-const pool = process.env.DATABASE_URL ? new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2, allowExitOnIdle: true }) : undefined;
 const maxBytes = 16 * 1024;
 const windowMs = 60_000;
 const maxPerWindow = 30;
@@ -22,26 +21,16 @@ function allowed(key: string) {
   return true;
 }
 
-/** The log line keeps the event visible when the database is unavailable. */
-async function store(event: TelemetryEvent) {
+/** The log line keeps the event visible when PostHog is unavailable. */
+function forward(event: TelemetryEvent) {
   console.error(`[telemetry] ${event.kind} ${event.route ?? ''} ${event.message}`);
-  let saved: { id: string; created_at: Date } | undefined;
-  try {
-    const result = await pool?.query<{ id: string; created_at: Date }>(
-      'INSERT INTO telemetry_events (kind, message, stack, route, source, user_agent, digest) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id::text, created_at',
-      [event.kind, event.message, event.stack ?? null, event.route ?? null, event.source ?? null, event.userAgent ?? null, event.digest ?? null],
-    );
-    saved = result?.rows[0];
-  } catch (error) {
-    console.error('Telemetry insert failed:', error instanceof Error ? error.message : 'unknown error');
-  }
-  // Runs after the response so slow PostHog ingestion never delays the reporter.
-  after(async () => {
+  const send = async () => {
     try {
-      const client = telemetryPostHogClient();
-      if (client) await forwardTelemetry({ ...event, id: saved?.id, createdAt: saved?.created_at }, client);
+      const client = posthogServer();
+      if (client) await forwardTelemetry(event, client);
     } catch { console.error('PostHog telemetry forwarding failed.'); }
-  });
+  };
+  try { after(send); } catch { void send(); }
 }
 
 export async function POST(request: NextRequest) {
@@ -52,7 +41,7 @@ export async function POST(request: NextRequest) {
     const event = telemetryEvent(JSON.parse(raw));
     if (!event) return new NextResponse(null, { status: 400 });
     if (!allowed(request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown')) return new NextResponse(null, { status: 429 });
-    await store(event);
+    forward(event);
     return new NextResponse(null, { status: 204 });
   } catch { return new NextResponse(null, { status: 400 }); }
 }
