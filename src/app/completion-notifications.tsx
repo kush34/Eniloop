@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { showSuccessToast } from '../components/toast';
+import { showSuccessToast, type ToastAction } from '../components/toast';
 import { SettingsGroup, SettingsRow, Toggle } from '../components/ui';
 import type { getRunCompletions } from '../lib/runs';
 import { pollInterval } from '../lib/view-cache';
@@ -44,6 +44,11 @@ export function notifyThreadReply(title: string, href: string, id: string) {
     if (audio?.state === 'running') playSound();
     else void unlockSound().then(playSound);
   }
+}
+
+/** Thread actions reuse the completion toast preference so muting notifications also mutes these. */
+export function showActionToast(title: string, id: string, action?: ToastAction) {
+  if (readSettings().toast) showSuccessToast(title, id, undefined, action);
 }
 
 const overlap = 30_000;
@@ -150,7 +155,7 @@ export function NotificationSettings() {
       if (next.sound) void unlockSound().then(() => { if (readSettings().sound) playSound(); });
     }
   }
-  return <SettingsGroup title="Notifications" description="When a run completes or a chat reply arrives while EniLoop is open.">
+  return <SettingsGroup title="Notifications" description="When a run completes, a chat reply arrives, or you settle or snooze a thread while EniLoop is open.">
     <SettingsRow label="Show a toast" description="A small message in the corner with a link to the thread." htmlFor="notify-toast"><Toggle id="notify-toast" label="Show completion toast" checked={settings.toast} onChange={event => update('toast', event.target.checked)}/></SettingsRow>
     <SettingsRow label="Play a sound" description="A short chime after you interact with the app to enable browser audio." htmlFor="notify-sound"><Toggle id="notify-sound" label="Play completion sound" checked={settings.sound} onChange={event => update('sound', event.target.checked)}/></SettingsRow>
     {error && <p className="settings-error" role="alert">{error}</p>}

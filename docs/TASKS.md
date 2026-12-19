@@ -35,7 +35,7 @@
 - [x] Add a standalone diff viewer for run commits and pull requests. Parse the stored unified diff into files, hunks and numbered lines, and show collapsible per-file changes compared with the pinned default branch (main by default).
 - [ ] Add a PR button to the thread footer (next to Settings, Executions and Tickets in `thread-panel.tsx`), like T3 Code. It lists the pull requests created from runs with their GitHub state (open, merged, checks) and lets a maintainer merge one from the app. The merge is checked on the server: maintainer only, CSRF token, PR head SHA unchanged, and GitHub confirms before the thread shows "Merged". Reuse the checks in `src/worker/github/publish.ts`.
 - [ ] Add a Limits button to the thread footer that shows the user's usage limits. There are no limits yet, so show them as unlimited (∞) for now.
-- [ ] Show a toast for thread actions: when a thread is settled or unsettled, snoozed or un-snoozed (`thread-preferences.tsx`). Include an Undo action where it makes sense.
+- [x] Show a toast for thread actions: when a thread is settled or unsettled, snoozed or un-snoozed (`thread-preferences.tsx`). Include an Undo action where it makes sense.
 - [ ] Extend the existing linked completion toast to workflows awaiting approval or ending in failure. Use the same Settings toggle in `completion-notifications.tsx`.
 - [x] Add manual refresh for run details and use persisted run status in both the execution list and run page.
 - [x] Show the CI workflows triggered on a run's PR in the run detail page: each GitHub Actions check with its status (passed, failed, running) and duration, linking to the workflow run. Refresh with the run timeline.

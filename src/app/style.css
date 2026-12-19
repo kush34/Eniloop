@@ -889,6 +889,23 @@ html.sidebar-pending body { visibility: hidden; }
     font-weight: 600;
 }
 
+.rare-toast-action {
+    flex: none;
+    margin-left: auto;
+    padding: 2px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--accent-text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.rare-toast-action:hover {
+    background: var(--secondary-hover);
+}
+
 [data-sonner-toast][data-expanded="false"][data-front="false"] .rare-toast-content {
     opacity: 0;
 }

@@ -85,7 +85,9 @@ function SuccessIcon() {
   </motion.span>;
 }
 
-function ToastCard({ id, title, href }: { id: string | number; title: string; href?: string }) {
+export type ToastAction = { label: string; onClick: () => void };
+
+function ToastCard({ id, title, href, action }: { id: string | number; title: string; href?: string; action?: ToastAction }) {
   const card = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
 
@@ -108,6 +110,7 @@ function ToastCard({ id, title, href }: { id: string | number; title: string; hr
       <div className="rare-toast-content">
         <SuccessIcon/>
         {href ? <Link href={href} prefetch={false} onClick={() => sonner.dismiss(id)}>{title}</Link> : <span>{title}</span>}
+        {action && <button type="button" className="rare-toast-action" onClick={() => { sonner.dismiss(id); action.onClick(); }}>{action.label}</button>}
       </div>
     </div>
     <button type="button" className="rare-toast-close" aria-label="Dismiss notification" onClick={() => sonner.dismiss(id)}>
@@ -118,8 +121,8 @@ function ToastCard({ id, title, href }: { id: string | number; title: string; hr
   </div>;
 }
 
-export function showSuccessToast(title: string, id: string, href?: string) {
-  sonner.custom(toastId => <ToastCard id={toastId} title={title} href={href}/>, { id });
+export function showSuccessToast(title: string, id: string, href?: string, action?: ToastAction) {
+  sonner.custom(toastId => <ToastCard id={toastId} title={title} href={href} action={action}/>, { id });
 }
 
 const subscribe = () => () => {};
