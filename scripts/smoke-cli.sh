@@ -2,6 +2,7 @@
 # Pack the CLI, install the tarball outside the repo, and check that it starts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+repo=$PWD
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 (cd packages/cli && npm pack --pack-destination "$dir")
@@ -18,3 +19,5 @@ grep -q 'global npm install' <<<"$out"
 out=$(SIE_BASE_URL=http://127.0.0.1:1 SIE_CODE_MODEL=smoke "$eniloop" 2>&1 </dev/null) && { echo "expected a non-zero exit"; exit 1; }
 echo "$out"
 grep -qi 'terminal' <<<"$out"
+# With no terminal, the packaged CLI can still take a task from the web.
+ENILOOP_SERVE_DIST="$dir/app/node_modules/eniloop/dist" node --experimental-strip-types --test "$repo/src/cli/serve.test.ts"

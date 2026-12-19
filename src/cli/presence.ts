@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, hostname, platform } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { remoteRequest } from './remote.ts';
 
 const configDir = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'eniloop');
@@ -83,4 +84,56 @@ export async function uninstallPresence(os = platform()) {
     await exec('schtasks.exe', ['/Delete', '/F', '/TN', 'Eniloop Presence']).catch(() => {});
   }
   await rm(installedPath(), { force: true });
+}
+
+/** Version managers put short-lived links on PATH; the service needs the real folders behind them. */
+export function stablePath(path = process.env.PATH ?? '') {
+  return [...new Set(path.split(delimiter).flatMap(entry => {
+    try { return [realpathSync(entry)]; } catch { return []; }
+  }))].join(delimiter);
+}
+
+/** Your choices of app, config folder and crash reporting have to follow into the service. */
+const carried = ['ENILOOP_URL', 'ENILOOP_TELEMETRY', 'XDG_CONFIG_HOME'];
+
+/** The service that keeps one folder controllable from the web with no terminal open. */
+export function backgroundService(entry: string, folder: string, path: string, node = process.execPath, os = platform(), env: Record<string, string | undefined> = process.env) {
+  const variables: [string, string][] = [['PATH', path], ...carried.flatMap((name): [string, string][] => env[name] ? [[name, env[name]]] : [])];
+  if ([entry, folder, node, ...variables.map(([, value]) => value)].some(value => /[\r\n]/.test(value))) throw new Error('A folder path or setting contains unsupported characters.');
+  if (os === 'linux') return {
+    file: join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd', 'user', 'eniloop-serve.service'),
+    // Agent commands rely on the same tools as your shell, and a service starts with almost none of them on PATH.
+    content: `[Unit]\nDescription=Eniloop background control\nAfter=network-online.target\n\n[Service]\nWorkingDirectory=${folder.replace(/%/g, '%%')}\n${variables.map(([name, value]) => `Environment=${systemdArg(`${name}=${value}`)}`).join('\n')}\nExecStart=${systemdArg(node)} ${systemdArg(entry)} serve\nRestart=on-failure\nRestartSec=15\n\n[Install]\nWantedBy=default.target\n`,
+  };
+  if (os === 'darwin') return {
+    file: join(homedir(), 'Library', 'LaunchAgents', 'app.eniloop.serve.plist'),
+    content: `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>app.eniloop.serve</string><key>ProgramArguments</key><array>${[node, entry, 'serve'].map(value => `<string>${xml(value)}</string>`).join('')}</array><key>WorkingDirectory</key><string>${xml(folder)}</string><key>EnvironmentVariables</key><dict>${variables.map(([name, value]) => `<key>${name}</key><string>${xml(value)}</string>`).join('')}</dict><key>StandardErrorPath</key><string>${xml(join(configDir(), 'serve.log'))}</string><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ThrottleInterval</key><integer>15</integer></dict></plist>`,
+  };
+  throw new Error('Background control works on Linux and macOS for now.');
+}
+
+export async function installBackground(entry: string, folder: string, os = platform()) {
+  const { file, content } = backgroundService(entry, folder, stablePath(), process.execPath, os);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, content, { mode: 0o600 });
+  if (os === 'linux') {
+    await exec('systemctl', ['--user', 'daemon-reload']);
+    await exec('systemctl', ['--user', 'enable', 'eniloop-serve.service']);
+    // Restart, so turning it on in another folder moves it there.
+    await exec('systemctl', ['--user', 'restart', 'eniloop-serve.service']);
+  } else {
+    const domain = `gui/${process.getuid!()}`;
+    await exec('launchctl', ['bootout', domain, file]).catch(() => {});
+    await exec('launchctl', ['bootstrap', domain, file]);
+  }
+}
+
+export async function uninstallBackground(os = platform()) {
+  if (os !== 'linux' && os !== 'darwin') return;
+  const { file } = backgroundService('', '', '', '', os);
+  try { await access(file); } catch { return; }
+  if (os === 'linux') await exec('systemctl', ['--user', 'disable', '--now', 'eniloop-serve.service']).catch(() => {});
+  else await exec('launchctl', ['bootout', `gui/${process.getuid!()}`, file]).catch(() => {});
+  await rm(file, { force: true });
+  if (os === 'linux') await exec('systemctl', ['--user', 'daemon-reload']).catch(() => {});
 }

@@ -51,7 +51,18 @@ Run `eniloop --help` for all commands. Full documentation is in the [repository]
 
 Sign in and enter `/remote` in an interactive CLI to allow remote control. Keep that CLI open; enter `/remote` again to disconnect. From the web app, use **Machines** to find connected computers. Remote controllers can change modes and approve local commands, so connect only to an app you trust.
 
-Machine presence runs as a per-user background service after sign-in on Linux, macOS, and Windows. Existing installations can run `eniloop presence install` or restart the interactive CLI. An online machine still needs an interactive CLI with `/remote` enabled to accept thread commands. The service requires a logged-in user and connectivity to the Eniloop app. Self-hosted installations must apply `src/worker/db/migrate-machine-presence.sql`.
+### Without a terminal open
+
+On Linux and macOS, `eniloop serve on` in a project folder keeps that folder controllable from the web as a background service, so no terminal has to be open. `eniloop serve off` stops it, and `eniloop serve` runs it in the foreground.
+
+- Sign in first. It covers one folder at a time; running `serve on` in another folder moves it there.
+- Every thread starts supervised, whatever your saved default, so commands wait for your approval on the web.
+- A terminal and the background service cannot share a folder. While the service runs, `eniloop` in that folder asks you to run `eniloop serve off` first.
+- It keeps `PATH`, `ENILOOP_URL`, `ENILOOP_TELEMETRY` and `XDG_CONFIG_HOME` from the shell you ran `serve on` from, but no other shell variables. Run `serve on` again after changing them, switching Node versions or updating Eniloop.
+- If the service stops because your sign-in was revoked, run `eniloop login` and then `serve on` again. It keeps retrying through network trouble.
+- On Linux it runs while you are logged in; `loginctl enable-linger` keeps it running after you log out.
+
+Machine presence runs as a per-user background service after sign-in on Linux, macOS, and Windows. Existing installations can run `eniloop presence install` or restart the interactive CLI. An online machine still needs an interactive CLI with `/remote` enabled, or background control, to accept thread commands. The service requires a logged-in user and connectivity to the Eniloop app. Self-hosted installations must apply `src/worker/db/migrate-machine-presence.sql`.
 
 ## Threads MCP
 

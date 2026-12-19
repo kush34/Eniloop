@@ -3,12 +3,14 @@ import nextEnv from '@next/env';
 import { createInterface } from 'node:readline/promises';
 import { runLocalAgent } from './agent.ts';
 import { remoteCommand } from './remote.ts';
-import { ensurePresence, installPresence, machineId, runPresence, uninstallPresence } from './presence.ts';
+import { ensurePresence, installBackground, installPresence, machineId, runPresence, uninstallBackground, uninstallPresence } from './presence.ts';
+import { homedir } from 'node:os';
+import { parse } from 'node:path';
 import { startThreadsMcp } from './threads-mcp.ts';
 import { loadSettings, saveSettings, validRemoteUrl } from './settings.ts';
 import { modes, type Mode } from './modes.ts';
 import { topModels } from './models.ts';
-import { login, logout, signedIn, status } from './auth.ts';
+import { signInRefused, login, logout, signedIn, status } from './auth.ts';
 import { appClientId, appUrl, createModelClient, DEFAULT_APP_URL, modelSource } from './model-client.ts';
 import { assertCanUpdate, availableUpdate, cliVersion, installLatest, RESTART_FOR_UPDATE, shellEnv } from './update.ts';
 import { reportCliError, watchCliCrashes } from './telemetry.ts';
@@ -21,6 +23,9 @@ const help = `Eniloop CLI
 Usage:
   eniloop                    Start an interactive session
   eniloop presence install  Enable background machine presence
+  eniloop serve on           Control this folder from the web with no terminal open
+  eniloop serve off          Stop background control
+  eniloop serve              Run background control here until you stop it
   eniloop remote <command>   Control online CLI instances
   eniloop threads-mcp        Serve Threads MCP over standard input/output
   eniloop update             Install the latest version
@@ -92,7 +97,7 @@ async function main(args: string[]) {
       try { await installPresence(fileURLToPath(import.meta.url)); process.stdout.write('Background machine presence enabled.\n'); }
       catch { process.stderr.write('Could not start background presence. Run eniloop presence install to retry.\n'); }
     }
-    else if (command === 'logout') { await uninstallPresence(); await logout(); }
+    else if (command === 'logout') { await uninstallBackground(); await uninstallPresence(); await logout(); }
     else {
       const url = appUrl();
       if (!validRemoteUrl(url)) throw new Error('The app URL must be an HTTPS origin or localhost HTTP origin.');
@@ -105,6 +110,19 @@ async function main(args: string[]) {
     if (rest[0] === 'install') { await installPresence(fileURLToPath(import.meta.url)); process.stdout.write('Background machine presence enabled.\n'); }
     else await runPresence();
     return;
+  }
+  if (command === 'serve') {
+    if (rest.length > 1 || (rest.length && !['on', 'off'].includes(rest[0]))) throw new Error('Usage: eniloop serve [on|off]');
+    if (rest[0] === 'off') { await uninstallBackground(); process.stdout.write('Background control is off.\n'); return; }
+    if (!signedIn()) throw new Error('Run eniloop login first, then try again.');
+    // Threads started from the web can run commands here, so it has to be a folder you chose.
+    const folder = process.cwd();
+    if (folder === homedir() || folder === parse(folder).root) throw new Error('Open a project folder first, then run this again.');
+    if (rest[0] === 'on') {
+      await installBackground(fileURLToPath(import.meta.url), folder);
+      process.stdout.write(`Background control is on for ${folder}.\nIf Eniloop is open there, it takes over once you close it. Turn it off with eniloop serve off.\n`);
+      return;
+    }
   }
   if (command === 'remote') {
     nextEnv.loadEnvConfig(process.cwd(), true);
@@ -129,7 +147,7 @@ async function main(args: string[]) {
     }
     throw new Error('Usage: eniloop settings [set <mode|model|remote-url|auto-collapse> <value>|reset]');
   }
-  if (command && !['models', 'ask', 'agent'].includes(command)) throw new Error(`Unknown command: ${command}. Run eniloop --help.`);
+  if (command && !['models', 'ask', 'agent', 'serve'].includes(command)) throw new Error(`Unknown command: ${command}. Run eniloop --help.`);
   if (command === 'models' && rest.length) throw new Error('Usage: eniloop models');
   const settings = loadSettings();
   let mode = settings.mode ?? 'supervised';
@@ -154,13 +172,15 @@ async function main(args: string[]) {
   if (!model) throw new Error(source.kind === 'app'
     ? 'Your Eniloop app has no model that can run this right now. Try again shortly, or pick one with eniloop settings set model <model>.'
     : 'Set SIE_CODE_MODEL to a generation model or save one with eniloop settings set model <model>.');
-  if (!command) {
-    if (signedIn()) {
+  if (!command || command === 'serve') {
+    if (!command && signedIn()) {
       try { await ensurePresence(fileURLToPath(import.meta.url)); }
       catch { process.stderr.write('Background presence is unavailable. Run eniloop presence install to retry.\n'); }
     }
     const bun = findBun();
-    const child = spawn(bun, [...(process.env.ENILOOP_CLI_WATCH === '1' ? ['--watch'] : []), fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './interactive-entry.ts' : './interactive-entry.js', import.meta.url)), model], { stdio: 'inherit', env: { ...process.env, ENILOOP_SHELL_ENV: JSON.stringify(shellEnv) } });
+    const child = spawn(bun, [...(process.env.ENILOOP_CLI_WATCH === '1' ? ['--watch'] : []), fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './interactive-entry.ts' : './interactive-entry.js', import.meta.url)), model, ...(command === 'serve' ? ['--headless'] : [])], { stdio: 'inherit', env: { ...process.env, ENILOOP_SHELL_ENV: JSON.stringify(shellEnv) } });
+    // A service manager stops the launcher; pass that on so the session can disconnect cleanly.
+    if (command === 'serve') for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => child.kill(signal));
     let code = await exitCode(child);
     if (code === RESTART_FOR_UPDATE) code = await updateAndRestart();
     if (code) process.exitCode = code;
@@ -188,6 +208,7 @@ watchCliCrashes();
 main(process.argv.slice(2)).catch(async error => {
   const message = error instanceof Error ? error.message : 'CLI failed.';
   console.error(process.env.ENILOOP_CLI_WATCH === '1' ? message.replaceAll('eniloop login', 'npm run cli -- login') : message);
-  process.exitCode = 1;
+  // For the background service, exit 0 means stay stopped: a refused sign-in will not fix itself.
+  process.exitCode = process.argv[2] === 'serve' && signInRefused(error) ? 0 : 1;
   await reportCliError(error, 'main');
 });

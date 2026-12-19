@@ -37,7 +37,7 @@ function appClient(url: string): ModelClient {
     const credentials = await currentCredentials();
     const response = await fetch(`${url}/api/cli/model`, { method: body ? 'POST' : 'GET', headers: { ...cliHeaders(credentials), ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(130000), redirect: 'error' });
     const data = await response.json().catch(() => ({})) as T & { error?: unknown };
-    if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : `Eniloop request failed (HTTP ${response.status}).`);
+    if (!response.ok) throw Object.assign(new Error(typeof data.error === 'string' ? data.error : `Eniloop request failed (HTTP ${response.status}).`), { status: response.status });
     return data;
   }
   type List = { models: ModelSummary[]; default?: string };

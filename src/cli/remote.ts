@@ -77,7 +77,7 @@ export async function remoteCommand(args: string[]) {
   process.stdout.write('Command queued. Use remote machines to inspect progress.\n');
 }
 
-export async function startRemote(snapshot: () => unknown, handle: (command: RemoteCommand, commandId: string) => void | Promise<void>, onError: (message: string) => void, onMachines: (machines: RemoteMachine[]) => void = () => {}, onParents: (parents: RemoteParent[]) => void = () => {}) {
+export async function startRemote(snapshot: () => unknown, handle: (command: RemoteCommand, commandId: string) => void | Promise<void>, onError: (message: string, ended?: boolean) => void, onMachines: (machines: RemoteMachine[]) => void = () => {}, onParents: (parents: RemoteParent[]) => void = () => {}) {
   const credentials = await credentialsForRemote();
   const registration = await request({ action: 'register', name: hostname(), deviceId: await machineId() }, credentials);
   const id = String(registration.id), secret = String(registration.secret);
@@ -125,7 +125,7 @@ export async function startRemote(snapshot: () => unknown, handle: (command: Rem
         onMachines([]);
         onParents([]);
         await executor.stopAll();
-        onError('Remote access ended. Run eniloop login again to reconnect.');
+        onError('Remote access ended. Run eniloop login again to reconnect.', true);
       } else {
         failures++;
         if (failures >= 3) {

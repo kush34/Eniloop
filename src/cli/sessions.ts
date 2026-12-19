@@ -10,7 +10,7 @@ export type MessageTiming = { timestamp: number; durationMs?: number };
 export type SavedSession = { id: string; title: string; history: ChatMessage[]; updatedAt: number; mode?: Mode; modelId?: string; parentId?: string; pendingMessages?: string[]; receivedMessageIds?: string[]; messageTimings?: Record<number, MessageTiming>; context?: ContextSummary };
 
 export class SessionStore {
-  private readonly path: string;
+  readonly path: string;
   constructor(cwd = process.cwd()) {
     const config = process.env.XDG_CONFIG_HOME || join(homedir(), '.config');
     const project = createHash('sha256').update(resolve(cwd)).digest('hex').slice(0, 24);
