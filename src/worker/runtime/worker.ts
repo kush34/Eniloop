@@ -61,13 +61,34 @@ async function startHandoffQueue(job: Job) {
 // Rank eligible paths before fetching bounded content; ranks are leads, not proof.
 export async function rankFiles(snapshot: Pick<IssueSnapshot, 'title' | 'body'>, tree: TreeItem[], client: Scorer): Promise<TreeFile[]> {
   const files = tree.filter((item): item is TreeFile => item.type === 'blob' && !!item.sha && typeof item.size === 'number' && Number.isFinite(item.size) && item.size <= 50000 && /\.(js|jsx|ts|tsx|mjs|cjs|py|go|rs|java|html|css|md|json|sql)$/i.test(item.path));
-  if (files.length > 500) throw new Error('Repository has more than 500 eligible files; SIE ranking limit exceeded.');
+  const maxFiles = 500;
+  if (files.length > maxFiles) throw new Error('Repository has more than 500 eligible files; SIE ranking limit exceeded.');
   if (!files.length) return [];
-  const result = await client.score(process.env.SIE_MODEL || 'Qwen/Qwen3-Reranker-0.6B',
-    { text: `${snapshot.title || ''}\n${snapshot.body || ''}`.slice(0, 4000) },
-    files.map((file, i) => ({ id: String(i), text: file.path })));
-  if (!Array.isArray(result.scores) || result.scores.length !== files.length || new Set(result.scores.map(entry => entry.itemId)).size !== files.length || result.scores.some(entry => !/^(0|[1-9]\d*)$/.test(entry.itemId) || !files[Number(entry.itemId)] || !Number.isFinite(entry.score) || !Number.isInteger(entry.rank))) throw new Error('SIE returned invalid ranking results.');
-  return [...result.scores].sort((a, b) => a.rank - b.rank).slice(0, 5).map(entry => files[Number(entry.itemId)]);
+
+  // SIE returned HTTP 500 for one request with 398 paths in run 61. Batches of 100 scored all the same paths successfully.
+  const batchSize = Number(process.env.SIE_SCORE_BATCH_SIZE?.trim() || '100');
+  if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > maxFiles) {
+    throw new Error(`SIE_SCORE_BATCH_SIZE must be an integer from 1 to ${maxFiles}.`);
+  }
+  const model = process.env.SIE_MODEL || 'Qwen/Qwen3-Reranker-0.6B';
+  const query = { text: `${snapshot.title || ''}\n${snapshot.body || ''}`.slice(0, 4000) };
+  const scores: ScoreResult['scores'] = [];
+  for (let offset = 0; offset < files.length; offset += batchSize) {
+    const items = files.slice(offset, offset + batchSize).map((file, index) => ({ id: String(offset + index), text: file.path }));
+    const expectedIds = new Set(items.map(item => item.id));
+    const result = await client.score(model, query, items);
+    if (!Array.isArray(result.scores) || result.scores.length !== items.length ||
+      result.scores.some(entry => !expectedIds.delete(entry.itemId) || !Number.isFinite(entry.score) || !Number.isInteger(entry.rank))) {
+      throw new Error('SIE returned invalid ranking results.');
+    }
+    scores.push(...result.scores);
+  }
+
+  // SIE ranks start over in each batch. Use relevance scores to find the overall top five.
+  const compare = files.length > batchSize
+    ? (a: typeof scores[number], b: typeof scores[number]) => b.score - a.score || Number(a.itemId) - Number(b.itemId)
+    : (a: typeof scores[number], b: typeof scores[number]) => a.rank - b.rank;
+  return scores.sort(compare).slice(0, 5).map(entry => files[Number(entry.itemId)]);
 }
 
 export function plan(snapshot: Pick<IssueSnapshot, 'title'>, inspected: InspectedFile[], terms: string[]): string {
