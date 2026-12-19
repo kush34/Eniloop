@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { ArrowUp, ArrowUpRight, LoaderCircle, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { parseClassifyPolicy, parseIssueLabels, stepLabels, stepOutputs, validateWorkflow, type ClassifyPolicy, type Port, type SavedWorkflow, type Step, type StepType, type Workflow } from '../worker/workflows/workflows.ts';
 import type { PostHogIssue } from '../worker/posthog/issues';
@@ -86,10 +87,13 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
   const studio = useRef<HTMLDivElement>(null);
   const assistantId = useId();
   const assistantToggle = useRef<HTMLButtonElement>(null);
-  const showAssistant = !historical && (assistantOpen ?? !compact);
+  const inspectorClose = useRef<HTMLButtonElement>(null);
+  const inspectorTrigger = useRef<HTMLElement | null>(null);
   const [side, setSide] = useState<'step' | 'assistant'>('assistant');
-  const showAside = historical ? !!panel : showAssistant || !!panel;
-  useEffect(() => { if (panel) setSide('step'); }, [panel, selected]);
+  const assistantEnabled = !historical && (assistantOpen ?? !compact);
+  const activeSide = assistantEnabled && (side === 'assistant' || !panel) ? 'assistant' : 'step';
+  const showAssistant = activeSide === 'assistant';
+  const showAside = showAssistant || !!panel;
   const picked = draft.nodes.find(step => step.id === selected);
   const autoMergeLabel = picked?.type === 'pr' && picked.config.startsWith('auto-merge:') ? picked.config.slice(11) : '';
   const issueLabels = picked?.type === 'github-issue' ? parseIssueLabels(picked.config) : [];
@@ -145,10 +149,28 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
 
   function toggleAssistant(open: boolean) {
     setAssistantOpen(open);
-    if (open) setSide('assistant');
+    setSide(open ? 'assistant' : 'step');
     requestAnimationFrame(() => {
       if (open) document.getElementById(`${assistantId}-prompt`)?.focus();
+      else if (compact && inspectorClose.current) inspectorClose.current.focus();
       else assistantToggle.current?.focus();
+    });
+  }
+
+  function openInspector(next: typeof panel) {
+    setPanel(next);
+    if (next) {
+      setSide('step');
+      if (document.activeElement instanceof HTMLElement) inspectorTrigger.current = document.activeElement;
+      if (compact) requestAnimationFrame(() => inspectorClose.current?.focus());
+    }
+  }
+
+  function closeInspector() {
+    setPanel(undefined);
+    requestAnimationFrame(() => {
+      if (compact && assistantEnabled) document.getElementById(`${assistantId}-prompt`)?.focus();
+      else inspectorTrigger.current?.focus();
     });
   }
 
@@ -214,7 +236,7 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
 
   function selectStep(id: string) {
     setSelected(id);
-    setPanel('step');
+    openInspector('step');
   }
 
   function moveSteps(positions: Map<string, { x: number; y: number }>) {
@@ -273,7 +295,7 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
   }
 
   return <div className="workflow-editor" data-side={showAside ? 'open' : 'closed'}>
-    <div className="workflow-main" inert={compact && showAssistant}>
+    <div className="workflow-main" inert={compact && showAside}>
       <div className="workflow-editor-head">
         <div><Link href={loops} onClick={event => { if (dirty && !window.confirm('Leave without saving workflow changes?')) event.preventDefault(); }}>← Loops</Link>
           <div className="workflow-model-title">
@@ -288,7 +310,7 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
           {!historical && <button onClick={save} disabled={saving || (!!saved && !dirty)}>{saving ? 'Saving…' : 'Save workflow'}</button>}
           <button className="workflow-quiet" aria-expanded={panel === 'run'} onClick={() => {
             if (panel !== 'run') setRunKey(Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join(''));
-            setPanel(panel === 'run' ? undefined : 'run');
+            openInspector(panel === 'run' ? undefined : 'run');
           }}>Run workflow</button>
           {!historical && <button className="workflow-quiet" ref={assistantToggle} aria-controls={assistantId} aria-expanded={showAssistant} onClick={() => toggleAssistant(!showAssistant)}>AI assistant</button>}
         </div>
@@ -311,21 +333,31 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
             <button className="workflow-quiet" aria-label="Zoom in" onClick={() => void zoomIn()}>+</button>
             <button className="workflow-quiet" onClick={fit}>Fit</button>
             {!historical && <button className="workflow-quiet" onClick={arrange} disabled={draft.nodes.length < 2}>Arrange</button>}
-            <button className="workflow-quiet" aria-expanded={panel === 'settings'} onClick={() => setPanel(panel === 'settings' ? undefined : 'settings')}>Workflow settings</button>
+            <button className="workflow-quiet" aria-expanded={panel === 'settings'} onClick={() => openInspector(panel === 'settings' ? undefined : 'settings')}>Workflow settings</button>
             {undo && <button className="workflow-quiet" onClick={() => { change(undo); setAppliedProposal(undefined); fit(); }}>Undo draft</button>}
           </div>
       </div>
     </div>
-    {(showAside) && <div className="workflow-side" role="complementary" aria-label="Step and assistant">
-      <Tabs label="Side panel" value={side} onChange={setSide} items={[{ id: 'step', label: 'Step' }, ...(historical ? [] : [{ id: 'assistant' as const, label: <>{'\u2726 '}Assistant</> }])]}/>
-      <div className="workflow-side-body" hidden={side !== 'step'}>
+    <div className="workflow-side" role="complementary" aria-label="Workflow tools" hidden={!showAside}
+      onKeyDown={event => { if (event.key === 'Escape' && showAssistant) toggleAssistant(false); }}>
+      {!historical && <div className="workflow-side-header">
+        <Tabs label="Workflow tools" value={activeSide} onChange={value => {
+          if (value === 'assistant') setAssistantOpen(true);
+          setSide(value);
+        }} items={[
+          ...(panel ? [{ id: 'step' as const, label: 'Step' }] : []),
+          { id: 'assistant', label: <><Sparkles size={14} aria-hidden="true"/> Assistant</> }
+        ]}/>
+        {showAssistant && <button type="button" className="workflow-dismiss" aria-label="Close assistant" onClick={() => toggleAssistant(false)}><X size={17} aria-hidden="true"/></button>}
+      </div>}
+      <div className="workflow-side-body" hidden={showAssistant}>
           {panel ? <section key={panel === 'step' ? picked?.id : panel} className="workflow-inspector" aria-labelledby="workflow-inspector-title"
-            onKeyDown={event => { if (event.key === 'Escape') setPanel(undefined); }}>
+            onKeyDown={event => { if (event.key === 'Escape') closeInspector(); }}>
             <div className="workflow-inspector-heading">
               <div>{picked && panel === 'step' && <Icon name={stepIcons[picked.type]}/>}
                 <h2 id="workflow-inspector-title">{{ step: 'Step settings', settings: 'Workflow settings', run: 'Run workflow' }[panel]}</h2>
               </div>
-              <button aria-label="Close inspector" className="workflow-dismiss" onClick={() => setPanel(undefined)}>×</button>
+              <button ref={inspectorClose} aria-label="Close inspector" className="workflow-dismiss" onClick={closeInspector}>×</button>
             </div>
             {panel === 'step' && picked && <>
               <p>{stepHints[picked.type]}</p>
@@ -453,19 +485,18 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
                   <option key={issue.number} value={issue.number}>#{issue.number} {issue.title}</option>)}</Dropdown></label>}
                 <button>Start run</button>
               </form>)}
-          </section> : <p className="workflow-side-empty">Select a step on the canvas to edit it, or open Workflow settings.</p>}
+          </section> : null}
       </div>
-      <WorkflowAssistant hidden={side !== 'assistant'} id={assistantId} csrf={csrf} appliedProposal={appliedProposal} onClose={() => toggleAssistant(false)} onApply={applyProposal}/>
-    </div>}
+      {!historical && <WorkflowAssistant hidden={!showAssistant} id={assistantId} csrf={csrf} appliedProposal={appliedProposal} onApply={applyProposal}/>}
+    </div>
   </div>;
 }
 
-function WorkflowAssistant({ hidden, id, csrf, appliedProposal, onClose, onApply }: {
+function WorkflowAssistant({ hidden, id, csrf, appliedProposal, onApply }: {
   hidden?: boolean;
   id: string;
   csrf: string;
   appliedProposal?: Workflow;
-  onClose: () => void;
   onApply: (proposal: Workflow) => void;
 }) {
   const [prompt, setPrompt] = useState('');
@@ -473,10 +504,13 @@ function WorkflowAssistant({ hidden, id, csrf, appliedProposal, onClose, onApply
   const [submitted, setSubmitted] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const field = useRef<HTMLTextAreaElement>(null);
+  const body = useRef<HTMLDivElement>(null);
 
   async function generate(value: string) {
     const message = value.trim();
     if (!message || busy) return;
+    if (body.current) body.current.scrollTop = 0;
     setSubmitted(message);
     setPrompt('');
     setBusy(true); setError(''); setProposal(undefined);
@@ -485,28 +519,28 @@ function WorkflowAssistant({ hidden, id, csrf, appliedProposal, onClose, onApply
       if (!response.ok) throw new Error(await response.text());
       setProposal(await response.json());
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Unable to generate a draft.');
+      setError(error instanceof Error && error.message ? error.message : 'Unable to generate a draft.');
       setPrompt(current => current || message);
     }
     finally { setBusy(false); }
   }
 
-  return <section id={id} hidden={hidden} className="workflow-assistant" aria-labelledby={`${id}-title`}
-    onKeyDown={event => { if (event.key === 'Escape') onClose(); }}>
-    <div className="workflow-assistant-head">
-      <h2 id={`${id}-title`}>AI assistant</h2>
-      <button className="workflow-dismiss" aria-label="Close AI assistant" onClick={onClose}>×</button>
-    </div>
-    <div className="workflow-assistant-body" role="log">
+  return <section id={id} hidden={hidden} className="workflow-assistant" aria-label="Workflow assistant">
+    <div className="workflow-assistant-body" ref={body}>
       {!submitted && <>
-        <p>Describe a workflow and review the proposed steps before applying them.</p>
-        {assistantSuggestions.map(suggestion => <button key={suggestion} className="workflow-quiet workflow-suggestion" onClick={() => generate(suggestion)}>{suggestion}</button>)}
+        <p>Describe a workflow to draft its steps and review them before applying.</p>
+        <div className="workflow-suggestions">
+          {assistantSuggestions.map(suggestion => <button key={suggestion} type="button" className="workflow-suggestion" onClick={() => {
+            setPrompt(suggestion);
+            field.current?.focus();
+          }}>{suggestion}<ArrowUpRight size={14} aria-hidden="true"/></button>)}
+        </div>
       </>}
       {submitted && <p className="workflow-assistant-message">{submitted}</p>}
       {busy && <p className="muted" role="status">Drafting workflow…</p>}
       {error && <p className="notice" role="alert">{error}</p>}
       {proposal && <div className="workflow-proposal">
-        <h3>{proposal.name}</h3>
+        <h3 aria-live="polite">{proposal.name}</h3>
         <p>{proposal.description}</p>
         <ol>{proposal.nodes.map(step => <li key={step.id}>
           <strong>{step.name}</strong><span>{stepLabels[step.type]}</span>
@@ -518,12 +552,12 @@ function WorkflowAssistant({ hidden, id, csrf, appliedProposal, onClose, onApply
     </div>
     <div className="workflow-assistant-footer">
       {proposal && <div className="workflow-assistant-review">
-        {appliedProposal === proposal && <span role="status">Draft applied</span>}
-        <button disabled={appliedProposal === proposal} onClick={() => onApply(proposal)}>Apply to canvas</button>
+        {appliedProposal === proposal ? <span role="status">Draft applied</span>
+          : <button type="button" onClick={() => onApply(proposal)}>Apply to canvas</button>}
       </div>}
-      <form className="workflow-assistant-form" onSubmit={event => { event.preventDefault(); void generate(prompt); }}>
+      <form className="composer-box workflow-assistant-form" onSubmit={event => { event.preventDefault(); void generate(prompt); }}>
         <label htmlFor={`${id}-prompt`} className="sr-only">Describe a workflow</label>
-        <textarea id={`${id}-prompt`} required rows={3} maxLength={2000} value={prompt}
+        <div className="composer-field"><textarea ref={field} id={`${id}-prompt`} rows={2} maxLength={2000} value={prompt}
           onChange={event => setPrompt(event.target.value)}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -531,8 +565,13 @@ function WorkflowAssistant({ hidden, id, csrf, appliedProposal, onClose, onApply
               event.currentTarget.form?.requestSubmit();
             }
           }}
-          placeholder="Describe the workflow to generate…"/>
-        <div><span>Enter to send</span><button disabled={busy || !prompt.trim()}>{busy ? 'Generating…' : 'Generate'}</button></div>
+          placeholder="Describe a workflow…"/></div>
+        <div className="composer-bar">
+          <span className="composer-hint">Shift + Enter for a new line</span>
+          <button type="submit" className="composer-send" disabled={busy || !prompt.trim()} aria-label="Generate workflow" title="Generate workflow">
+            {busy ? <LoaderCircle className="workflow-assistant-spinner" size={18} aria-hidden="true"/> : <ArrowUp size={18} aria-hidden="true"/>}
+          </button>
+        </div>
       </form>
     </div>
   </section>;

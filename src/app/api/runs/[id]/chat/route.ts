@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { config, equal, getSession } from '../../../../../lib/github';
-import { getConnection } from '../../../../../lib/connections';
-import { getRuns } from '../../../../../lib/runs';
+import { config, equal, getSession, repositories } from '../../../../../lib/github';
+import { getThreadRun, runRepository } from '../../../../../lib/runs';
 import { addExchange, answerStream, chatMessages, threadMessages } from '../../../../../lib/thread-chat';
 
 // Answers a question about a run, streaming the reply as plain text.
@@ -16,9 +15,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!equal(body.csrf, session.csrf)) return new NextResponse('Forbidden.', { status: 403 });
     const question = typeof body.question === 'string' ? body.question.trim() : '';
     if (!question) return new NextResponse('Ask a question.', { status: 400 });
-    const connection = await getConnection(session.userId);
-    if (!connection) return new NextResponse('Connect the run’s repository first.', { status: 403 });
-    const run = (await getRuns(session.userId, connection.name)).find(item => item.id === id);
+    const repository = (await runRepository(id, await repositories(session.token)))?.repository;
+    if (!repository) return new NextResponse('You no longer have access to the run’s repository.', { status: 403 });
+    const run = await getThreadRun(session.userId, repository, id);
     if (!run) return new NextResponse('Run not found.', { status: 404 });
     const userId = session.userId;
     const history = await threadMessages({ run: id });

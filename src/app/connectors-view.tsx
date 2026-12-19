@@ -1,4 +1,5 @@
-import { BrandMark, Button, ButtonLink, Card, IconTile, Notice, Page, PageHeader, StatusPill } from '../components/ui';
+import { BrandMark, Button, ButtonLink, IconTile, Notice, Page, PageHeader } from '../components/ui';
+import { ConnectorCard } from './connector-card';
 import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { ensureConnection } from '../lib/connections';
@@ -60,38 +61,51 @@ export function ConnectorsLoading({ category }: { category?: string }) {
 function ConnectorsContent({ error, session, repos, selected, installUrl, manageUrl, posthog, whatsappPhone, whatsappNumber, loading = false, category }: { error?: string; session: Session | null; repos: Repository[]; selected?: Repository; installUrl?: string; manageUrl?: string; posthog?: PostHogSummary; whatsappPhone?: string; whatsappNumber?: string; loading?: boolean; category?: string }) {
   const signedIn = !!session?.token;
   const filter: Filter = category === 'business' || category === 'software' ? category : 'all';
+  const refreshUrl = `/?tab=connectors&refresh=1${filter === 'all' ? '' : `&category=${filter}`}`;
+  const github = filter !== 'business' && <ConnectorCard name="GitHub" slug="github" mono
+    description={loading ? 'Loading connection…' : signedIn
+      ? `@${session.user} · ${repos.length} ${repos.length === 1 ? 'repository' : 'repositories'}`
+      : 'Give Eniloop access to your repositories.'}
+    status={signedIn ? { label: selected ? 'Connected' : 'Setup needed', tone: selected ? 'success' : 'warning' } : undefined}
+    actions={loading ? undefined : signedIn
+      ? manageUrl ? <ButtonLink href={manageUrl} external>Repository access ↗</ButtonLink>
+        : installUrl && <ButtonLink variant="primary" href={installUrl} external>Install GitHub App ↗</ButtonLink>
+      : <ButtonLink variant="primary" href="/api/auth/login">Sign in with GitHub</ButtonLink>}
+    settings={signedIn && <>
+      <p>The GitHub App needs write access to contents and pull requests.</p>
+      {repos.length === 0 && !error && <Notice tone="warning">Install the GitHub App or update its access, then refresh repositories.</Notice>}
+      <div className="connector-actions">
+        {installUrl && <ButtonLink href={installUrl} external>Install GitHub App ↗</ButtonLink>}
+        <ButtonLink href={refreshUrl}>Refresh repositories</ButtonLink>
+        <form method="post" action="/api/auth/logout"><input type="hidden" name="csrf" value={session.csrf}/><Button type="submit" variant="ghost">Sign out</Button></form>
+      </div>
+    </>}/>;
+  const whatsapp = <ConnectorCard name="WhatsApp" slug="whatsapp"
+    description={loading ? 'Loading connection…' : whatsappPhone
+      ? <>+{whatsappPhone}<br/>Send <code>/disconnect</code> to the bot to unlink.</>
+      : 'Message the bot with your verified GitHub email to receive run updates.'}
+    status={whatsappPhone ? { label: 'Connected', tone: 'success' } : undefined}
+    actions={whatsappNumber && <ButtonLink href={`https://wa.me/${whatsappNumber}`} external>Open WhatsApp ↗</ButtonLink>}/>;
+  const posthogConnector = filter !== 'business' && <PostHogConnector signedIn={signedIn} csrf={session?.csrf} connection={posthog} repos={repos} loading={loading}/>;
+  const connectors = [
+    { name: 'github', row: github, configured: signedIn },
+    { name: 'posthog', row: posthogConnector, configured: !!posthog },
+    { name: 'whatsapp', row: whatsapp, configured: !!whatsappPhone },
+  ].filter(connector => connector.row);
+  const connections = connectors.filter(connector => connector.configured);
+  const available = connectors.filter(connector => !connector.configured);
+
   return <Page>
-    <PageHeader title="Connectors" description="Connect the tools your workflows use."/>
-    <nav className="connector-filters" aria-label="Filter connectors">
+    <PageHeader title="Connectors" description="Connect the tools your workflows use." actions={<nav className="connector-filters" aria-label="Filter connectors">
       {filters.map(item => <Link key={item.value} href={item.value === 'all' ? '/?tab=connectors' : `/?tab=connectors&category=${item.value}`} aria-current={filter === item.value ? 'page' : undefined}>{item.label}</Link>)}
-    </nav>
+    </nav>}/>
     {error && <Notice tone="danger" role="alert">{error}</Notice>}
-    {filter !== 'business' && <Card className="connector-github">
-      <div className="connector-github-head">
-        <div className="connector-id"><IconTile size="lg"><BrandMark slug="github" mono size={22}/></IconTile>
-          <div><h2>GitHub {selected && <StatusPill solid tone="success">Connected</StatusPill>}</h2>
-            <p>{loading ? 'Loading GitHub connection…' : signedIn ? `Signed in as ${session.user} · needs contents and pull request write access` : 'Sign in to use repositories available to the GitHub App.'}</p></div></div>
-        <div className="connector-actions">
-          {loading ? null : signedIn ? <>
-            {manageUrl && <a href={manageUrl} target="_blank" rel="noreferrer">Manage repository access ↗</a>}
-            {installUrl && <ButtonLink variant={repos.length ? 'secondary' : 'primary'} href={installUrl} external>Install GitHub App ↗</ButtonLink>}
-            <form method="post" action="/api/auth/logout"><input type="hidden" name="csrf" value={session.csrf}/><Button type="submit">Sign out</Button></form></>
-            : <ButtonLink variant="primary" href="/api/auth/login">Sign in with GitHub ↗</ButtonLink>}
-        </div>
-      </div>
-      {signedIn && !error && (repos.length ? <div className="connector-repo">
-        <span>GitHub App access is available for {repos.length} {repos.length === 1 ? 'repository' : 'repositories'}. Choose a repository when starting work. · <a href="/?tab=connectors&refresh=1">Refresh repositories</a></span>
-      </div> : <Notice tone="danger" role="alert">No accessible repositories found. Install the GitHub App or update its repository access, then <a href="/?tab=connectors&refresh=1">refresh repositories</a>.</Notice>)}
-    </Card>}
-    <Card className="connector-github">
-      <div className="connector-github-head">
-        <div className="connector-id"><IconTile size="lg"><BrandMark slug="whatsapp" size={22}/></IconTile>
-          <div><h2>WhatsApp {whatsappPhone && <StatusPill solid tone="success">Connected</StatusPill>}</h2>
-            <p>{loading ? 'Loading connection…' : whatsappPhone ? `Connected to +${whatsappPhone}. Send /disconnect to unlink.` : 'Message the bot with your verified GitHub email to connect and receive run updates.'}</p></div></div>
-        {whatsappNumber && <div className="connector-actions"><ButtonLink href={`https://wa.me/${whatsappNumber}`} external>Open WhatsApp ↗</ButtonLink></div>}
-      </div>
-    </Card>
-    {filter !== 'business' && <PostHogConnector signedIn={signedIn} csrf={session?.csrf} connection={posthog} repos={repos} loading={loading}/>}
+    {connections.length > 0 && <section aria-labelledby="your-connections"><h2 id="your-connections" className="ui-section-title">Your connections</h2>
+      <div className="connector-card-grid">{connections.map(connector => <div key={connector.name}>{connector.row}</div>)}</div>
+    </section>}
+    {available.length > 0 && <section aria-labelledby="available-connectors"><h2 id="available-connectors" className="ui-section-title">Available to connect</h2>
+      <div className="connector-card-grid">{available.map(connector => <div key={connector.name}>{connector.row}</div>)}</div>
+    </section>}
     <section><h2 className="ui-section-title">Coming soon</h2>
       <div className="connector-grid">{soon.filter(item => filter === 'all' || item.categories.includes(filter)).map(item => <div className="connector-soon" key={item.name}>
         <IconTile><BrandMark slug={item.slug ?? item.name.toLowerCase().replaceAll(' ', '')} mono={item.mono}/></IconTile>

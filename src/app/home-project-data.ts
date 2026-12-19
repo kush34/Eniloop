@@ -1,32 +1,65 @@
 'use client';
 
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 import type { HomeComposer, HomeWorkspace, ProjectComposerResponse } from '../lib/home-data';
 
 const freshFor = 60_000;
 const idleDelay = 500;
 
 type ProjectRead = { data?: HomeComposer; failed: boolean; readAt: number };
-type ProjectCache = { csrf: string; projects: Map<number, ProjectRead>; models?: string[]; modelFailed?: boolean };
+type ProjectCache = { csrf: string; projects: Map<number, ProjectRead>; models?: string[]; chatModels?: string[]; modelFailed?: boolean; modelsReadAt?: number; modelRead?: Promise<void> };
+
+// Kept outside the component so leaving Home and coming back reuses what was already loaded.
+let kept: ProjectCache | undefined;
+
+function cacheFor(csrf: string) {
+  if (kept?.csrf !== csrf) kept = { csrf, projects: new Map() };
+  return kept;
+}
+
+const copy = (cache: ProjectCache) => ({ ...cache, projects: new Map(cache.projects) });
+
+async function readModels(cache: ProjectCache) {
+  try {
+    const response = await fetch('/api/home?composer_models=1', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Unable to load models.');
+    const result = await response.json();
+    if (result.csrf !== cache.csrf || !Array.isArray(result.models) || !Array.isArray(result.chatModels)) throw new Error('Models are unavailable.');
+    cache.models = result.models;
+    cache.chatModels = result.chatModels;
+    cache.modelsReadAt = Date.now();
+    cache.modelFailed = false;
+  } catch {
+    cache.modelFailed = true;
+  }
+}
 
 export function useHomeProjectData(workspace: HomeWorkspace | undefined, enabled: boolean, foreground: RefObject<boolean>, composerBusy: RefObject<boolean>, revision: number) {
   const csrf = workspace?.csrf;
-  const activeId = workspace?.repository.id;
+  const activeId = workspace?.repository?.id;
   const availableIds = workspace?.repositories.map(repo => repo.id).join(',') ?? '';
-  const [snapshot, setSnapshot] = useState<ProjectCache>();
-  const cache = useRef<ProjectCache | undefined>(undefined);
+  const [snapshot, setSnapshot] = useState(kept);
 
   useEffect(() => {
-    if (!csrf || cache.current?.csrf !== csrf) {
-      cache.current = csrf ? { csrf, projects: new Map() } : undefined;
-      setSnapshot(cache.current);
+    if (!csrf) return;
+    let active = true;
+    const current = cacheFor(csrf);
+    setSnapshot(copy(current));
+    if (!current.models || Date.now() - current.modelsReadAt! >= freshFor) {
+      current.modelRead ??= readModels(current).finally(() => { current.modelRead = undefined; });
+      void current.modelRead.then(() => { if (active) setSnapshot(copy(current)); });
     }
-    if (!enabled || !csrf || activeId === undefined || !cache.current) return;
+    return () => { active = false; };
+  }, [csrf, revision]);
+
+  useEffect(() => {
+    if (!csrf) return;
+    const current = cacheFor(csrf);
+    if (!enabled) return;
 
     const controller = new AbortController();
-    const current = cache.current;
     const allowed = new Set(availableIds.split(',').filter(Boolean).map(Number));
-    const snapshotCache = () => setSnapshot({ ...current, projects: new Map(current.projects) });
+    const snapshotCache = () => setSnapshot(copy(current));
     for (const id of current.projects.keys()) {
       if (!allowed.has(id) && id !== activeId) current.projects.delete(id);
     }
@@ -52,6 +85,7 @@ export function useHomeProjectData(workspace: HomeWorkspace | undefined, enabled
         if (result.repositoryId !== id || result.csrf !== csrf || !result.composer) {
           current.projects.clear();
           current.models = undefined;
+          current.chatModels = undefined;
           throw new Error('Project data no longer belongs to this session.');
         }
         const data = result.composer;
@@ -87,26 +121,9 @@ export function useHomeProjectData(workspace: HomeWorkspace | undefined, enabled
       }, idleDelay);
     }
 
-    async function loadModels() {
-      if (current.models) return;
-      try {
-        const response = await fetch('/api/home?composer_models=1', { signal: controller.signal, cache: 'no-store' });
-        if (!response.ok) throw new Error('Unable to load models.');
-        const result = await response.json();
-        if (controller.signal.aborted) return;
-        if (result.csrf !== csrf || !Array.isArray(result.models)) throw new Error('Models are unavailable.');
-        current.models = result.models;
-        current.modelFailed = false;
-      } catch {
-        if (controller.signal.aborted) return;
-        current.modelFailed = true;
-      }
-      snapshotCache();
-    }
-
-    const entry = current.projects.get(activeId);
+    const entry = activeId === undefined ? undefined : current.projects.get(activeId);
     const stale = !entry || entry.failed || entry.data?.issueError || entry.data?.fileError || Date.now() - entry.readAt >= freshFor;
-    void Promise.all([stale ? load(activeId, 'high') : undefined, loadModels()]).then(warmNext);
+    void Promise.resolve(stale && activeId !== undefined ? load(activeId, 'high') : undefined).then(warmNext);
 
     return () => {
       controller.abort();
@@ -117,5 +134,5 @@ export function useHomeProjectData(workspace: HomeWorkspace | undefined, enabled
 
   const visible = snapshot?.csrf === csrf ? snapshot : undefined;
   const project = activeId !== undefined ? visible?.projects.get(activeId) : undefined;
-  return { data: project?.data, failed: !!project?.failed, models: visible?.models, modelFailed: !!visible?.modelFailed };
+  return { data: project?.data, failed: !!project?.failed, models: visible?.models, chatModels: visible?.chatModels, modelFailed: !!visible?.modelFailed };
 }

@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
     if (!session?.token || !session.userId || !session.csrf) return NextResponse.json<HomeResponse>({ status: 'signed-out' }, { headers });
     const params = request.nextUrl.searchParams;
     if (params.has('composer_models')) {
-      return NextResponse.json({ csrf: session.csrf, models: await composerModels() }, { headers });
+      return NextResponse.json({ csrf: session.csrf, ...await composerModels() }, { headers });
     }
     const composerRepository = params.get('composer_repository');
     const available = await repositories(session.token);
@@ -38,18 +38,17 @@ export async function GET(request: NextRequest) {
       }, { headers });
     }
     const repository = await ensureConnection(session, available);
-    if (!repository) return NextResponse.json<HomeResponse>({ status: 'disconnected' }, { headers });
 
     const chat = params.get('chat');
     const id = chat ?? params.get('run');
-    const scope = `${session.userId}:${repository.id}`;
+    const scope = `${session.userId}:${repository?.id ?? 'personal'}`;
     const scopeChanged = params.get('scope') !== scope;
     const [list, detail] = await Promise.all([
-      scopeChanged || params.has('list') ? threadList(session.userId, repository) : undefined,
-      id ? threadDetail(session.userId, repository, id, chat !== null) : undefined,
+      scopeChanged || params.has('list') ? threadList(session.userId, available) : undefined,
+      id ? threadDetail(session.userId, available, id, chat !== null) : undefined,
     ]);
     return NextResponse.json<HomeResponse>({ status: 'ready', workspace: {
-      scope, repository: { id: repository.id, name: repository.name },
+      scope, repository: repository ? { id: repository.id, name: repository.name } : null,
       repositories: available.map(({ id, name }) => ({ id, name })), csrf: session.csrf,
       defaultModel: process.env.SIE_CODE_MODEL?.trim() ?? '',
     }, list, detail }, { headers });

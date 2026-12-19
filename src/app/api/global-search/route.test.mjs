@@ -15,14 +15,18 @@ mock.module('../../../lib/github', () => ({
 }));
 mock.module('../../../lib/connections', () => ({ ensureConnection: async () => repos[0] }));
 mock.module('../../../lib/runs', () => ({ getThreadRuns: async (_user, repo) => [{ id: String(repo.id), title: `Fix bug ${repo.id}`, issue_number: 3, status: 'completed', workflow_name: null }] }));
-mock.module('../../../lib/thread-chat', () => ({ getChats: async (_user, repo) => [{ id: String(repo.id + 1), title: `Chat about bug ${repo.id}`, model: 'model' }] }));
+mock.module('../../../lib/thread-chat', () => ({ getChats: async () => [
+  ...repos.map(repo => ({ id: String(repo.id + 1), title: `Chat about bug ${repo.id}`, model: 'model', repository: repo.name, repository_id: String(repo.id) })),
+  { id: '99', title: 'Personal bug chat', model: 'model', repository: null, repository_id: null },
+] }));
 const { GET } = await import('./route');
 
 test('search returns matching records across authorized repositories with direct destinations', async () => {
   const response = await GET(new NextRequest('http://localhost/api/global-search?q=BUG'));
   expect(response.status).toBe(200);
   const data = await response.json();
-  expect(data.results.filter((result) => result.kind === 'thread')).toHaveLength(4);
+  expect(data.results.filter((result) => result.kind === 'thread')).toHaveLength(5);
+  expect(data.results.filter((result) => result.id === 'chat-99')).toMatchObject([{ repository: 'Personal', switchRepository: false }]);
   expect(data.results.filter((result) => result.kind === 'execution')).toHaveLength(2);
   expect(data.results.filter((result) => result.kind === 'ticket')).toHaveLength(2);
   expect(data.results.some((result) => result.href === '/?tab=tickets&repo=22&ticket=22')).toBe(true);

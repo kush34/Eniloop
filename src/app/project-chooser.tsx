@@ -44,7 +44,7 @@ export function ProjectChooser({ open, onClose }: { open: boolean; onClose: () =
   useEffect(() => { dialog.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }); }, [selected]);
   async function choose(id: number) {
     if (!workspace || busy) return;
-    if (id !== workspace.repository.id) {
+    if (id !== workspace.repository?.id) {
       setBusy(true); setStatus('Switching project…');
       try { await switchProject(id, workspace.csrf); }
       catch { setBusy(false); setStatus('Unable to switch projects. Try again.'); return; }
@@ -60,7 +60,7 @@ export function ProjectChooser({ open, onClose }: { open: boolean; onClose: () =
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setActive(index => (index + (event.key === 'ArrowDown' ? 1 : -1) + projects.length) % projects.length); }
       else if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void choose(projects[selected].id); }
     }}/>
-    <div id="project-chooser-list" role="listbox" aria-label="Projects" className="project-chooser-list">{projects.map((project, index) => <button id={`project-option-${index}`} role="option" aria-selected={index === selected} tabIndex={-1} type="button" key={project.id} disabled={busy} onMouseMove={() => setActive(index)} onClick={() => void choose(project.id)}><FolderGit2 size={18}/><span>{project.name}</span>{project.id === workspace?.repository.id && <small>Current</small>}</button>)}</div>
+    <div id="project-chooser-list" role="listbox" aria-label="Projects" className="project-chooser-list">{projects.map((project, index) => <button id={`project-option-${index}`} role="option" aria-selected={index === selected} tabIndex={-1} type="button" key={project.id} disabled={busy} onMouseMove={() => setActive(index)} onClick={() => void choose(project.id)}><FolderGit2 size={18}/><span>{project.name}</span>{project.id === workspace?.repository?.id && <small>Current</small>}</button>)}</div>
     {status && <p role="status">{status}</p>}{!status && !projects.length && <p role="status">No matching projects.</p>}
   </dialog>;
 }

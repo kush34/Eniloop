@@ -36,7 +36,9 @@ function merge(cache: Cache, data: ExecutionResponse, id: string | null, read: C
       } : item) };
     } else if (list) list = { ...list, data: list.data.filter(item => item.id !== id) };
   }
-  return { status: data.status, workspace: data.workspace, details, list, options: data.options ? { ...read, data: data.options } : previous.options };
+  // New-run issues belong to the selected project.
+  const options = previous.workspace?.repository?.id === data.workspace.repository?.id ? previous.options : undefined;
+  return { status: data.status, workspace: data.workspace, details, list, options: data.options ? { ...read, data: data.options } : options };
 }
 
 function useExecutionState() {
@@ -45,12 +47,7 @@ function useExecutionState() {
   const [lastHref, setLastHref] = useState(executionsHref);
   const store = useCallback((data: ExecutionResponse, id: string | null, read: CacheRead) => setCache(current => merge(current, data, id, read)), []);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
-  const reset = useCallback(() => {
-    setCache(emptyCache());
-    setLastHref(executionsHref);
-    refresh();
-  }, [refresh]);
-  return useMemo(() => ({ cache, revision, lastHref, setLastHref, store, refresh, reset }), [cache, revision, lastHref, store, refresh, reset]);
+  return useMemo(() => ({ cache, revision, lastHref, setLastHref, store, refresh }), [cache, revision, lastHref, store, refresh]);
 }
 
 const ExecutionContext = createContext<ReturnType<typeof useExecutionState> | null>(null);

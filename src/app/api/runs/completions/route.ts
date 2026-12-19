@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { getConnection } from '../../../../lib/connections';
-import { getSession, verifyRepository } from '../../../../lib/github';
+import { displayedRepositories, getSession, repositories } from '../../../../lib/github';
 import { getRunCompletions } from '../../../../lib/runs';
 
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -14,14 +13,9 @@ export async function GET(request: NextRequest) {
     if (!cursor || !Number.isSafeInteger(Math.trunc(since)) || since < 0) {
       return new NextResponse(null, { status: 400, headers });
     }
-    const repository = await getConnection(session.userId);
-    if (!repository) return NextResponse.json({ checkedAt: Date.now(), runs: [] }, { headers });
-    const result = await getRunCompletions(session.userId, repository, since);
-    // Verify the repository whose run data is about to leave the server.
-    if (result.runs.length && !(await verifyRepository(repository, session.token))) {
-      return NextResponse.json({ checkedAt: result.checkedAt, runs: [] }, { headers });
-    }
-    return NextResponse.json(result, { headers });
+    const result = await getRunCompletions(session.userId, await displayedRepositories(session.token), since);
+    // Cached access is enough to find nothing; verify it live before run data leaves the server.
+    return NextResponse.json(result.runs.length ? await getRunCompletions(session.userId, await repositories(session.token), since) : result, { headers });
   } catch {
     return new NextResponse(null, { status: 503, headers });
   }

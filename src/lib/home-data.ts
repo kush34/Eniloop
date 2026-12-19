@@ -4,7 +4,7 @@ import type { Chat, ThreadMessage } from './thread-chat';
 import type { ThreadSummary } from './threads';
 
 export type HomeRun = Pick<Awaited<ReturnType<typeof getThreadRun>>, 'id' | 'title' | 'issue_number' | 'issue_body' | 'prompt' | 'status' | 'workflow' | 'model' | 'agent_control' | 'events' | 'retry_finished_at'>;
-export type HomeDetail = { kind: 'run'; run: HomeRun; messages: ThreadMessage[] } |
+export type HomeDetail = { kind: 'run'; repository: { id: number; name: string }; run: HomeRun; messages: ThreadMessage[] } |
   { kind: 'chat'; chat: Pick<Chat, 'id' | 'title' | 'prompt' | 'model'>; messages: ThreadMessage[] };
 
 export type HomeComposer = {
@@ -22,13 +22,13 @@ export type HomeList = {
 
 export type HomeWorkspace = {
   scope: string;
-  repository: { id: number; name: string };
+  repository: { id: number; name: string } | null;
   repositories: { id: number; name: string }[];
   csrf: string;
   defaultModel: string;
 };
 
-export type HomeResponse = { status: 'signed-out' | 'disconnected' } | {
+export type HomeResponse = { status: 'signed-out' } | {
   status: 'ready';
   workspace: HomeWorkspace;
   list?: HomeList;

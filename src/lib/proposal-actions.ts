@@ -5,13 +5,13 @@ import { approvalBlockReason, chooseReplayCommits, isReplayOutOfDate, loadCommit
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, allowExitOnIdle: true });
 
 // Lock the run for all proposal decisions and replay requests. A completed run's diffs are immutable.
+// Callers must first verify on GitHub that the user can review this repository.
 export async function proposalAction(userId: string, repo: Repository, runId: string, version: number, action: 'replay' | 'approve' | 'reject', reason: string) {
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
-    const run = await db.query(`SELECT r.id FROM runs r JOIN repository_connections c ON c.github_user_id=$2 AND c.repository_id=$3 AND c.repository_name=$4 AND c.installation_id=$5 AND c.credential_expires_at > now()
-      WHERE r.id=$1 AND r.repository=c.repository_name AND r.issue_snapshot->>'_eniloo_repository_id'=$3::text
-      AND r.status IN ('completed','failed','stopped') FOR UPDATE OF r`, [runId, userId, repo.id, repo.name, repo.installation]);
+    const run = await db.query(`SELECT id FROM runs WHERE id=$1 AND repository=$2 AND issue_snapshot->>'_eniloo_repository_id'=$3
+      AND status IN ('completed','failed','stopped') FOR UPDATE`, [runId, repo.name, String(repo.id)]);
     if (!run.rowCount) throw new Error('Run unavailable or still running.');
     const result = await db.query(`SELECT p.*, (SELECT max(version) FROM regression_proposals WHERE run_id=$1) AS latest,
       EXISTS (SELECT 1 FROM proposal_decisions WHERE run_id=$1 AND version=$2) AS decided,

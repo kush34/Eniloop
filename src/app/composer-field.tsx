@@ -46,14 +46,27 @@ export function ComposerField({ value, onChange, onSubmit, issues, files = [], r
       : files.filter(path => path.toLowerCase().includes(term)).sort((a, b) => Number(!a.toLowerCase().split('/').pop()!.startsWith(term)) - Number(!b.toLowerCase().split('/').pop()!.startsWith(term)) || a.length - b.length).slice(0, 8).map(path => ({ insert: `@${path}`, label: <><b>@</b>{path}</> }));
   function choose(option: { insert: string }) {
     const start = caret - term.length - 1;
-    const next = `${value.slice(0, start)}${option.insert} ${value.slice(caret)}`;
+    const suffix = value.slice(caret).replace(/^[\w./-]*/, '');
+    const separator = /^\s/.test(suffix) ? '' : ' ';
+    const next = `${value.slice(0, start)}${option.insert}${separator}${suffix}`;
     onChange(next);
-    requestAnimationFrame(() => { const at = start + option.insert.length + 1; field.current?.setSelectionRange(at, at); field.current?.focus(); });
+    const at = start + option.insert.length + 1;
+    setCaret(at);
+    setPicked(0);
+    requestAnimationFrame(() => {
+      field.current?.focus();
+      field.current?.setSelectionRange(at, at);
+    });
   }
   function key(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing || event.defaultPrevented) return;
     if (options.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setPicked(current => (current + (event.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length); return; }
-    if (options.length && (event.key === 'Enter' || event.key === 'Tab')) { event.preventDefault(); choose(options[picked % options.length]); return; }
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); onSubmit(); }
+    if (event.shiftKey || (event.key !== 'Enter' && event.key !== 'Tab')) return;
+    if (event.key === 'Tab' && !options.length) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (options.length) choose(options[picked % options.length]);
+    else onSubmit();
   }
   const parts = value.split(token);
   const hoverIssue = hover !== null ? byNumber.get(Number(parts[hover]?.slice(1))) : undefined;

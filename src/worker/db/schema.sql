@@ -50,11 +50,12 @@ CREATE TABLE run_events (
 CREATE TABLE chats (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   requester text NOT NULL,
-  repository text NOT NULL,
-  repository_id bigint NOT NULL,
+  repository text,
+  repository_id bigint,
   model text NOT NULL,
   title text NOT NULL,
   prompt text NOT NULL,
+  CONSTRAINT chats_repository_scope CHECK ((repository IS NULL) = (repository_id IS NULL)),
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX chats_owner ON chats (requester, repository, id);
