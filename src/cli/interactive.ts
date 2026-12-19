@@ -33,17 +33,24 @@ import { loadSettings, saveSettings } from './settings.ts';
 import { findModelChoice, modelLabel, topModels, type ModelChoice } from './models.ts';
 const colors: Record<Mode, string> = { supervised: '#e5b567', auto: '#74c99a', plan: '#73c9e8' };
 
-/** Interactive OpenTUI session. The input and status stay outside the scrollable transcript. */
-export async function interactiveSession(client: ModelClient, initialModel: string, initialMode: Mode = 'supervised') {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Interactive mode requires a terminal.');
-  const renderer = await createCliRenderer({ exitOnCtrlC: true, useMouse: true });
+/**
+ * Interactive OpenTUI session. The input and status stay outside the scrollable transcript.
+ * Headless, the same session draws off-screen and is driven only from the web, for the background service.
+ */
+export async function interactiveSession(client: ModelClient, initialModel: string, { headless = false, initialMode = 'supervised' }: { headless?: boolean; initialMode?: Mode } = {}) {
+  if (!headless && (!process.stdin.isTTY || !process.stdout.isTTY)) throw new Error('Interactive mode requires a terminal.');
+  const renderer = headless ? (await (await import('@opentui/core/testing')).createTestRenderer({})).renderer : await createCliRenderer({ exitOnCtrlC: true, useMouse: true });
+  /** With no screen, the service log is the only place a problem can show, and exiting lets the service restart. */
+  const report = (text: string) => { process.stderr.write(`${text}\n`); };
+  const giveUp = (text: string) => { report(text); process.exitCode = 1; renderer.destroy(); };
   type Session = SavedSession & { runStarted?: number; handoffFrom?: string; liveText?: string; idleId: string; mode: Mode; entries: TranscriptEntry[]; busy: boolean; activity: string; prompts: PromptHistory; attachments: Attachment[]; contextUsage?: ContextUsage; promptTokens?: number; contextModel?: string; pending?: (answer: string) => void; question?: string; questionId?: string; runId?: string; confirm?: ConfirmChoice; controller?: AbortController };
   const store = new SessionStore();
   const threadParents = new Map<string, Session>();
   let settings = loadSettings();
-  let defaultMode = settings.mode ?? initialMode;
-  const saveDefaults = (change: typeof settings) => { settings = { ...settings, ...change }; saveSettings(settings); };
-  const sessions: Session[] = store.load().map(item => ({ ...item, idleId: randomUUID(), mode: item.mode && modes.includes(item.mode) ? item.mode : initialMode, entries: transcriptFromHistory(item.history, settings.autoCollapse !== false, item.messageTimings), busy: false, activity: 'Ready', prompts: new PromptHistory(), attachments: [] }));
+  // Nobody is watching a background session, so it starts every thread supervised and saves no defaults.
+  let defaultMode = headless ? 'supervised' : settings.mode ?? initialMode;
+  const saveDefaults = (change: typeof settings) => { settings = { ...settings, ...change }; if (!headless) saveSettings(settings); };
+  const sessions: Session[] = store.load().map(item => ({ ...item, idleId: randomUUID(), mode: headless ? 'supervised' as Mode : item.mode && modes.includes(item.mode) ? item.mode : initialMode, entries: transcriptFromHistory(item.history, settings.autoCollapse !== false, item.messageTimings), busy: false, activity: 'Ready', prompts: new PromptHistory(), attachments: [] }));
   const threadMessages = new ThreadMessages(Object.fromEntries(sessions.map(session => [session.id, session.pendingMessages ?? []])));
   const createSession = (sessionId?: string): Session => { const session: Session = { ...newSession(), ...(sessionId ? { id: sessionId } : {}), idleId: randomUUID(), mode: defaultMode, entries: [], busy: false, activity: 'Ready', prompts: new PromptHistory(), attachments: [] }; sessions.unshift(session); return session; };
   // After an update, return to the session that was open.
@@ -52,7 +59,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   const failedUpdate = (message: string) => ({ message, at: Date.now() });
   let updateError = process.env.ENILOOP_UPDATE_ERROR ? failedUpdate(process.env.ENILOOP_UPDATE_ERROR) : undefined;
   delete process.env.ENILOOP_RESUME; delete process.env.ENILOOP_UPDATE_ERROR;
-  let current = (resumed ? [...sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0] : undefined) ?? createSession();
+  let current = (resumed || headless ? [...sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0] : undefined) ?? createSession();
   let closing = false, updating = false, restart = false;
   let newVersion: string | undefined;
   const checkForUpdate = () => { void availableUpdate().then(version => { newVersion = version; }).catch(() => { /* Offline: try again later. */ }); };
@@ -107,7 +114,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   const showPrompt = (visible: boolean) => { inputBox.visible = contextStatus.visible = status.visible = visible; };
   const thinking = createThinking(renderer);
   layout.insertBefore(thinking.panel, inputBox);
-  const stopLogo = animateLogo(lines => { logo.content = lines.join('\n'); }, resumed ? { env: { NO_MOTION: '1' } } : {});
+  const stopLogo = animateLogo(lines => { logo.content = lines.join('\n'); }, resumed || headless ? { env: { NO_MOTION: '1' } } : {});
   const confirmSelector = createConfirmSelector(renderer);
   layout.insertBefore(confirmSelector.panel, inputBox);
   const commandMenu = createCommandMenu(renderer, layout, inputBox, input);
@@ -223,14 +230,15 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
     finally { updating = false; }
   };
   const setMode = (mode: Mode) => {
-    current.mode = mode; defaultMode = mode; saveDefaults({ mode }); current.updatedAt = Date.now(); persist(); updateStatus();
+    current.mode = mode; if (!headless) defaultMode = mode; saveDefaults({ mode }); current.updatedAt = Date.now(); persist(); updateStatus();
   };
   if (resumed) transcripts.switchTo(current);
   updateStatus(); input.focus();
   if (updateError) say(`Update failed: ${updateError.message}`);
   else if (resumed) say(`Restarted with Eniloop ${cliVersion}.`);
-  checkForUpdate();
-  const updateTimer = setInterval(checkForUpdate, 60 * 60 * 1000);
+  // The service cannot replace itself, so it never offers an update to the web.
+  if (!headless) checkForUpdate();
+  const updateTimer = headless ? undefined : setInterval(checkForUpdate, 60 * 60 * 1000);
   renderer.keyInput.on('keypress', key => {
     if (!selectedRemote && !selector && current.pending && current.confirm && !input.plainText && !key.ctrl && !key.meta && !key.shift && (key.name === 'left' || key.name === 'right')) {
       current.confirm = moveConfirmChoice(key, current.confirm); confirmSelector.update(current.confirm); return;
@@ -263,6 +271,8 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       current.pending = undefined; current.question = undefined; current.questionId = undefined; current.confirm = undefined; confirmSelector.update(); say(`Selected: ${answer}`); resolve(answer); return;
     }
     if (!message) return;
+    // From the web, these would disconnect or try to replace the service.
+    if (headless && fromRemote && (message === '/remote' || message === '/update')) return;
     if (message === '/remote') {
       if (remoteConnection) { remoteConnection.stop(); remoteConnection = undefined; remoteMachines = []; selectedRemote = undefined; transcripts.switchTo(current); saveDefaults({ remoteEnabled: false }); updateStatus(); say('Remote mode disabled.'); return; }
       if (connectingRemote) return;
@@ -277,7 +287,10 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
         };
         const modelMissing = 'That model isn’t available on this computer right now. Pick another and try again.';
         if (updating && (command.type === 'new' || command.type === 'input')) { reject('Eniloop is checking for an update on this computer. Try again in a moment.'); return; }
-        if (command.type === 'update') { switchSession(current); void update(); return; }
+        if (command.type === 'update') {
+          if (headless) { updateError = failedUpdate('This computer runs in the background. Run eniloop update on it, then eniloop serve on.'); return; }
+          switchSession(current); void update(); return;
+        }
         if (command.type === 'delegate') {
           const state = command.session ? remoteParents.get(command.session) : undefined;
           if (!validRemoteDelegation(command, state) || !command.session || !command.text || !command.parentRunId) return;
@@ -314,9 +327,14 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
         if (command.type === 'cancel') cancelCurrent();
         else if (command.type === 'mode' && modes.includes(command.mode as Mode)) setMode(command.mode as Mode);
         else if (command.type === 'input' && command.text) submitMessage(command.text, true);
-      }, error => { if (!closing) say(`Remote connection: ${error}`); }, machines => { remoteMachines = machines; if (!closing && selectedRemote) renderRemote(); }, parents => {
+      }, (error, ended) => {
+        if (closing) return;
+        if (!headless) say(`Remote connection: ${error}`);
+        else if (ended) giveUp(error);
+        else report(error);
+      }, machines => { remoteMachines = machines; if (!closing && selectedRemote) renderRemote(); }, parents => {
         remoteParents = updateRemoteParents(sessions, parents);
-      }).then(connection => { if (closing) connection.stop(); else { remoteConnection = connection; saveDefaults({ remoteEnabled: true }); say('Remote mode enabled. Sessions appear in /sessions.'); } }).catch(error => say(`Remote control failed: ${error instanceof Error ? error.message : 'Unknown error'}`)).finally(() => { connectingRemote = false; });
+      }).then(connection => { if (closing) connection.stop(); else { remoteConnection = connection; saveDefaults({ remoteEnabled: true }); say('Remote mode enabled. Sessions appear in /sessions.'); if (headless) process.stdout.write(`Ready to control from the web: ${process.cwd()}\n`); } }).catch(error => { const message = `Remote control failed: ${error instanceof Error ? error.message : 'Unknown error'}`; if (headless) giveUp(message); else say(message); }).finally(() => { connectingRemote = false; });
       return;
     }
     if (message === '/sessions') { openSessions(); return; }
@@ -506,7 +524,8 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
     const next = threadMessages.take(session.id);
     if (next) { persist(); void startSessionTask(session, next, undefined, true); }
   }
-  if (settings.remoteEnabled) submitMessage('/remote');
+  if (headless || settings.remoteEnabled) submitMessage('/remote');
+  if (headless) for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => renderer.destroy());
   await new Promise<void>(resolve => renderer.once(CliRenderEvents.DESTROY, () => {
     closing = true;
     stopLogo(); thinking.stop();

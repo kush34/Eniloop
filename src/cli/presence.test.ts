@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { machineId, reportPresence } from './presence.ts';
+import { backgroundService, machineId, reportPresence, stablePath } from './presence.ts';
 
 test('presence uses a stable installation identity and the signed-in account', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'eniloop-presence-'));
@@ -26,4 +26,14 @@ test('presence uses a stable installation identity and the signed-in account', a
     return Response.json({ ok: true });
   };
   await reportPresence();
+});
+
+test('the background service runs in the chosen folder with a usable PATH', () => {
+  const { content } = backgroundService('/opt/eniloop/index.js', '/home/me/my app 100%', '/opt/node/bin:/usr/bin', '/opt/node/bin/node', 'linux');
+  assert.match(content, /^WorkingDirectory=\/home\/me\/my app 100%%$/m);
+  assert.match(content, /^Environment="PATH=\/opt\/node\/bin:\/usr\/bin"$/m);
+  assert.match(content, /^ExecStart="\/opt\/node\/bin\/node" "\/opt\/eniloop\/index\.js" serve$/m);
+  assert.throws(() => backgroundService('/cli', '/a\n[Service]', '/usr/bin', '/node', 'linux'), /unsupported characters/);
+  assert.throws(() => backgroundService('/cli', '/a', '/usr/bin', '/node', 'win32'), /Linux and macOS/);
+  assert.equal(stablePath(`${tmpdir()}:/no/such/folder:${tmpdir()}`).includes('/no/such'), false);
 });
