@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { mergeThreads, remoteThreadId, remoteThreads } from './remote-threads.ts';
+import { currentConnection, mergeThreads, remoteThreadId, remoteThreads } from './remote-threads.ts';
 import { matchesThread, threadGroup, threadHref, threadPreferenceKey } from './threads.ts';
 
 test('CLI settlement follows the device and session across reconnects', () => {
@@ -33,4 +33,14 @@ test('machine sessions join normal threads with searchable machine names and sta
   assert.equal(matchesThread(web, 'e2b'), true);
   const legacy = [{ id: 'old', name: 'Laptop', online: true, snapshot: { sessions: [{ id: 's', title: 'Old CLI', activity: 'Done', busy: false }] } }];
   assert.equal(remoteThreads(legacy, now)[0].version, remoteThreads(legacy, now + 3000)[0].version);
+});
+
+test('an open thread follows its computer to the newest connection', () => {
+  const conn = (id: string, online: boolean, sessions: string[], device_id = 'device') => ({ id, device_id, name: 'Laptop', online, snapshot: { sessions: sessions.map(session => ({ id: session, title: 'Task', activity: 'Ready', busy: false })) } });
+  const old = conn('old', false, []), next = conn('new', true, ['abcd1234']);
+  assert.equal(currentConnection([next, old], 'old', 'abcd1234'), next);
+  // Another computer, or a connection without this session, is never picked up.
+  assert.equal(currentConnection([conn('other', true, ['abcd1234'], 'other'), old], 'old', 'abcd1234'), old);
+  assert.equal(currentConnection([conn('empty', true, []), old], 'old', 'abcd1234'), old);
+  assert.equal(currentConnection([next], 'unknown', 'abcd1234'), undefined);
 });
