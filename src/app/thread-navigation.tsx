@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
-import type { HomeComposer, HomeDetail, HomeList, HomeResponse, HomeWorkspace } from '../lib/home-data';
+import type { HomeDetail, HomeList, HomeResponse, HomeWorkspace } from '../lib/home-data';
 import type { ThreadMessage } from '../lib/thread-chat';
 import type { Cached, CacheRead } from '../lib/view-cache';
 import { WorkspaceLink } from './workspace-navigation';
@@ -13,7 +13,6 @@ type HomeCache = {
   status?: HomeResponse['status'];
   workspace?: HomeWorkspace;
   list?: Cached<HomeList>;
-  composer?: { data: HomeComposer; updatedAt: number };
   details: Map<string, Cached<HomeDetail | null>>;
 };
 
@@ -34,7 +33,6 @@ function merge(current: HomeCache, data: HomeResponse, key: string | undefined, 
   return {
     status: data.status, workspace: data.workspace, details,
     list: data.list ? { ...read, data: data.list } : previous.list,
-    composer: data.composer ? { data: data.composer, updatedAt: Date.now() } : previous.composer,
   };
 }
 
@@ -51,12 +49,17 @@ function useHomeState() {
     if (working) next.add(key); else next.delete(key);
     return next;
   }), []);
-  const store = useCallback((data: HomeResponse, key: string | undefined, read: CacheRead) => setCache(current => merge(current, data, key, read)), []);
-  const storeComposer = useCallback((data: HomeResponse) => setCache(current => {
-    if (data.status !== 'ready' || !data.composer ||
-        current.workspace?.scope !== data.workspace.scope || current.workspace.csrf !== data.workspace.csrf) return current;
-    return { ...current, composer: { data: data.composer, updatedAt: Date.now() } };
+  const store = useCallback((data: HomeResponse, key: string | undefined, read: CacheRead, requestedScope?: string) => setCache(current => {
+    if (requestedScope && current.workspace?.scope !== requestedScope) return current;
+    return merge(current, data, key, read);
   }), []);
+  const selectProject = useCallback((selection: Pick<HomeWorkspace, 'scope' | 'repository'>, csrf: string) => {
+    setCache(current => {
+      if (!current.workspace || current.workspace.csrf !== csrf) return current;
+      return { ...emptyCache(), status: 'ready', workspace: { ...current.workspace, ...selection } };
+    });
+    setRevision(value => value + 1);
+  }, []);
   const storeExchange = useCallback((workspace: HomeWorkspace, key: string, exchange: ThreadMessage[], previousCount: number) => setCache(current => {
     const detail = current.details.get(key);
     if (!detail?.data || detail.data.messages.length !== previousCount || current.workspace?.scope !== workspace.scope || current.workspace.csrf !== workspace.csrf) return current;
@@ -65,13 +68,8 @@ function useHomeState() {
     return { ...current, details };
   }), []);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
-  const reset = useCallback(() => {
-    setCache(emptyCache());
-    setLastHref(homeHref);
-    refresh();
-  }, [refresh]);
-  return useMemo(() => ({ cache, revision, lastHref, setLastHref, store, storeComposer, storeExchange, refresh, reset, workingThreads, setThreadWorking }),
-    [cache, revision, lastHref, store, storeComposer, storeExchange, refresh, reset, workingThreads, setThreadWorking]);
+  return useMemo(() => ({ cache, revision, lastHref, setLastHref, store, selectProject, storeExchange, refresh, workingThreads, setThreadWorking }),
+    [cache, revision, lastHref, store, selectProject, storeExchange, refresh, workingThreads, setThreadWorking]);
 }
 
 export function HomeCacheProvider({ children }: { children: ReactNode }) {

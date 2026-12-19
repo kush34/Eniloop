@@ -17,7 +17,7 @@ import { createContext, useContext, useEffect, useRef, useState, useSyncExternal
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Connectors', 'Machines', 'Settings'];
 const modes = ['full', 'collapsed', 'hidden', 'hover'] as const;
 type Mode = typeof modes[number];
-type Theme = 'light' | 'dark' | 'system';
+type Theme = 'light' | 'dark' | 'midnight' | 'system';
 const resolveTheme = (theme: Theme) => theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : theme;
 const SidebarContext = createContext<{ mode: Mode; setMode: (mode: Mode) => void; theme: Theme; setTheme: (theme: Theme) => void; pendingTab: string | null; setPendingTab: (tab: string | null) => void }>({ mode: 'full', setMode: () => {}, theme: 'dark', setTheme: () => {}, pendingTab: null, setPendingTab: () => {} });
 
@@ -64,7 +64,7 @@ export function SidebarProvider({ children, initialMode }: { children: ReactNode
       const { home, executions } = latest.current;
       if (currentTab !== 'home' && !home.cache.list) {
         const read = { revision: home.revision, readAt: Date.now() };
-        void fetch('/api/home?list=1&composer=1', { cache: 'no-store', signal: controller.signal })
+        void fetch('/api/home?list=1', { cache: 'no-store', signal: controller.signal })
           .then(response => response.ok ? response.json() as Promise<HomeResponse> : null)
           .then(data => {
             if (data?.status === 'ready' && !controller.signal.aborted && !latest.current.home.cache.list && latest.current.home.revision === read.revision) home.store(data, undefined, read);
@@ -98,7 +98,7 @@ export function SidebarProvider({ children, initialMode }: { children: ReactNode
   useEffect(() => setPendingTab(null), [params]);
   useEffect(() => {
     const saved = document.cookie.match(/(?:^|; )eniloo-theme=([^;]*)/)?.[1];
-    setThemeState(saved === 'system' ? 'system' : document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+    setThemeState(saved === 'system' ? 'system' : (['light', 'dark', 'midnight'] as const).find(name => name === document.documentElement.dataset.theme) ?? 'midnight');
     try { const saved = localStorage.getItem('eniloo-sidebar'); if (modes.includes(saved as Mode)) { setModeState(saved as Mode); document.cookie = `eniloo-sidebar=${saved}; Path=/; Max-Age=31536000; SameSite=Lax`; } } catch { /* The cookie still stores the preference. */ }
     document.documentElement.classList.remove('sidebar-pending');
   }, []);
@@ -213,7 +213,7 @@ export function SidebarSettings({ csrfToken }: { csrfToken?: string }) {
   const developerMode = useDeveloperMode();
   const createPullRequest = usePullRequestPreference();
   const modeLabels: Record<Mode, string> = { full: 'Full', collapsed: 'Collapsed', hidden: 'Hidden', hover: 'On hover' };
-  const themes: { id: Theme; label: string }[] = [{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'system', label: 'System' }];
+  const themes: { id: Theme; label: string }[] = [{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'midnight', label: 'Midnight' }, { id: 'system', label: 'System' }];
   return <div className="settings-page">
     <div><h1>Settings</h1><p>Preferences saved in this browser.</p></div>
     <SettingsGroup title="Appearance">

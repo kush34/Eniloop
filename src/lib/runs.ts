@@ -1,6 +1,7 @@
 import pg from 'pg';
 import type { Repository } from './github';
 import type { IssueSnapshot } from '../worker/runtime/shared.ts';
+import { isPullRequestUrl } from './threads.ts';
 import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
 import { chooseReplayCommits, isReplayOutOfDate, loadCommitInputs, type ReplayResult } from '../worker/feedback/replay.ts';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
@@ -87,16 +88,20 @@ export async function getRunCompletions(userId: string, repository: Repository, 
 }
 
 export async function getThreadRuns(userId: string, repository: Repository) {
-  const result = await pool.query<{ id: string; issue_number: number | null; title: string | null; status: string; created_at: Date; updated_at: Date; last_reply_id: string | null; has_pull_request: boolean; own: boolean; parent_run_id: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null }>(`
+  const result = await pool.query<{ id: string; issue_number: number | null; title: string | null; status: string; created_at: Date; updated_at: Date; last_reply_id: string | null; pull_request_url: string | null; own: boolean; parent_run_id: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null }>(`
     SELECT r.id::text, r.issue_number, r.issue_snapshot->>'title' AS title, r.status, r.created_at, r.updated_at, r.requester=$1 AS own, r.issue_snapshot->>'_eniloo_parent_run' AS parent_run_id,
       r.issue_snapshot->'_eniloo_workflow'->>'id' AS workflow_id,
       r.issue_snapshot->'_eniloo_workflow'->>'name' AS workflow_name,
       r.issue_snapshot->'_eniloo_workflow'->>'version' AS workflow_version,
-      EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='pull_request') AS has_pull_request,
+      (SELECT e.message FROM run_events e WHERE e.run_id=r.id AND e.kind='pull_request' ORDER BY e.id DESC LIMIT 1) AS pull_request_url,
       (SELECT m.id::text FROM thread_messages m WHERE m.run_id=r.id AND m.role='assistant' ORDER BY m.id DESC LIMIT 1) AS last_reply_id
     FROM runs r WHERE r.repository=$2 AND COALESCE(r.issue_snapshot->>'_eniloo_repository_id',$3)=$3
       AND ${threadAccess} ORDER BY r.id DESC`, [userId, repository.name, String(repository.id)]);
-  return result.rows;
+  return result.rows.map(({ pull_request_url, ...run }) => ({
+    ...run,
+    has_pull_request: pull_request_url !== null,
+    pull_request_number: pull_request_url && isPullRequestUrl(pull_request_url) ? pull_request_url.split('/').at(-1) : undefined,
+  }));
 }
 
 export async function getThreadRun(userId: string, repository: Repository, id: string) {

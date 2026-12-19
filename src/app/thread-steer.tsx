@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
 import { PromptBox } from '../components/prompt-box';
+import { Dropdown } from '../components/dropdown';
 
 export function ThreadSteer({ runId, workflow, csrf, repository, issue, model, status, onChanged }: { runId: string; workflow: SavedWorkflow; csrf: string; repository: string; issue: number | null; model: string; status: string; onChanged: () => void }) {
   const stages = workflow.nodes.filter(node => node.type === 'agent');
@@ -32,10 +33,10 @@ export function ThreadSteer({ runId, workflow, csrf, repository, issue, model, s
     <label htmlFor="thread-steer">Steer a future agent stage</label>
     <PromptBox value={value} onValueChange={setValue} onSubmit={submit} disabled={!active || pending || !stages.length} efforts={[{ id: 'quick', label: 'Send' }]} placeholder="@stage-name Add an instruction for this run" inputProps={{ id: 'thread-steer', maxLength: 2200, 'aria-describedby': 'thread-steer-help' }} hint={null}/>
     <div className="composer-selects thread-steer-selects">
-      <label>Stage<select aria-label="Agent stage" value={selected} disabled={!active || pending || !stages.length} onChange={event => { const stage = stages.find(item => item.id === event.target.value); setSelected(event.target.value); if (stage) setValue(`@${stage.name} `); }}><option value="">Choose stage</option>{stages.map(stage => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</select></label>
-      <label>Repository<select aria-label="Repository" value={repository} disabled><option value={repository}>{repository}</option></select></label>
-      {issue !== null && <label>Issue<select aria-label="Issue" value={String(issue)} disabled><option value={String(issue)}>#{issue}</option></select></label>}
-      <label>Model<select aria-label="Model" value={model} disabled><option value={model}>{model || 'Default model'}</option></select></label>
+      <label>Stage<Dropdown aria-label="Agent stage" value={selected} disabled={!active || pending || !stages.length} onChange={event => { const stage = stages.find(item => item.id === event.target.value); setSelected(event.target.value); if (stage) setValue(`@${stage.name} `); }}><option value="">Choose stage</option>{stages.map(stage => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</Dropdown></label>
+      <label>Repository<Dropdown aria-label="Repository" value={repository} disabled><option value={repository}>{repository}</option></Dropdown></label>
+      {issue !== null && <label>Issue<Dropdown aria-label="Issue" value={String(issue)} disabled><option value={String(issue)}>#{issue}</option></Dropdown></label>}
+      <label>Model<Dropdown aria-label="Model" value={model} disabled><option value={model}>{model || 'Default model'}</option></Dropdown></label>
     </div>
     <p id="thread-steer-help" className="composer-hint">{status === 'queued' ? 'Wait for the workflow to start before sending an instruction.' : !active ? 'This run has finished. Instructions can only be sent to stages that have not started.' : !stages.length ? 'This workflow has no agent stages.' : 'Choose a stage or type @ followed by its name. Instructions apply if that stage runs; run settings cannot be changed.'}</p>
     {notice && <p role="status">{notice}</p>}
