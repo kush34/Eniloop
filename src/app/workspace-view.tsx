@@ -26,7 +26,7 @@ export function WorkspaceView({ csrfToken, loops, loopsDetail, tickets, ticketsD
               : tab === 'rules' ? rules
                 : (params.has('category') || params.has('refresh') ? connectorsDetail : connectors);
   return <section className={`content${tab === 'home' ? ' home-content' : tab === 'loops' ? ' loops-content' : ''}`}>
-    {tab !== 'executions' && <WorkspaceHeader activeTab={name}/>}
+    {tab !== 'executions' && tab !== 'home' && <WorkspaceHeader activeTab={name}/>}
     <ErrorBoundary resetKey={params.toString()}>{body}</ErrorBoundary>
   </section>;
 }

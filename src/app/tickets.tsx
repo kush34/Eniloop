@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { BrandMark, Button, ChipButtons, Notice, Page, Tag } from '../components/ui';
+import { LoadingIndicator } from '../components/loading-indicator';
 import type { Repository, Ticket } from '../lib/github';
 import { callPostHog, PostHogIssuePanel, type PostHogError, type PostHogPage } from './posthog-issue-panel';
 import './tickets.css';
@@ -69,7 +70,7 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
   const [posthog, setPosthog] = useState<Omit<PostHogPage, 'issues' | 'hasMore'>>();
   const [errors, setErrors] = useState<PostHogError[]>([]);
   const [nextOffset, setNextOffset] = useState<number | null>(null);
-  const [posthogState, setPosthogState] = useState<'loading' | 'ready' | 'disconnected' | 'failed'>('loading');
+  const [posthogState, setPosthogState] = useState<'initial' | 'loading' | 'ready' | 'disconnected' | 'failed'>('initial');
   const [posthogProblem, setPosthogProblem] = useState('');
   const [selectedError, setSelectedError] = useState<PostHogError | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -77,7 +78,7 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
   const requestKey = useRef('');
   // Loaded here rather than on the server so the 15 s ticket refresh does not call PostHog.
   const loadErrors = useCallback(async (offset: number, scope?: string) => {
-    setPosthogState('loading'); setPosthogProblem('');
+    setPosthogState(current => current === 'initial' ? current : 'loading'); setPosthogProblem('');
     if (offset === 0) setSelectedError(null);
     try {
       const { issues: found, hasMore, ...source }: PostHogPage = await callPostHog(csrf, { action: 'list', offset, scope });
@@ -193,6 +194,8 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
     ...errors.map(error => ({ source: 'PostHog' as const, error, open: error.status === 'active', created: error.firstSeen, updated: error.firstSeen })),
   ];
   const search = query.toLowerCase().trim();
+  const waitingForTickets = posthogState === 'initial'
+    && (platform === 'PostHog' || (platform === 'All platforms' && !labelFilter));
   // PostHog errors have no GitHub labels and retain the connector’s repository binding.
   const filtered = rows.filter(row => (platform === 'All platforms' || platform === row.source) && (row.source === 'GitHub'
     ? (!labelFilter || row.ticket.labels.includes(labelFilter)) && `${row.ticket.title} #${row.ticket.number}`.toLowerCase().includes(search)
@@ -210,24 +213,30 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
   return <Page>
     <div className="tickets-header"><div><h1>Tickets</h1><p>Pick a ticket to start a run, or open a new one.</p></div>
       <button className="tickets-primary" aria-expanded={composing} onClick={event => { opener.current = event.currentTarget; setComposing(true); }} disabled={composing}><Plus size={16}/> New ticket</button></div>
-    <div className="tickets-filters">
-      <label className="tickets-search"><Search size={16}/><input aria-label="Search tickets" placeholder="Search tickets" value={query} onChange={event => { setQuery(event.target.value); setPage(1); }}/></label>
-      <label className="tickets-select"><span>Platform</span><Dropdown className="dropdown-bare" value={platform} onChange={event => { setPlatform(event.target.value); setPage(1); }}><option>All platforms</option>{sources.map(item => <option key={item}>{item}</option>)}</Dropdown></label>
-      <label className="tickets-select"><span>Repo</span><Dropdown className="dropdown-bare" value={allRepositories ? 'all' : String(repository.id)} disabled={busy} onChange={event => {
-        if ((title || body || selectedLabels.length) && !window.confirm('Discard this ticket draft and switch repositories?')) return;
-        router.push(`/?tab=tickets&repo=${event.target.value}`);
-      }}><option value="all">All repositories</option>{repositories.map(repo => <option key={`${repo.installation}:${repo.id}`} value={repo.id}>{repo.name}</option>)}</Dropdown></label>
-      <label className="tickets-select"><span>Label</span><Dropdown className="dropdown-bare" value={labelFilter} onChange={event => { setLabelFilter(event.target.value); setPage(1); }}><option value="">Any</option>{labels?.map(label => <option key={label} value={label}>{label}</option>)}</Dropdown></label>
-      <label className="tickets-select"><span>Sort</span><Dropdown className="dropdown-bare" value={sort} onChange={event => { setSort(event.target.value); setPage(1); }}><option value="updated">Recently updated</option><option value="newest">Newest</option></Dropdown></label>
+    <div className="tickets-controls">
+      <div className="tickets-filters" role="group" aria-label="Ticket filters">
+        <label className="tickets-search"><Search size={14} aria-hidden="true"/><input type="search" aria-label="Search tickets" placeholder="Search tickets" value={query} onChange={event => { setQuery(event.target.value); setPage(1); }}/></label>
+        <div className="tickets-filter-options">
+          <Dropdown className="tickets-select" prefix="Platform" aria-label="Platform" value={platform} onChange={event => { setPlatform(event.target.value); setPage(1); }}><option>All platforms</option>{sources.map(item => <option key={item}>{item}</option>)}</Dropdown>
+          <Dropdown className="tickets-select" prefix="Repo" aria-label="Repository" value={allRepositories ? 'all' : String(repository.id)} disabled={busy} onChange={event => {
+            if ((title || body || selectedLabels.length) && !window.confirm('Discard this ticket draft and switch repositories?')) return;
+            router.push(`/?tab=tickets&repo=${event.target.value}`);
+          }}><option value="all">All repositories</option>{repositories.map(repo => <option key={`${repo.installation}:${repo.id}`} value={repo.id}>{repo.name}</option>)}</Dropdown>
+          <Dropdown className="tickets-select" prefix="Label" aria-label="Label" value={labelFilter} onChange={event => { setLabelFilter(event.target.value); setPage(1); }}><option value="">Any</option>{labels?.map(label => <option key={label} value={label}>{label}</option>)}</Dropdown>
+          <Dropdown className="tickets-select" prefix="Sort" aria-label="Sort order" value={sort} onChange={event => { setSort(event.target.value); setPage(1); }}><option value="updated">Recently updated</option><option value="newest">Newest</option></Dropdown>
+        </div>
+      </div>
+      <div className="tickets-tabs" role="group" aria-label="Ticket status">{['open', 'closed', 'all'].map(item => <button key={item} aria-pressed={status === item} onClick={() => { setStatus(item); setPage(1); }}>{item[0].toUpperCase() + item.slice(1)} {!waitingForTickets && <span>{filtered.filter(row => inStatus(row, item)).length}</span>}</button>)}</div>
     </div>
-    <div className="tickets-tabs" role="group" aria-label="Ticket status">{['open', 'closed', 'all'].map(item => <button key={item} className={status === item ? 'active' : ''} aria-pressed={status === item} onClick={() => { setStatus(item); setPage(1); }}>{item[0].toUpperCase() + item.slice(1)} <span>{filtered.filter(row => inStatus(row, item)).length}</span></button>)}</div>
     {latest && !composing && <Notice tone={missingLabels.length ? 'warning' : 'success'} role="status">
       <a href={latest.url} target="_blank" rel="noreferrer">Ticket #{latest.number}</a> created on GitHub.
       {missingLabels.length > 0 && <> GitHub did not apply {missingLabels.join(', ')}.</>}
     </Notice>}
     {!!issues && !!failedRepositories.length && <Notice role="status">Could not load tickets from {failedRepositories.join(', ')}. <button type="button" onClick={() => router.refresh()}>Try again</button></Notice>}
     {posthogState === 'failed' && <Notice role="status">Could not load PostHog errors. {posthogProblem} <button type="button" onClick={() => loadErrors(0)}>Try again</button></Notice>}
-    <div className="tickets-box"><div className="tickets-scroll"><div className="tickets-table" aria-label="Tickets">
+    <div className="tickets-box">
+    {waitingForTickets ? <LoadingIndicator label="Loading tickets"/> : <>
+    <div className="tickets-scroll"><div className="tickets-table" aria-label="Tickets">
       <div className="tickets-table-head ticket-grid"><span>Ticket</span><span>Source</span><span>Label</span><span>Updated</span><span/></div>
       {shown.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(row => { if (row.source === 'PostHog') { const { error } = row; return <button className="ticket-row ticket-grid" key={`posthog:${error.id}`} onClick={event => { opener.current = event.currentTarget; setSelectedError(error); }}>
         <span className="ticket-identity"><span className="ticket-activity-slot"/><span className="ticket-title"><strong title={error.description || error.name}>{error.description || error.name}</strong><small><i className={`ticket-state ${row.open ? 'open' : 'closed'}`}/>{row.open ? 'Open' : 'Closed'} · {error.name}</small></span></span>
@@ -246,6 +255,7 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
       : rows.length ? <>No tickets match these filters. <button onClick={clear}>Clear filters</button></> : failedRepositories.length ? 'No tickets found in the repositories that loaded.' : 'No tickets here yet. Open one with New ticket.'}</div>}
     {nextOffset !== null && (platform === 'All platforms' || platform === 'PostHog') && <div className="ticket-more"><Button disabled={posthogState === 'loading'} onClick={() => loadErrors(nextOffset, posthog?.scope)}>{posthogState === 'loading' ? 'Loading…' : 'Load more PostHog errors'}</Button></div>}
     {pages > 1 && <nav className="tickets-pagination" aria-label="Pagination"><div>Showing <b>{(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, shown.length)}</b> of <b>{shown.length}</b><label>Rows <Dropdown className="dropdown-compact" value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); setPage(1); }}><option>6</option><option>25</option><option>50</option></Dropdown></label></div><div><button aria-label="Previous page" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={16}/></button>{pageNumbers.map((number, index) => <span key={number}>{index > 0 && number - pageNumbers[index - 1] > 1 && <span className="page-ellipsis">…</span>}<button className={number === currentPage ? 'current' : ''} aria-current={number === currentPage ? 'page' : undefined} onClick={() => setPage(number)}>{number}</button></span>)}<button aria-label="Next page" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}><ChevronRight size={16}/></button></div></nav>}
+    </>}
     </div>
     {composing && <div className="ticket-overlay" onMouseDown={event => { if (!busy && event.target === event.currentTarget) { setComposing(false); setError(''); } }}><section className="ticket-panel" role="dialog" aria-modal="true" aria-labelledby="ticket-create-title">
       <header className="ticket-panel-header"><div className="ticket-panel-top"><h2 id="ticket-create-title">New ticket</h2><button ref={closeRef} type="button" aria-label="Close" disabled={busy} onClick={() => { setComposing(false); setError(''); }}><X size={18}/></button></div></header>

@@ -39,81 +39,22 @@
  * SOFTWARE.
  */
 
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
-import { getSvgPath } from 'figma-squircle';
-import { motion, useReducedMotion } from 'motion/react';
+import { ArrowUpRight, Check, X } from 'lucide-react';
 import { Toaster as Sonner, toast as sonner } from 'sonner';
 
-const padding = 10;
-const tileSize = 36;
-const tileRadius = 11;
-const cardRadius = tileRadius + padding;
-const arrival = 0.32;
-
-function squircle(width: number, height: number, radius: number) {
-  return getSvgPath({ width, height, cornerRadius: radius, cornerSmoothing: 1 });
-}
-
-const tileClip = `path('${squircle(tileSize, tileSize, tileRadius)}')`;
-
-function SuccessIcon() {
-  const reduced = useReducedMotion();
-  return <motion.span
-    aria-hidden="true"
-    className="rare-toast-icon"
-    initial={reduced ? false : { scale: 0.85, opacity: 0 }}
-    animate={{ scale: 1, opacity: 1 }}
-    transition={reduced ? { duration: 0 } : { type: 'spring', stiffness: 320, damping: 36, delay: arrival - 0.08 }}
-    style={{ width: tileSize, height: tileSize, clipPath: tileClip }}
-  >
-    <motion.svg
-      width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"
-      initial={reduced ? false : { scale: 0.4, opacity: 0 }}
-      animate={{ scale: 1, opacity: 1 }}
-      transition={reduced ? { duration: 0 } : { type: 'spring', stiffness: 520, damping: 30, delay: arrival }}
-    >
-      <motion.path
-        d="M6 12.5l4 4 8-9"
-        initial={reduced ? false : { pathLength: 0 }}
-        animate={{ pathLength: 1 }}
-        transition={reduced ? { duration: 0 } : { duration: 0.3, delay: arrival + 0.1, ease: 'easeOut' }}
-      />
-    </motion.svg>
-  </motion.span>;
-}
-
 function ToastCard({ id, title, href }: { id: string | number; title: string; href?: string }) {
-  const card = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ width: 0, height: 0 });
-
-  useLayoutEffect(() => {
-    const element = card.current;
-    if (!element) return;
-    // Layout dimensions stay stable when Sonner scales the stack.
-    const observer = new ResizeObserver(() => setSize({ width: element.offsetWidth, height: element.offsetHeight }));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  const { width, height } = size;
-  const outline = width > 0 ? squircle(width, height, cardRadius) : null;
-  return <div className="rare-toast">
-    <div ref={card} className="rare-toast-card" style={{ padding, borderRadius: cardRadius, clipPath: outline ? `path('${outline}')` : undefined }}>
-      {outline && <svg aria-hidden="true" className="rare-toast-outline" width={width} height={height}>
-        <path d={outline} fill="none" strokeWidth="2"/>
-      </svg>}
-      <div className="rare-toast-content">
-        <SuccessIcon/>
-        {href ? <Link href={href} prefetch={false} onClick={() => sonner.dismiss(id)}>{title}</Link> : <span>{title}</span>}
-      </div>
+  return <div className="app-toast">
+    <div className="app-toast-content">
+      <span className="app-toast-icon" aria-hidden="true"><Check size={14}/></span>
+      {href ? <Link className="app-toast-message" href={href} prefetch={false} onClick={() => sonner.dismiss(id)}>
+        <span>{title}</span><ArrowUpRight size={13} aria-hidden="true"/>
+      </Link> : <span className="app-toast-message">{title}</span>}
     </div>
-    <button type="button" className="rare-toast-close" aria-label="Dismiss notification" onClick={() => sonner.dismiss(id)}>
-      <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
-        <path d="M7 7l10 10M17 7L7 17"/>
-      </svg>
+    <button type="button" className="app-toast-close" aria-label="Dismiss notification" onClick={() => sonner.dismiss(id)}>
+      <X size={14} aria-hidden="true"/>
     </button>
   </div>;
 }
@@ -129,7 +70,10 @@ export function Toaster() {
   if (!mounted) return null;
 
   return createPortal(
-    <Sonner position="bottom-right" offset={24} gap={10} duration={7000} toastOptions={{ unstyled: true }}/>,
+    <Sonner className="app-toaster" position="bottom-right" gap={10} duration={7000}
+      offset={{ bottom: 'var(--app-toast-bottom)', right: 24 }}
+      mobileOffset={{ bottom: 'var(--app-toast-bottom)', left: 12, right: 12 }}
+      toastOptions={{ unstyled: true }}/>,
     document.body,
   );
 }

@@ -10,6 +10,7 @@ import { StreamingResponse, type StreamingResponseStatus } from '../components/s
 import type { ThreadMessage } from '../lib/thread-chat';
 import { notifyThreadReply } from './completion-notifications';
 import { useHomeCache } from './thread-navigation';
+import { ThreadPrompt } from './thread-prompt';
 
 type Shown = ThreadMessage & { status?: StreamingResponseStatus };
 
@@ -18,7 +19,7 @@ type Shown = ThreadMessage & { status?: StreamingResponseStatus };
  * Server history refreshes while idle, and a reply in progress stays visible.
  * `opening` is sent once after the server confirms there is no history yet.
  */
-export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestions, onChanged, model, models, notification, workingKey, aboveInput, composerAction, children }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; suggestions: string[]; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void; model?: string; models?: string[]; notification?: { title: string; href: string; id: string }; workingKey: string; aboveInput?: ReactNode; composerAction?: ReactNode; children?: ReactNode }) {
+export function ThreadChat({ endpoint, csrf, initial, title, opening, previewPrompt, suggestions, onChanged, model, models, notification, workingKey, aboveInput, composerAction, children }: { endpoint: string; csrf: string; initial: ThreadMessage[]; title: string; opening?: string; previewPrompt?: string; suggestions: string[]; onChanged: (change?: { exchange: ThreadMessage[]; previousCount: number }) => void; model?: string; models?: string[]; notification?: { title: string; href: string; id: string }; workingKey: string; aboveInput?: ReactNode; composerAction?: ReactNode; children?: ReactNode }) {
   const { setThreadWorking } = useHomeCache();
   const [messages, setMessages] = useState<Shown[]>(initial);
   const [selectedModel, setSelectedModel] = useState(model ?? '');
@@ -58,7 +59,7 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
 
   async function ask(question: string) {
     question = question.trim();
-    if (!question || busy || switchingModel) return;
+    if (!question || abort.current || switchingModel) return;
     const key = `${Date.now()}-${++sequence.current}`;
     const userId = `local-u${key}`, replyId = `local-a${key}`;
     setValue(''); setError(''); setBusy(true); setThreadWorking(workingKey, true);
@@ -79,6 +80,7 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
         text += decoder.decode(chunk, { stream: true });
         update({ content: text });
       }
+      text += decoder.decode();
       update({ content: text, status: 'done' });
       if (text && notification) notifyThreadReply(notification.title, notification.href, notification.id);
       onChanged(text ? { exchange: [{ id: userId, role: 'user', content: question }, { id: replyId, role: 'assistant', content: text }], previousCount: messages.length } : undefined);
@@ -103,9 +105,10 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
     <div className="thread-ask-scroll">
     {children}
     <h2 id={headingId} className="thread-ask-title">{title}</h2>
+    {previewPrompt && !initial.length && !messages.length && !attemptedOpening.current && <ThreadPrompt text={previewPrompt} status="Starting thread…"/>}
     {!!messages.length && <div className="thread-ask-log" role="log" aria-live="polite">
       {messages.map((message, index) => <div className="thread-message-group" key={message.id}>{handoffs.filter(handoff => handoff.at === index).map((handoff, i) => <p className="thread-handoff" role="status" key={i}>Context handoff: {modelLabel(handoff.from)} → {modelLabel(handoff.to)}{handoff.applied ? '' : ' · Applies to the next reply'}</p>)}{message.role === 'user'
-        ? <p key={message.id} className="thread-ask-question">{message.content}</p>
+        ? <ThreadPrompt text={message.content}/>
         : <StreamingResponse key={message.id} className="thread-ask-answer" text={message.content} status={message.status ?? 'done'}
             caretContent={selectedModel ? <SieModelBadge model={selectedModel}/> : undefined}
             onRetry={index === messages.length - 1 && !busy && lastQuestion ? () => void ask(lastQuestion) : undefined}/>}</div>)}
@@ -115,7 +118,7 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
     {error && <p className="notice" role="alert">{error}</p>}
     </div>
     {aboveInput}
-    <div className="home-prompt"><PromptBox value={value} onValueChange={setValue} onSubmit={prompt => void ask(prompt)} status={busy ? 'streaming' : 'idle'} onStop={() => abort.current?.abort()}
+    <div className="home-prompt"><PromptBox value={value} onValueChange={setValue} onSubmit={prompt => void ask(prompt)} disabled={switchingModel} status={busy ? 'streaming' : 'idle'} onStop={() => abort.current?.abort()}
       actions={<>{composerAction}{!!models?.length && <ModelPicker className="home-model-picker thread-model-picker" iconOnly={!!messages.length || !!opening} models={models.map(name => ({ id: name, name: modelLabel(name), icon: <ProviderLogo name={name}/> }))} value={selectedModel} onChange={next => void changeModel(next)} disabled={switchingModel}/>}</>}
       efforts={[{ id: 'ask', label: 'Ask' }]} hint={null} placeholder={messages.length ? 'Ask a follow-up…' : suggestions}
       inputProps={{ 'aria-label': title }}/></div>

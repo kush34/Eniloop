@@ -204,9 +204,16 @@ export function Sidebar({ activeTab: serverTab, user, attention = [], scope = ''
     </div>
   </aside>;
 }
-export function WorkspaceHeader({ activeTab, detail }: { activeTab: string; detail?: string }) {
+export function WorkspaceHeader({ activeTab, detail, thread }: { activeTab: string; detail?: string; thread?: { project: string; title: string } }) {
   const { mode, setMode } = useContext(SidebarContext);
-  return <><header>{mode !== 'full' && <button type="button" className="sidebar-toggle" onClick={() => setMode('full')} aria-label="Open sidebar" title="Open sidebar" aria-controls="main-sidebar"><Icon name="Toggle"/></button>}<WorkspaceLink href="/?tab=home" className="crumb-root">EniLoop</WorkspaceLink><span className="crumb">/</span>{detail ? <><ExecutionLink href="/?tab=executions" className="crumb-link">{activeTab}</ExecutionLink><span className="crumb">/</span><span className="crumb-current">{detail}</span></> : <span className="crumb-current">{activeTab}</span>}</header><Navigation activeTab={activeTab}/></>;
+  return <><header className={thread ? 'home-thread-header' : undefined}>
+    {mode !== 'full' && <button type="button" className="sidebar-toggle" onClick={() => setMode('full')} aria-label="Open sidebar" title="Open sidebar" aria-controls="main-sidebar"><Icon name="Toggle"/></button>}
+    {thread ? <nav className="home-thread-crumbs" aria-label="Breadcrumb">
+      <WorkspaceLink href="/?tab=home" className="crumb-root" title={thread.project}>{thread.project}</WorkspaceLink>
+      <span className="crumb" aria-hidden="true">/</span>
+      <h1 className="crumb-current" aria-current="page" title={thread.title}>{thread.title}</h1>
+    </nav> : <><WorkspaceLink href="/?tab=home" className="crumb-root">EniLoop</WorkspaceLink><span className="crumb">/</span>{detail ? <><ExecutionLink href="/?tab=executions" className="crumb-link">{activeTab}</ExecutionLink><span className="crumb">/</span><span className="crumb-current">{detail}</span></> : <span className="crumb-current">{activeTab}</span>}</>}
+  </header><Navigation activeTab={activeTab}/></>;
 }
 export function SidebarSettings({ csrfToken }: { csrfToken?: string }) {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);

@@ -27,7 +27,7 @@ export function CopyRunLogs({ logs, disabled, label = 'logs' }: { logs: string; 
     <Button type="button" className="run-icon-btn" onClick={copy} disabled={disabled} aria-label={`Copy ${label}`} title={copied ? 'Copied' : `Copy ${label}`}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{copied ? <path d="M5 12l5 5 9-10"/> : <><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></>}</svg>
     </Button>
-    {error && <span role="alert">Unable to copy logs. Check clipboard permissions and try again.</span>}
+    {error && <span role="alert">Unable to copy {label}. Check clipboard permissions and try again.</span>}
     {copied && <span className="sr-only" role="status">{label} copied to clipboard.</span>}
   </>;
 }

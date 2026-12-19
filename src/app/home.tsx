@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { SquarePen } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { isPullRequestUrl, threadState } from '../lib/threads';
@@ -22,7 +21,9 @@ import { homeHref, NewThreadLink, useHomeCache } from './thread-navigation';
 import { WorkflowProgress } from './workflow-progress';
 import { ThreadSteer } from './thread-steer';
 import { ThreadChat } from './thread-chat';
-import { ChildThreads, ThreadBreadcrumb } from './child-threads';
+import { CopyPrompt, ThreadPrompt } from './thread-prompt';
+import { ChildThreads, ParentThreadLink } from './child-threads';
+import { WorkspaceHeader } from './sidebar';
 import type { ThreadSummary } from '../lib/threads';
 import { ExecutionLink, useExecutionCache } from './execution-cache';
 import { AgentModePicker } from './agent-mode-picker';
@@ -36,14 +37,17 @@ const startErrors: Record<string, string> = {
   failed: 'Unable to queue the run. Check repository access and try again.',
 };
 const eventLabels: Record<string, string> = { progress: 'Progress', plan: 'Plan', step: 'Workflow step', classify: 'Classified PostHog error', 'github-issue': 'Created GitHub issue', handoff: 'Step inputs', check: 'Verification', replay: 'Replay verdict', rules: 'Approved rules applied', approval: 'Approval requested', approved: 'Approved', rejected: 'Rejected', agent: 'Agent', agent_diagnostic: 'Sandbox command failed', diff: 'Changes', pull_request: 'Pull request', error: 'Error', stopped: 'Stopped' };
-function NewThreadIcon() {
-  return <NewThreadLink className="thread-header-new" aria-label="New thread" title="New thread"><SquarePen size={18} aria-hidden="true"/></NewThreadLink>;
-}
-
 const activeStatuses = ['queued', 'inspecting', 'awaiting_approval'];
 
-function Layout({ panel, children }: { panel: ReactNode; children: ReactNode }) {
-  return <div className="home-layout">{panel}<div className="home-main">{children}</div></div>;
+function Layout({ panel, children, thread }: { panel: ReactNode; children: ReactNode; thread?: { project: string; title: string } }) {
+  return <>
+    {!thread && <WorkspaceHeader activeTab="Home"/>}
+    <div className={`home-layout${thread ? ' home-layout-thread' : ''}`}>
+      {thread && <WorkspaceHeader activeTab="Home" thread={thread}/>}
+      {panel}
+      <div className="home-main">{children}</div>
+    </div>
+  </>;
 }
 
 function Intro({ children, description }: { children: ReactNode; description?: string }) {
@@ -60,7 +64,7 @@ function Message({ event }: { event: HomeRun['events'][number] }) {
   if (event.kind === 'steer') {
     try {
       const steer = JSON.parse(event.message);
-      return <article className="message"><h2>Instruction for {steer.stage}</h2><p>{steer.text}</p></article>;
+      return <article className="message"><h2>Instruction for {steer.stage}</h2><p>{steer.text}</p><CopyPrompt text={steer.text}/></article>;
     } catch { return null; }
   }
   const long = event.kind === 'diff' || event.message.length > 600 || event.message.split('\n').length > 12;
@@ -76,7 +80,7 @@ function RunConversation({ run }: { run: HomeRun }) {
   const replies = run.events.filter(event => event.kind === 'agent');
   const activity = run.events.filter(event => event.kind !== 'agent' && event.kind !== 'step_id' && event.kind !== 'steer_ready');
   return <div className="conversation" aria-label="Run conversation">
-    <article className="thread-request"><h2>{run.issue_number === null ? 'Task request' : `Issue request · #${run.issue_number}`}</h2><strong>{run.title || 'Task'}</strong>{run.issue_body && <p>{run.issue_body}</p>}{run.prompt && <><h2>Your instructions</h2><p>{run.prompt}</p></>}</article>
+    <article className="thread-request"><h2>{run.issue_number === null ? 'Task request' : `Issue request · #${run.issue_number}`}</h2><strong>{run.title || 'Task'}</strong>{run.issue_body && <p>{run.issue_body}</p>}{run.prompt && <><h2>Your instructions</h2><p>{run.prompt}</p><CopyPrompt text={run.prompt}/></>}</article>
     {replies.map(event => <article className="thread-reply" key={event.id}><h2>Agent <span>· Attempt {event.attempt}</span></h2><div className="run-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml>{event.message}</Markdown></div></article>)}
     {!replies.length && <p className="muted">{['queued', 'inspecting'].includes(run.status) ? 'Waiting for the agent response.' : 'No agent response was recorded for this run.'}</p>}
     {!!activity.length && <details className="thread-activity"><summary>Execution activity</summary>{activity.map(event => <Message key={event.id} event={event}/>)}</details>}
@@ -105,14 +109,14 @@ function Thread({ run, csrf, queued, repository, messages, workingKey, onChanged
   const shownMode = chosenMode ?? control?.mode;
   return <div className="thread-chat" onKeyDown={event => { if (active && shownMode && !pendingControl && isAgentModeShortcut(event)) { event.preventDefault(); void updateControl({ mode: nextAgentMode(shownMode) }); } }}>
     <div className="thread-header">
-      <div><ThreadBreadcrumb id={run.id} threads={threads}/><h1>{run.title || 'Task'}</h1><p>Run #{run.id}{run.issue_number !== null && ` · Issue #${run.issue_number}`} · <span className={`thread-status tone-${state.tone}`}>{state.label}</span></p></div>
-      <div className="thread-actions"><ChildThreads parentId={run.id} threads={threads}/><ExecutionLink className="button secondary" href={`/?tab=executions&run=${run.id}`}>Inspect execution</ExecutionLink>{run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) && <Link href={`/feedback/${run.id}`}>Give feedback</Link>}<NewThreadIcon/></div>
+      <div><ParentThreadLink id={run.id} threads={threads}/><p>Run #{run.id}{run.issue_number !== null && ` · Issue #${run.issue_number}`} · <span className={`thread-status tone-${state.tone}`}>{state.label}</span></p></div>
+      <div className="thread-actions"><ChildThreads parentId={run.id} threads={threads}/><ExecutionLink className="button secondary" href={`/?tab=executions&run=${run.id}`}>Inspect execution</ExecutionLink>{run.workflow && run.issue_number !== null && ['completed', 'failed', 'stopped'].includes(run.status) && <Link href={`/feedback/${run.id}`}>Give feedback</Link>}</div>
     </div>
     <ThreadChat endpoint={`/api/runs/${run.id}/chat`} title="Ask about this run" suggestions={['Why did this run fail?', 'What changed in this run?', 'Summarize the agent’s progress']} csrf={csrf} initial={messages} workingKey={workingKey} onChanged={onChanged} composerAction={shownMode && <AgentModePicker mode={shownMode} disabled={!active || pendingControl} onChange={mode => void updateControl({ mode })}/>} notification={{ title: run.title || 'Task', href: `/?tab=home&run=${run.id}`, id: `run-${run.id}` }} aboveInput={<>{controlError && <p className="notice" role="alert">{controlError}</p>}{run.status === 'awaiting_approval' && control?.callId && control.command && !control.decision && <ApprovalPrompt key={control.callId} question={`${control.command}${shownMode === 'plan' ? '\n\nPlan mode skips this command, even if you continue.' : ''}`} disabled={pendingControl} onDecision={answer => updateControl({ callId: control.callId!, decision: answer === 'yes' ? 'approve' : 'reject' })}/>}</>}>
     {queued && run.status === 'queued' && <p className="success" role="status">Run #{run.id} queued. This thread updates as the worker reports progress.</p>}
     {state.group === 'working' && csrf && <StopRun key={run.id} id={run.id} csrf={csrf} onChanged={refresh}/>}
     {run.retry_finished_at && csrf && <RetryRun key={run.retry_finished_at} id={run.id} finishedAt={run.retry_finished_at} csrf={csrf} onChanged={refresh}/>}
-    {run.workflow ? <><WorkflowProgress workflow={run.workflow} events={run.events} status={run.status}/><div className="conversation" aria-label="Worker activity">{run.events.length ? run.events.filter(event => event.kind !== 'step_id' && event.kind !== 'steer_ready').map(event => <Message key={event.id} event={event}/>) : <p className="muted">Waiting for worker activity.</p>}</div></> : <RunConversation run={run}/>}
+    {run.workflow ? <>{run.prompt && <ThreadPrompt text={run.prompt}/>}<WorkflowProgress workflow={run.workflow} events={run.events} status={run.status}/><div className="conversation" aria-label="Worker activity">{run.events.length ? run.events.filter(event => event.kind !== 'step_id' && event.kind !== 'steer_ready').map(event => <Message key={event.id} event={event}/>) : <p className="muted">Waiting for worker activity.</p>}</div></> : <RunConversation run={run}/>}
     {run.workflow && csrf && activeStatuses.includes(run.status) && <ThreadSteer key={run.id} runId={run.id} workflow={run.workflow} csrf={csrf} repository={repository} issue={run.issue_number} model={run.model ?? defaultModel} status={run.status} onChanged={refresh}/>}
     </ThreadChat>
   </div>;
@@ -141,8 +145,21 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
   const { workspace, status } = cache;
   const list = cache.list?.data;
   const allThreads = mergeThreads(list?.threads ?? [], machineThreads);
-  const remoteView = remoteThread && csrfToken ? <RemoteThread key={`${remoteMachineId}:${remoteSessionId}`} machine={machines.find(machine => machine.id === remoteMachineId)} sessionId={remoteSessionId!} csrf={csrfToken} loaded={machinesLoaded} threads={allThreads}/> : null;
+  const [createdThread, setCreatedThread] = useState<{ key: string; prompt: string }>();
+  const rememberPrompt = (key: string, prompt: string) => setCreatedThread({ key, prompt });
+  const previewPrompt = createdThread && createdThread.key === (remoteActiveId ?? key) ? createdThread.prompt : undefined;
+  const remoteMachine = machines.find(machine => machine.id === remoteMachineId);
+  const remoteSession = remoteMachine?.snapshot.sessions?.find(session => session.id === remoteSessionId);
+  const remoteView = remoteThread && csrfToken ? <RemoteThread key={`${remoteMachineId}:${remoteSessionId}`} machine={remoteMachine} sessionId={remoteSessionId!} csrf={csrfToken} loaded={machinesLoaded} threads={allThreads} previewPrompt={previewPrompt}/> : null;
   const detail = key ? cache.details.get(key)?.data : undefined;
+  const summary = list?.threads.find(thread => thread.id === key);
+  const threadTitle = detail?.kind === 'chat' ? detail.chat.title : detail?.kind === 'run' ? detail.run.title : summary?.title;
+  const breadcrumb = remoteView
+    ? { project: remoteMachine?.name ?? 'Remote', title: remoteSession?.title || previewPrompt || 'Thread' }
+    : {
+      project: workspace?.repository.name.split('/').pop() || 'EniLoop',
+      title: key ? threadTitle || previewPrompt || (chatId ? 'Chat' : 'Thread') : 'New thread',
+    };
   const foreground = useRef(false);
   const composerBusy = useRef(false);
   const setComposerBusy = useCallback((busy: boolean) => { composerBusy.current = busy; }, []);
@@ -216,10 +233,10 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
   const failed = result.key === key && result.error;
   const retry = <button className="secondary" type="button" onClick={refresh}>Retry</button>;
   if (!workspace) {
-    if (remoteView) return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "Web threads are unavailable."}/>}>{remoteView}</Layout>;
+    if (remoteView) return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "Web threads are unavailable."}/>} thread={breadcrumb}>{remoteView}</Layout>;
     if (failed) return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "Threads are unavailable."}/>}><Intro><p className="notice" role="alert">Unable to load your workspace. Check the server setup and your GitHub access, then try again.</p>{retry}</Intro></Layout>;
     if (status === 'signed-out') return <Layout panel={<ThreadPanel threads={[]} message="Sign in to see your threads."/>}><Intro><p>Sign in to start a thread using a repository available to the GitHub App.</p><p><a className="button" href="/api/auth/login">Sign in with GitHub ↗</a></p></Intro></Layout>;
-    if (status === 'disconnected') return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "No accessible repositories found."}/>}>{remoteView ?? <Intro description="Choose where to run your thread.">{csrfToken && <RemoteNewThread machines={machines} csrf={csrfToken}/>}<p>No accessible repositories found. Check GitHub App access in <Link href="/?tab=connectors">Connectors</Link> to start an E2B thread.</p></Intro>}</Layout>;
+    if (status === 'disconnected') return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "No accessible repositories found."}/>} thread={breadcrumb}><Intro description="Choose where to run your thread.">{csrfToken && <RemoteNewThread machines={machines} csrf={csrfToken} onThreadCreated={rememberPrompt}/>}<p>No accessible repositories found. Check GitHub App access in <Link href="/?tab=connectors">Connectors</Link> to start an E2B thread.</p></Intro></Layout>;
     return <HomeSkeleton/>;
   }
 
@@ -238,7 +255,7 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
     <Composer models={projectData.models ?? []} defaultModel={workspace.defaultModel} csrf={workspace.csrf} repository={workspace.repository}
       repositories={workspace.repositories} issues={(options?.issues ?? []).map(item => ({ ...item, runs: counts[item.number] ?? 0 }))}
       files={options?.files} defaultIssue={issue} machines={machines} projectLoading={!options && !projectData.failed}
-      modelsLoading={!projectData.models && !projectData.modelFailed} onBusyChange={setComposerBusy}/>
+      modelsLoading={!projectData.models && !projectData.modelFailed} onBusyChange={setComposerBusy} onThreadCreated={rememberPrompt}/>
     {(projectData.failed || options?.issueError || options?.fileError || projectData.modelFailed) &&
       <p className="notice" role="status">Some composer options couldn’t be loaded. {retry}</p>}
   </>;
@@ -248,9 +265,8 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
     if (detail?.kind === 'chat') {
       const { chat: current, messages } = detail;
       return <div className="thread-chat" key={key}>
-        <div className="thread-header"><div><h1>{current.title}</h1><p>Chat</p></div><div className="thread-actions"><NewThreadIcon/></div></div>
         <ThreadChat endpoint={`/api/chats/${current.id}/messages`} title="Chat" suggestions={['Ask a follow-up…']} csrf={workspace.csrf} initial={messages} workingKey={`${workspace.scope}:${key}`}
-          opening={result.key === key && !result.error ? current.prompt : undefined} onChanged={refreshMessages} model={current.model} models={projectData.models} notification={{ title: current.title, href: `/?tab=home&chat=${current.id}`, id: `chat-${current.id}` }}/>
+          opening={result.key === key && !result.error ? current.prompt : undefined} previewPrompt={!failed ? previewPrompt : undefined} onChanged={refreshMessages} model={current.model} models={projectData.models} notification={{ title: current.title, href: `/?tab=home&chat=${current.id}`, id: `chat-${current.id}` }}/>
       </div>;
     }
     if (detail?.kind === 'run') {
@@ -261,10 +277,8 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
     if (key) {
       if (failed) return <div className="thread-chat"><p className="notice" role="alert">Unable to load this thread.</p>{retry}</div>;
       if (detail === null) return <div className="thread-chat"><h1>{chatId ? 'Chat' : 'Thread'} not found</h1><p>This thread is not part of your connected repository.</p><NewThreadLink>New thread</NewThreadLink></div>;
-      const summary = list?.threads.find(thread => thread.id === key);
       return <div className="thread-chat">
-        {summary && <div className="thread-header"><div><h1>{summary.title}</h1><p>{summary.chat ? 'Chat' : `Run #${key}`} · <span className={`thread-status tone-${summary.tone}`}>{summary.label}</span></p></div><NewThreadIcon/></div>}
-        <LoadingIndicator label="Loading thread"/>
+        {previewPrompt ? <ThreadPrompt text={previewPrompt} status="Loading thread…"/> : <LoadingIndicator label="Loading thread"/>}
       </div>;
     }
     const error = params.get('error');
@@ -273,5 +287,5 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
       {composer(params.get('issue') ?? undefined)}
     </div>;
   };
-  return <Layout panel={panel}>{renderContent()}</Layout>;
+  return <Layout panel={panel} thread={breadcrumb}>{renderContent()}</Layout>;
 }

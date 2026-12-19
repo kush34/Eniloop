@@ -306,6 +306,15 @@ header .crumb-current { color: var(--text); }
 .connector-soon-text { color: var(--muted); font-size: var(--text-sm); }
 
 /* Home: thread list */
+.home-thread-header { min-width: 0; min-height: 44px; height: auto; padding: 6px 16px; border-bottom: 0; background: var(--bg); }
+.home-thread-header .sidebar-toggle { flex: none; }
+.home-thread-crumbs { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.home-thread-crumbs :is(.crumb-root, .crumb-current) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-thread-crumbs .crumb-root { flex: 0 0 auto; max-width: 33%; }
+.home-thread-crumbs .crumb-current { margin: 0; font-size: var(--text-base); font-weight: 600; }
+@media (max-width: 800px) {
+  .home-thread-header { position: sticky; top: 0; z-index: 10; }
+}
 .home-sidebar { background: var(--bg); border-right: 1px solid var(--border); }
 .thread-search { height: 36px; background: none; border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--muted); }
 .thread-search:focus-within { border-color: var(--border-focus); }
@@ -414,10 +423,6 @@ button.composer-select-trigger:hover { background: var(--surface-2); }
 .thread-indicator { flex: none; }
 .thread-indicator-working { color: var(--info); animation: run-spin 1s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .thread-indicator-working { animation: none; } }
-.thread-header h1 { font-size: var(--text-xl); }
-.thread-header .thread-header-new { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--text-body); }
-.thread-header .thread-header-new:hover { background: var(--surface-2); color: var(--text); }
-.thread-header .thread-header-new:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
 .thread-model { display: inline-flex; align-items: center; gap: 5px; vertical-align: middle; }
 .thread-request, .thread-reply { border-radius: var(--radius-md); }
 
@@ -552,6 +557,11 @@ aside#main-sidebar {
 .thread-ask .thread-steer { position: static; }
 .thread-ask-log { display: flex; flex-direction: column; gap: var(--space-4); }
 .thread-ask-question { align-self: flex-end; max-width: 85%; margin: 0; padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.thread-prompt { display: grid; align-self: flex-end; justify-items: end; width: fit-content; max-width: 85%; min-width: 0; margin-inline-start: auto; }
+.thread-prompt .thread-ask-question { max-width: 100%; }
+.thread-prompt-footer, .thread-prompt-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-1); color: var(--muted); font-size: var(--text-xs); }
+.thread-prompt-actions .ui-btn.run-icon-btn { width: 28px; height: 28px; border-color: transparent; background: transparent; color: var(--muted); }
+.thread-prompt-actions .ui-btn.run-icon-btn:hover { background: var(--surface-2); color: var(--text); }
 .thread-ask-answer { color: var(--text-body); }
 .thread-ask-answer :is(p, ul, ol, pre, blockquote, h3, h4, h5) { margin: 0; }
 /* The global button look would turn the reply's icon buttons into primary buttons. */
@@ -580,6 +590,7 @@ button[data-slot="streaming-response-button"]:hover { background: var(--surface-
   .content > header { padding-inline: 16px; min-width: 0; }
   .content > header .crumb-current { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mobile-nav { position: fixed; z-index: 20; right: 0; bottom: 0; left: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); overflow: visible; border-top: 1px solid var(--border); border-bottom: 0; background: var(--bg); }
+  .app-toaster { --app-toast-bottom: calc(77px + env(safe-area-inset-bottom, 0px)); }
   .mobile-nav a, .mobile-nav .mobile-menu-button { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; min-height: 52px; height: auto; padding: 5px 1px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); font-size: 10px; line-height: 1.2; white-space: nowrap; }
   .mobile-nav a[aria-current], .mobile-nav .mobile-menu-button[data-active] { background: var(--surface-3); color: var(--text); }
   .mobile-nav .nav-icon { width: 18px; height: 18px; }
@@ -597,7 +608,6 @@ button[data-slot="streaming-response-button"]:hover { background: var(--surface-
   .home-compose h1 { font-size: 24px; }
   .thread-header, .thread-actions { flex-wrap: wrap; }
   .thread-actions { gap: 8px 14px; }
-  .thread-header .thread-header-new { width: 44px; height: 44px; }
   .thread-actions a { min-height: 44px; display: inline-flex; align-items: center; }
   .thread-new, .thread-search input { height: 44px; }
   .thread-new { width: 44px; }

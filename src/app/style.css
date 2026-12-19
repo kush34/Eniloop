@@ -721,6 +721,10 @@ aside nav a,
 main:has(> .home-content) { min-height: 100dvh; }
 .home-content { display: flex; flex-direction: column; height: 100dvh; min-width: 0; }
 .home-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; }
+.home-layout-thread { grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "sidebar header" "sidebar conversation"; }
+.home-layout-thread > .home-sidebar { grid-area: sidebar; }
+.home-layout-thread > .home-main { grid-area: conversation; }
+.home-layout-thread > .home-thread-header { grid-area: header; }
 .home-sidebar { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 14px 8px 8px; background: var(--secondary); border-right: 1px solid var(--border); }
 .home-main { min-width: 0; overflow: auto; padding: 32px 36px; }
 
@@ -773,10 +777,9 @@ button:disabled { opacity: .65; cursor: progress; }
 
 .thread-chat { display: flex; flex-direction: column; max-width: 900px; margin: 0 auto; }
 .thread-chat > h1 { margin-top: 0; }
-.thread-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding-bottom: 20px; border-bottom: 1px solid var(--border); }
+.thread-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
 .thread-header > div:first-child { min-width: 0; }
-.thread-header h1 { margin: 0; overflow-wrap: anywhere; font-size: 19px; }
-.thread-header p { margin: 8px 0 0; font-size: 12px; }
+.thread-header p { margin: 0; font-size: 12px; }
 .thread-actions { display: flex; flex: none; align-items: center; gap: 14px; font-size: 13px; }
 .thread-actions .button { margin: 0; padding: 8px 12px; }
 .thread-workflow { margin-top: 24px; padding: 18px 0 4px; border-top: 1px solid var(--border); }
@@ -831,7 +834,7 @@ button:disabled { opacity: .65; cursor: progress; }
     .thread-new { width: 40px; }
     .home-main { overflow: visible; padding: 24px; }
     .home-compose { min-height: 420px; padding-bottom: 24px; }
-    .thread-header { flex-direction: column; }
+    .thread-header { flex-direction: column; align-items: flex-start; }
 }
 
 @media (max-width: 700px) {
@@ -858,79 +861,74 @@ button:disabled { opacity: .65; cursor: progress; }
     font: inherit;
 }
 html.sidebar-pending body { visibility: hidden; }
-.rare-toast {
-    position: relative;
+.app-toaster { --app-toast-bottom: 24px; }
+
+.app-toast {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
     width: 100%;
-    filter: drop-shadow(0 2px 5px var(--overlay));
+    padding: 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-float);
+    font: 500 var(--text-base)/1.45 var(--font-sans);
 }
 
-.rare-toast-card {
-    position: relative;
+.app-toast-content {
     display: flex;
-    align-items: center;
-    background: var(--secondary);
-    color: var(--foreground-strong);
-}
-
-.rare-toast-outline {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    stroke: var(--border-strong);
-}
-
-.rare-toast-content {
-    display: flex;
-    align-items: center;
-    gap: 12px;
+    flex: 1;
+    align-items: flex-start;
+    gap: var(--space-2);
     min-width: 0;
-    overflow-wrap: anywhere;
-    font-size: 14px;
-    font-weight: 600;
 }
 
-[data-sonner-toast][data-expanded="false"][data-front="false"] .rare-toast-content {
+[data-sonner-toast][data-expanded="false"][data-front="false"]:not(:focus-within) .app-toast > * {
     opacity: 0;
 }
 
-.rare-toast-icon {
+.app-toast-icon {
     display: grid;
     place-items: center;
     flex: none;
-    background: var(--success);
-    color: var(--background);
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-sm);
+    background: var(--success-soft);
+    color: var(--success-text);
 }
 
-.rare-toast-close {
-    position: absolute;
-    top: -4px;
-    left: -4px;
+.app-toast .app-toast-message {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+    padding-block: 3px;
+    color: var(--text);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.app-toast-message > svg { flex: none; align-self: center; color: var(--muted); }
+.app-toast a.app-toast-message:hover > span { text-decoration: underline; }
+
+.app-toast button.app-toast-close {
     display: grid;
     place-items: center;
+    flex: none;
     width: 24px;
     height: 24px;
     padding: 0;
-    border: 1px solid var(--border-strong);
-    border-radius: 50%;
-    background: var(--secondary);
-    color: var(--secondary-foreground);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
 }
 
-@media (hover: hover) {
-    .rare-toast-close {
-        opacity: 0;
-    }
-
-    .rare-toast:hover .rare-toast-close,
-    .rare-toast-close:focus-visible {
-        opacity: 1;
-    }
-}
-
-.rare-toast-close:hover {
-    background: var(--secondary-hover);
-    color: var(--foreground-strong);
-}
+.app-toast button.app-toast-close:hover { background: var(--surface-2); color: var(--text); }
+.app-toast :is(a, button):focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
 
 .home-prompt { margin-top: 26px; }
 .home-prompt > label { display: block; margin-bottom: 10px; }
@@ -1332,5 +1330,4 @@ a.workflow-template-card:hover .template-arrow { color: var(--text); transform: 
 .child-threads-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 10; width: min(340px, 80vw); max-height: 50vh; overflow: auto; padding: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--secondary); box-shadow: 0 12px 36px #0004; }
 .child-thread-link { display: flex; flex-direction: column; margin: 0; border: 0; }
 .thread-breadcrumb { display: flex; gap: 6px; min-width: 0; margin-bottom: 8px; color: var(--muted); font-size: 12px; }
-.thread-breadcrumb a, .thread-breadcrumb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.thread-breadcrumb a { color: inherit; }
+.thread-breadcrumb a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; }

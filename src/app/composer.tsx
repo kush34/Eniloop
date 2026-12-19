@@ -15,14 +15,16 @@ import { usePullRequestPreference } from './pull-request-preference';
 import { parseAgentRequest } from '../lib/agent-request';
 import { modelLabel } from '../lib/model-options';
 import { startRemoteThread } from '../lib/remote-thread-start';
+import { remoteThreadId } from '../lib/remote-threads';
 import { MachinePicker } from './machine-picker';
 import { AgentModePicker } from './agent-mode-picker';
 import { isAgentModeShortcut, nextAgentMode, type AgentMode } from '../lib/agent-mode';
 import type { RemoteMachine } from './remote-machines';
+import { ThreadPrompt } from './thread-prompt';
 
-type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string; machines?: RemoteMachine[]; projectLoading: boolean; modelsLoading: boolean; onBusyChange: (busy: boolean) => void };
+type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string; machines?: RemoteMachine[]; projectLoading: boolean; modelsLoading: boolean; onBusyChange: (busy: boolean) => void; onThreadCreated: (key: string, prompt: string) => void };
 
-export function Composer({ models, defaultModel, csrf, repository, repositories, issues, files = [], defaultIssue = '', machines = [], projectLoading, modelsLoading, onBusyChange }: Props) {
+export function Composer({ models, defaultModel, csrf, repository, repositories, issues, files = [], defaultIssue = '', machines = [], projectLoading, modelsLoading, onBusyChange, onThreadCreated }: Props) {
   const router = useRouter();
   const { refresh, selectProject } = useHomeCache();
   const { refresh: refreshExecutions, reset: resetExecutions } = useExecutionCache();
@@ -30,7 +32,8 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
   const [preferredModel, setModel] = useState('');
   const model = models.includes(preferredModel) ? preferredModel : models.includes(defaultModel) ? defaultModel : models[0] ?? '';
   const [remoteModel, setRemoteModel] = useState('');
-  const [pending, setPending] = useState(false);
+  const [pendingPrompt, setPendingPrompt] = useState('');
+  const pending = !!pendingPrompt;
   const [mode, setMode] = useState('agent');
   const [agentMode, setAgentMode] = useState<AgentMode>('auto');
   const [destination, setDestination] = useState('e2b');
@@ -62,17 +65,27 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     finally { setSwitching(null); }
   }
   const [value, setValue] = useState(defaultIssue ? `#${defaultIssue}` : '');
+  function openThread(search: string, href: string, key: string, prompt: string) {
+    if (window.location.search !== search) {
+      setPendingPrompt('');
+      return;
+    }
+    onThreadCreated(key, prompt);
+    navigateWorkspace(href);
+  }
   async function submit(prompt: string) {
     if (pending || switching) return;
     if (remote) {
       if (!machine?.online || !prompt.trim() || prompt.trim().startsWith('/') || prompt.length > 16000) return;
       const search = window.location.search;
-      setPending(true); setError('');
+      setPendingPrompt(prompt); setError('');
       try {
         const session = await startRemoteThread(csrf, machine.id, prompt, machine.snapshot.models?.some(item => item.id === remoteModel) ? remoteModel : machine.snapshot.models?.[0]?.id);
-        if (window.location.search === search) navigateWorkspace(`/?tab=home&machine=${encodeURIComponent(machine.id)}&session=${session}`);
-      } catch (failure) { setError(failure instanceof Error ? failure.message : 'Unable to start thread.'); }
-      finally { setPending(false); }
+        openThread(search, `/?tab=home&machine=${encodeURIComponent(machine.id)}&session=${session}`, remoteThreadId(machine.id, session), prompt);
+      } catch (failure) {
+        setPendingPrompt('');
+        setError(failure instanceof Error ? failure.message : 'Unable to start thread.');
+      }
       return;
     }
     if (mode === 'chat') { if (prompt.trim()) await startChat(prompt.trim()); return; }
@@ -83,7 +96,6 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
       setValue(prompt); setError(`#${number} is not an open issue in ${repository.name}. Choose one below, or remove the issue reference to start a task.`); return;
     }
     const search = window.location.search;
-    setPending(true); setError('');
     const data = new FormData();
     if (request.current?.prompt !== prompt || request.current.model !== model || request.current.publish !== publishTask || request.current.agentMode !== agentMode) {
       const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -97,30 +109,37 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     data.set('response', 'json');
     data.set('model', model); data.set('agent_mode', agentMode);
     if (instructions) data.set('prompt', instructions);
+    setPendingPrompt(prompt); setError('');
     try {
       const response = await fetch('/api/runs', { method: 'POST', body: data });
       if (!response.ok) throw new Error(await response.text());
       const { id } = await response.json();
       if (typeof id !== 'string' || !/^\d+$/.test(id)) throw new Error('Invalid run response.');
       request.current = null;
-      if (window.location.search === search) navigateWorkspace(`/?tab=home&run=${encodeURIComponent(id)}&queued=${encodeURIComponent(id)}`);
+      openThread(search, `/?tab=home&run=${encodeURIComponent(id)}&queued=${encodeURIComponent(id)}`, id, prompt);
       refresh();
       refreshExecutions();
-    } catch (failure) { setError(failure instanceof Error && failure.message ? failure.message : 'Unable to start the loop. Please try again.'); }
-    finally { setPending(false); }
+    } catch (failure) {
+      setPendingPrompt('');
+      setError(failure instanceof Error && failure.message ? failure.message : 'Unable to start the loop. Please try again.');
+    }
   }
   async function startChat(prompt: string) {
     const search = window.location.search;
-    setPending(true); setError('');
+    setPendingPrompt(prompt); setError('');
     try {
       const response = await fetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf, repository: repository.id, model, prompt }) });
       if (!response.ok) throw new Error(response.status >= 500 ? 'Unable to start the chat. Please try again.' : await response.text());
       const { id } = await response.json();
-      if (window.location.search === search) navigateWorkspace(`/?tab=home&chat=${encodeURIComponent(id)}`);
+      if (typeof id !== 'string' || !/^\d+$/.test(id)) throw new Error('Invalid chat response.');
+      openThread(search, `/?tab=home&chat=${encodeURIComponent(id)}`, `chat-${id}`, prompt);
       refresh();
-    } catch (failure) { setValue(prompt); setError(failure instanceof Error && failure.message ? failure.message : 'Unable to start the chat. Please try again.'); }
-    finally { setPending(false); }
+    } catch (failure) {
+      setPendingPrompt('');
+      setError(failure instanceof Error && failure.message ? failure.message : 'Unable to start the chat. Please try again.');
+    }
   }
+  if (pendingPrompt) return <div className="thread-ask-log"><ThreadPrompt text={pendingPrompt} status="Starting thread…"/></div>;
   const chatting = mode === 'chat';
   const parsed = parseAgentRequest(value);
   const waitingForIssue = !remote && !chatting && !!parsed.number && projectLoading;
@@ -151,8 +170,8 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     </div>
     {!models.length && !remote && !modelsLoading && <p className="notice" role="alert">No tool-capable models available. Check the SIE connection.</p>}
     {error && <p className="notice" role="alert">{error}</p>}
-    {(pending || switching || (!remote && projectLoading)) && <p className="composer-hint" role="status">
-      {switching ? 'Switching project…' : pending ? 'Starting thread…' : 'Loading issues and files…'}
+    {(switching || (!remote && projectLoading)) && <p className="composer-hint" role="status">
+      {switching ? 'Switching project…' : 'Loading issues and files…'}
     </p>}
     </div>
   </>;
