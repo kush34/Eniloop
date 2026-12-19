@@ -1,0 +1,12 @@
+.project-chooser { position: fixed; inset: 12vh 0 auto; width: min(520px, calc(100vw - 32px)); max-height: 75vh; padding: 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-1, #19191c); color: var(--text); box-shadow: 0 20px 70px #0008; }
+.project-chooser::backdrop { background: #0009; }
+.project-chooser-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-weight: 600; }
+.project-chooser-head button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.project-chooser input { width: 100%; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; color: var(--text); background: transparent; }
+.project-chooser-list { display: flex; flex-direction: column; gap: 2px; max-height: 50vh; margin-top: 12px; overflow: auto; }
+.project-chooser-list button { display: flex; align-items: center; justify-content: flex-start; flex: none; width: 100%; height: auto; min-height: 44px; gap: 12px; padding: 10px; border: 0; border-radius: 7px; color: var(--text); background: transparent; text-align: left; cursor: pointer; }
+.project-chooser-list button[aria-selected="true"], .project-chooser-list button:hover { background: var(--surface-2); }
+.project-chooser-list button svg { flex: none; color: var(--muted); }
+.project-chooser-list button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-chooser-list button small { margin-left: auto; color: var(--muted); }
+.project-chooser > p { color: var(--muted); font-size: 12px; }

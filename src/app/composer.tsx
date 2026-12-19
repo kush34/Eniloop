@@ -63,6 +63,8 @@ export function Composer({ models: agentModels, chatModels, defaultModel, csrf, 
     });
   }
   const [value, setValue] = useState(defaultIssue ? `#${defaultIssue}` : '');
+  // A retry key belongs to one project, whichever picker changed it.
+  useEffect(() => { request.current = null; }, [repository?.id]);
   function openThread(search: string, href: string, key: string, prompt: string, chatModel?: string) {
     setPendingPrompt('');
     setValue('');
@@ -139,6 +141,19 @@ export function Composer({ models: agentModels, chatModels, defaultModel, csrf, 
       setError(failure instanceof Error && failure.message ? failure.message : 'Unable to start the chat. Please try again.');
     }
   }
+  useEffect(() => {
+    const composer = document.querySelector('.home-prompt');
+    const onShortcut = (event: Event) => {
+      if (pending || remote) return;
+      const action = (event as CustomEvent).detail;
+      if (action === 'model') {
+        const trigger = composer?.querySelector<HTMLButtonElement>('.home-model-picker button');
+        if (trigger && !trigger.disabled && trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
+      }
+    };
+    composer?.addEventListener('eniloop-shortcut', onShortcut);
+    return () => composer?.removeEventListener('eniloop-shortcut', onShortcut);
+  });
   const parsed = parseAgentRequest(value);
   const waitingForIssue = !remote && !chatting && !!parsed.number && projectLoading;
   const blocked = waitingForIssue || pending || !value.trim() || (remote ? !machine?.online || value.trim().startsWith('/') || value.length > 16000 : !model || (!chatting && !parsed.number && !parsed.instructions));
