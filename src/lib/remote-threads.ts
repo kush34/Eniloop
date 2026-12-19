@@ -4,6 +4,13 @@ type Machine = { id: string; name: string; device_id?: string | null; online: bo
 
 export function remoteThreadId(machineId: string, sessionId: string) { return `remote:${machineId}:${sessionId}`; }
 
+// A restarted CLI registers under a new connection id, so an open thread follows its computer to wherever the session is now.
+export function currentConnection<T extends Machine>(machines: T[], machineId: string, sessionId: string): T | undefined {
+  const linked = machines.find(machine => machine.id === machineId);
+  if (!linked?.device_id || linked.online) return linked;
+  return machines.find(machine => machine.online && machine.device_id === linked.device_id && machine.snapshot.sessions?.some(session => session.id === sessionId)) ?? linked;
+}
+
 export function remoteThreads(machines: Machine[], now = Date.now()): ThreadSummary[] {
   return machines.filter(machine => machine.online).flatMap(machine => (machine.snapshot.sessions ?? []).map(session => {
     const seenAt = machine.seen_at ? Date.parse(machine.seen_at) : now;

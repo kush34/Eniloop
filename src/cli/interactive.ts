@@ -74,6 +74,8 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
     return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
   };
   let remoteModelChoices: ModelChoice[] = [];
+  // Sent back in the snapshot so the web can say why a command did nothing.
+  let rejected: { id: string; session?: string; reason: string }[] = [];
   const persist = () => store.save(sessions.map(({ id, title, history, updatedAt, mode, modelId, parentId, receivedMessageIds, messageTimings, context }) => ({ id, title, history, updatedAt, mode, modelId, parentId, receivedMessageIds, messageTimings, context, pendingMessages: threadMessages.pending(id) })));
 
   let selector: BoxRenderable | undefined;
@@ -266,7 +268,15 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       if (connectingRemote) return;
       connectingRemote = true;
       void client.listModels().then(items => { remoteModelChoices = topModels(items); }).catch(() => {});
-      void startRemote(() => ({ ...remoteSnapshot(sessions.map(session => ({ ...session, modelId: session.modelId ?? model }))), project: process.cwd(), workflows: settings.workflowsEnabled === true, platform: process.platform, models: remoteModelChoices, version: cliVersion, update: newVersion, updateError }), async (command, commandId) => {
+      void startRemote(() => ({ ...remoteSnapshot(sessions.map(session => ({ ...session, modelId: session.modelId ?? model }))), project: process.cwd(), workflows: settings.workflowsEnabled === true, platform: process.platform, models: remoteModelChoices, version: cliVersion, update: newVersion, updateError, rejected }), async (command, commandId) => {
+        const reject = (reason: string) => { rejected = [...rejected.slice(-19), { id: commandId, session: command.session, reason }]; };
+        // Listing models is a network request, so only do it for a model we have not already offered.
+        const hasModel = async (id: string) => {
+          if (!remoteModelChoices.some(choice => choice.id === id)) remoteModelChoices = await client.listModels().then(topModels, () => remoteModelChoices);
+          return remoteModelChoices.some(choice => choice.id === id);
+        };
+        const modelMissing = 'That model isn’t available on this computer right now. Pick another and try again.';
+        if (updating && (command.type === 'new' || command.type === 'input')) { reject('Eniloop is checking for an update on this computer. Try again in a moment.'); return; }
         if (command.type === 'update') { switchSession(current); void update(); return; }
         if (command.type === 'delegate') {
           const state = command.session ? remoteParents.get(command.session) : undefined;
@@ -277,19 +287,15 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
         }
         if (command.type === 'new') {
           if (command.session && sessions.some(item => item.id === command.session)) return;
-          if (command.project && command.project !== process.cwd()) { say('Remote thread was not started: this CLI is connected to a different project.'); return; }
-          if (command.model) {
-            const choices = topModels(await client.listModels()); remoteModelChoices = choices;
-            if (!choices.some(choice => choice.id === command.model)) { say('Remote thread was not started: the selected model is unavailable.'); return; }
-          }
+          if (command.project && command.project !== process.cwd()) { reject('This computer is connected to a different project. Switch projects there and try again.'); say('Remote thread was not started: this CLI is connected to a different project.'); return; }
+          if (command.model && !await hasModel(command.model)) { reject(modelMissing); say('Remote thread was not started: the selected model is unavailable.'); return; }
           const session = createSession(command.session); session.modelId = command.model; switchSession(session); persist(); if (command.text) submitMessage(command.text, true); return;
         }
         const session = sessions.find(item => item.id === command.session);
-        if (!session) return;
-        if (!canApplyRemoteCommand(command, session)) { transcripts.append(session, { kind: 'notice', text: 'Remote command was not applied because the session changed.' }); return; }
+        if (!session) { reject('That thread isn’t open on this computer any more.'); return; }
+        if (!canApplyRemoteCommand(command, session)) { reject('This thread moved on before that arrived. Have a look, then try again.'); transcripts.append(session, { kind: 'notice', text: 'Remote command was not applied because the session changed.' }); return; }
         if (command.type === 'model' && command.model) {
-          const choices = topModels(await client.listModels()); remoteModelChoices = choices;
-          if (!choices.some(choice => choice.id === command.model)) { transcripts.append(session, { kind: 'notice', text: 'Model change failed: model unavailable.' }); return; }
+          if (!await hasModel(command.model)) { reject(modelMissing); transcripts.append(session, { kind: 'notice', text: 'Model change failed: model unavailable.' }); return; }
           if ((session.busy || session.history.length) && !session.handoffFrom) session.handoffFrom = session.modelId ?? model;
           session.modelId = command.model; persist(); transcripts.append(session, { kind: 'notice', text: `Model: ${command.model}${session.busy ? ' (handoff at the next model request)' : ''}` });
           if (session === current) updateStatus(); return;

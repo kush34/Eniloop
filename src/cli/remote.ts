@@ -91,21 +91,34 @@ export async function startRemote(snapshot: () => unknown, handle: (command: Rem
   });
   let lastExec = 0, polling = false;
   let closed = false, failed = false, failures = 0, ack: string | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+  let handling = false;
+  // Handlers can wait on the network, so they run beside polling and the machine stays online meanwhile.
+  // Unacknowledged commands come back with every poll, and are ignored while a batch is still running.
+  const run = async (commands: { id: string; payload: RemoteCommand }[]) => {
+    if (handling) return;
+    handling = true;
+    try {
+      for (const item of commands) {
+        if (closed) break;
+        if (ack && BigInt(item.id) <= BigInt(ack)) continue;
+        await handle(item.payload, item.id); ack = item.id;
+      }
+    } catch { /* Left unacknowledged, so the next poll delivers it again. */ }
+    handling = false;
+  };
   const poll = async () => {
     if (closed || polling) return;
     polling = true;
     try {
-      const data = await request({ action: 'poll', id, secret, snapshot: snapshot(), ack });
+      // A stuck request must give up well inside the 20 seconds the server treats a machine as online.
+      const data = await request({ action: 'poll', id, secret, snapshot: snapshot(), ack }, undefined, '/api/remote', 10000);
       if (closed) return;
       failed = false; failures = 0;
       onMachines(Array.isArray(data.machines) ? data.machines as RemoteMachine[] : []);
       onParents(Array.isArray(data.parents) ? data.parents as RemoteParent[] : []);
       const exec = Array.isArray(data.exec) ? data.exec as ExecItem[] : [];
       if (exec.length) { lastExec = Date.now(); executor.submit(exec); }
-      for (const item of data.commands as { id: string; payload: RemoteCommand }[]) {
-        if (ack && BigInt(item.id) <= BigInt(ack)) continue;
-        await handle(item.payload, item.id); ack = item.id;
-      }
+      void run(data.commands as { id: string; payload: RemoteCommand }[]);
     } catch (error) {
       if (error instanceof RemoteRequestError && error.status === 404 && !closed) {
         closed = true;
@@ -124,7 +137,7 @@ export async function startRemote(snapshot: () => unknown, handle: (command: Rem
       }
     }
     polling = false;
-    if (!closed) timer = setTimeout(poll, failures ? Math.min(2000 * 2 ** failures, 30000) : Date.now() - lastExec < 10000 ? 400 : 2000);
+    if (!closed) timer = setTimeout(poll, failures ? Math.min(2000 * 2 ** failures, 8000) : Date.now() - lastExec < 10000 ? 400 : 2000);
   };
   void poll();
   return { stopWorkflows: () => executor.stopAll(), stop: () => { closed = true; onParents([]); if (timer) clearTimeout(timer); return Promise.all([executor.stopAll(), request({ action: 'disconnect', id, secret }).then(() => {}, () => {})]).then(() => {}); }, send: async (machineId: string, command: RemoteCommand) => { const credential = await credentialsForRemote(); await request({ action: 'command', id: machineId, command }, credential); } };

@@ -23,7 +23,7 @@ import styles from './remote-machines.module.css';
 
 type Entry = { kind: string; role?: string; text: string; tool?: string };
 export type RemoteSession = { id: string; title: string; mode: string; modelId?: string; liveText?: string; activity: string; busy: boolean; updatedAt?: number; question?: string; questionId?: string; idleId?: string; runId?: string; confirm?: boolean; entries: Entry[] };
-export type RemoteMachine = { id: string; name: string; device_id?: string | null; online: boolean; shelved?: boolean; seen_at?: string; snapshot: { workflows?: boolean; platform?: string; models?: { id: string; name: string }[]; sessions?: RemoteSession[]; version?: string; update?: string; updateError?: { message: string; at: number } } };
+export type RemoteMachine = { id: string; name: string; device_id?: string | null; online: boolean; shelved?: boolean; seen_at?: string; snapshot: { workflows?: boolean; platform?: string; models?: { id: string; name: string }[]; sessions?: RemoteSession[]; version?: string; update?: string; updateError?: { message: string; at: number }; rejected?: { id: string; session?: string; reason: string }[] } };
 
 export type PresenceDevice = { id: string; name: string; online: boolean; shelved: boolean; seen_at: string };
 
@@ -55,8 +55,9 @@ export function useRemoteMachines(enabled: boolean) {
 
 async function sendCommand(csrf: string, machine: string, command: Record<string, string>) {
   const response = await fetch('/api/remote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'command', id: machine, csrf, command }) });
-  const data = await response.json() as { error?: string };
+  const data = await response.json() as { id?: string; error?: string };
   if (!response.ok) throw new Error(data.error || 'Unable to send command.');
+  return data.id;
 }
 
 type Updating = { id: string; name: string; version: string; errorAt?: number; others: string[] };
@@ -132,7 +133,7 @@ export function RemoteMachines({ csrf, data }: { csrf?: string; data: ReturnType
     }
   }
 
-  return <section className={styles.page} aria-label="Connected machines"><div className={styles.heading}><div><span className={styles.eyebrow}>REMOTE CONTROL</span><h1>Machines</h1><p>Computers available for your threads.</p></div><span className={styles.live}><span className={styles.dot} data-active/> {rows.filter(row => row.online).length} connected</span></div>
+  return <section className={styles.page} aria-label="Connected machines"><div className={styles.heading}><div><span className={styles.eyebrow}>REMOTE CONTROL</span><h1>Machines</h1><p>Computers available for your threads.</p></div><span className={styles.live}><span className={styles.dot} data-active/> {rows.filter(row => row.machine.online).length} connected</span></div>
     {(error || sendError) && <p className="notice" role="alert">{error || sendError}</p>}
     {machineStatus && <p className={styles.updating} role="status">{machineStatus}</p>}
     {waiting.map(item => <p className={styles.updating} role="status" key={item.id}>Updating {item.name} to v{item.version}. It steps away for a moment and comes back on its own.</p>)}
@@ -141,11 +142,11 @@ export function RemoteMachines({ csrf, data }: { csrf?: string; data: ReturnType
       const pending = waiting.some(item => item.id === machine.id), busy = sessions.some(session => session.busy);
       const machineKey = machine.device_id ?? machine.id;
       const activeAction = pendingAction?.id === machineKey ? pendingAction.action : undefined;
-      return <article className={styles.machineRow} key={machineKey}><span className={styles.machineIcon}><Monitor size={19}/></span><div><strong>{machine.name}</strong><p>{machine.online ? `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}` : machineOnline ? 'No active CLI session' : seen_at ? `Last seen ${new Date(seen_at).toLocaleDateString()}` : 'Not connected'}{version && ` · v${version}`}{latest && busy && ` · v${latest} is ready when the current task finishes`}</p>{updateError && !pending && <p className={styles.updateError}>Update didn’t finish. {updateError.message}</p>}</div>
+      return <article className={styles.machineRow} key={machineKey}><span className={styles.machineIcon}><Monitor size={19}/></span><div><strong>{machine.name}</strong><p>{machine.online ? `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}` : machineOnline ? 'Run eniloop there, then /remote, to control it' : seen_at ? `Last seen ${new Date(seen_at).toLocaleDateString()}` : 'Not connected'}{version && ` · v${version}`}{latest && busy && ` · v${latest} is ready when the current task finishes`}</p>{updateError && !pending && <p className={styles.updateError}>Update didn’t finish. {updateError.message}</p>}</div>
         {machine.online && latest && <Button variant="primary" size="sm" disabled={busy || pending} onClick={() => void update(machine)}>{pending ? 'Updating…' : `Update to v${latest}`}</Button>}
         {!machineOnline && !machine.online && <Button size="sm" disabled={!!pendingAction} aria-label={`Remove machine ${machine.name}`} onClick={() => void manageMachine(machine, 'remove')}>{activeAction === 'remove' ? 'Removing…' : 'Remove machine'}</Button>}
         <Button size="sm" disabled={!!pendingAction} aria-label={`Revoke access for ${machine.name}`} onClick={() => void manageMachine(machine, 'revoke')}>{activeAction === 'revoke' ? 'Revoking…' : 'Revoke access'}</Button>
-        <span className={styles.machineState}><span className={styles.dot} data-active={machineOnline || undefined}/> {machineOnline ? 'Online' : shelved ? 'Shelved' : 'Offline'}</span></article>;
+        <span className={styles.machineState}><span className={styles.dot} data-active={machine.online || undefined}/> {machine.online ? 'Connected' : machineOnline ? 'No CLI session' : shelved ? 'Shelved' : 'Offline'}</span></article>;
     })}</div>}
     <section className={styles.cliSetup} aria-labelledby="machine-cli-setup">
       <header className={styles.cliHeading}>
@@ -199,13 +200,15 @@ export function RemoteNewThread({ machines, csrf, onThreadCreated }: { machines:
     <div className="composer-box"><label className="sr-only" htmlFor="remote-new-task">Task</label><textarea className={styles.newTask} id="remote-new-task" value={pending ? '' : text} disabled={pending} onChange={event => setText(event.target.value)} maxLength={16000} rows={4} placeholder={pending ? 'Send a follow-up…' : 'Describe a task'}/><p className="composer-hint">{destination === 'e2b' ? 'Connect a repository to run on E2B.' : 'Uses the workspace and model selected in the machine’s CLI.'}</p><div className="composer-bar"><div className="composer-selects"><MachinePicker machines={machines} value={destination} disabled={pending} onChange={setDestination}/></div><span className="composer-spacer"/><Button type="submit" variant="primary" disabled={!machine?.online || pending || !text.trim() || text.trim().startsWith('/')}>Send message</Button></div></div>{error && <p className="notice" role="alert">{error}</p>}</form>;
 }
 
-export function RemoteThread({ machine, sessionId, csrf, loaded, threads = [], previewPrompt }: { machine?: RemoteMachine; sessionId: string; csrf: string; loaded: boolean; threads?: ThreadSummary[]; previewPrompt?: string }) {
+export function RemoteThread({ machine, awake, sessionId, csrf, loaded, threads = [], previewPrompt }: { machine?: RemoteMachine; awake?: boolean; sessionId: string; csrf: string; loaded: boolean; threads?: ThreadSummary[]; previewPrompt?: string }) {
   const session = machine?.snapshot.sessions?.find(item => item.id === sessionId);
   const [text, setText] = useState(''), [error, setError] = useState(''), [pending, setPending] = useState(false);
   const [optimistic, setOptimistic] = useState<{ text: string; count: number } | null>(null);
   const [mode, setMode] = useState<AgentMode | null>(null), [model, setModel] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false), [showBottom, setShowBottom] = useState(false);
   const scroll = useRef<HTMLDivElement>(null), following = useRef(true);
+  const sent = useRef(new Map<string, string>());
+  const rejected = machine?.snapshot.rejected;
   const entryCount = optimistic ? (session?.entries.filter(entry => entry.role === 'user' && entry.text === optimistic.text).length ?? 0) : 0;
   useEffect(() => { if (optimistic && entryCount > optimistic.count) setOptimistic(null); }, [optimistic, entryCount]);
   useEffect(() => { if (mode && session?.mode === mode) setMode(null); }, [mode, session?.mode]);
@@ -221,6 +224,18 @@ export function RemoteThread({ machine, sessionId, csrf, loaded, threads = [], p
     const timer = window.setTimeout(() => { setMode(null); setModel(null); setStopping(false); setError('The machine has not confirmed the change.'); }, 30000);
     return () => window.clearTimeout(timer);
   }, [mode, model, stopping]);
+  useEffect(() => {
+    for (const item of rejected ?? []) {
+      const type = sent.current.get(item.id);
+      if (!type) continue;
+      sent.current.delete(item.id);
+      setError(item.reason);
+      if (type === 'mode') setMode(null);
+      if (type === 'model') setModel(null);
+      if (type === 'cancel') setStopping(false);
+      if (type === 'input' && optimistic) { setText(current => current || optimistic.text); setOptimistic(null); }
+    }
+  }, [rejected, optimistic]);
   useLayoutEffect(() => {
     const element = scroll.current;
     if (element && following.current) element.scrollTop = element.scrollHeight;
@@ -232,7 +247,11 @@ export function RemoteThread({ machine, sessionId, csrf, loaded, threads = [], p
   async function send(command: Record<string, string>) {
     if (!machine) return false;
     setPending(true); setError('');
-    try { await sendCommand(csrf, machine.id, command); return true; }
+    try {
+      const id = await sendCommand(csrf, machine.id, command);
+      if (id) sent.current.set(id, command.type);
+      return true;
+    }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to send command.'); return false; }
     finally { setPending(false); }
   }
@@ -246,8 +265,16 @@ export function RemoteThread({ machine, sessionId, csrf, loaded, threads = [], p
     following.current = true; setShowBottom(false);
     void send({ type: 'input', session: session.id, text: sentText, expected }).then(sent => { if (!sent) { setOptimistic(null); setText(current => current || sentText); } });
   }
-  if (!machine || !session) return previewPrompt ? <PendingThread prompt={previewPrompt}/> : <div className="thread-chat">
-    <div className={styles.empty}><Terminal size={24}/><h2>{loaded ? 'Waiting for the session' : 'Loading session…'}</h2><p>{loaded ? 'The machine may be starting the thread or may be offline.' : 'Connecting to the machine.'}</p></div></div>;
+  if (!machine || !session) {
+    const turnedDown = rejected?.find(item => item.session === sessionId)?.reason;
+    const away = !!machine && !machine.online;
+    if (previewPrompt && !turnedDown && !away) return <PendingThread prompt={previewPrompt}/>;
+    const [title, detail] = turnedDown ? ['This thread didn’t start', turnedDown]
+      : away ? [awake ? 'No CLI session right now' : 'This computer is offline', `Run eniloop on ${machine.name}, then /remote, to carry on with this thread.`]
+      : loaded ? ['Waiting for the session', 'The machine may be starting the thread or may be offline.']
+      : ['Loading session…', 'Connecting to the machine.'];
+    return <div className="thread-chat">{previewPrompt && <ThreadPrompt text={previewPrompt}/>}<div className={styles.empty}><Terminal size={24}/><h2>{title}</h2><p>{detail}</p></div></div>;
+  }
   const shownMode = mode ?? session.mode;
   function changeMode(next: AgentMode) {
     if (!machine?.online || !session || pending) return;
@@ -258,7 +285,7 @@ export function RemoteThread({ machine, sessionId, csrf, loaded, threads = [], p
     setStopping(true); void send({ type: 'cancel', session: session.id, expected: session.runId }).then(sent => { if (!sent) setStopping(false); });
   }
   const running = session.busy || !!optimistic;
-  return <div className={`thread-chat ${styles.thread}`}><div className={styles.threadHeader}><div><ParentThreadLink id={remoteThreadId(machine.id, session.id)} threads={threads}/><p><Monitor size={14}/> {machine.online ? session.activity : 'Offline'}</p></div><div className={styles.actions}><ChildThreads parentId={remoteThreadId(machine.id, session.id)} threads={threads}/></div></div>
+  return <div className={`thread-chat ${styles.thread}`}><div className={styles.threadHeader}><div><ParentThreadLink id={remoteThreadId(machine.id, session.id)} threads={threads}/><p><Monitor size={14}/> {machine.online ? session.activity : awake ? 'No CLI session' : 'Offline'}</p></div><div className={styles.actions}><ChildThreads parentId={remoteThreadId(machine.id, session.id)} threads={threads}/></div></div>
     <div className={styles.messages} ref={scroll} onScroll={event => { const el = event.currentTarget; const atBottom = nearThreadBottom(el.scrollHeight, el.scrollTop, el.clientHeight); following.current = atBottom; setShowBottom(!atBottom); }} aria-live="polite">{previewPrompt && !session.entries.some(entry => entry.role === 'user') && <><ThreadPrompt text={previewPrompt}/><ThinkingReply/></>}{session.entries.filter(entry => !(entry.kind === 'notice' && ((session.confirm && entry.text === session.question) || /^Mode: (?:auto|plan|supervised)(?: \(applies to upcoming actions; running commands and pending approvals remain in effect\))?$/.test(entry.text)))).map((entry, index) => {
       if (entry.role === 'user') return <article className={styles.userMessage} key={index}><p>{entry.text}</p><CopyPrompt text={entry.text}/></article>;
       if (entry.role === 'assistant') return <article className={styles.assistantMessage} key={index}><div className="run-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml>{entry.text}</Markdown></div></article>;
@@ -267,6 +294,6 @@ export function RemoteThread({ machine, sessionId, csrf, loaded, threads = [], p
     })}{optimistic && entryCount <= optimistic.count && <article className={styles.userMessage}><p>{optimistic.text}</p><span>Sending…</span><CopyPrompt text={optimistic.text}/></article>}{session.liveText && <article className={styles.assistantMessage}><div className="run-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml>{session.liveText}</Markdown></div></article>}{running && <div className={styles.activity} role="status"><Brain size={15} aria-hidden="true"/><span>{stopping ? 'Stopping…' : optimistic && !session.busy ? 'Starting…' : session.activity}</span></div>}{session.question && !session.confirm && <div className={styles.question}><strong>Input needed</strong><pre>{session.question}</pre></div>}</div>
     {showBottom && <button className={styles.scrollBottom} type="button" onClick={scrollToBottom} aria-label="Scroll to bottom" title="Scroll to bottom"><ArrowDown size={17}/></button>}
     {session.confirm && session.question && <ApprovalPrompt key={session.questionId ?? 'local-only'} question={`${session.question}${session.mode === 'plan' && session.question.startsWith('Run this command?') ? '\n\nPlan mode skips this command, even if you continue.' : ''}`} confirmation={!session.question.startsWith('Run this command?')} disabled={!machine.online || !session.questionId || pending} retryAfterMs={15000} onDecision={answer => { const command = remoteApprovalCommand(session, answer); return command ? send(command) : Promise.resolve(false); }}/>} 
-    <form className={styles.reply} onSubmit={submit}><label className="sr-only" htmlFor="remote-reply">{session.question ? 'Answer' : 'Message'}</label><textarea id="remote-reply" value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (machine.online && !pending && agentModes.includes(shownMode as AgentMode) && isAgentModeShortcut(event)) { event.preventDefault(); changeMode(nextAgentMode(shownMode as AgentMode)); } else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!event.repeat) event.currentTarget.form?.requestSubmit(); } }} disabled={!!session.confirm} maxLength={16000} rows={2} placeholder={session.confirm ? 'Choose an option above' : session.question ? 'Reply to the question…' : 'Send a follow-up…'}/><div className={styles.composerFooter}>{agentModes.includes(shownMode as AgentMode) && <AgentModePicker mode={shownMode as AgentMode} disabled={!machine.online || pending} onChange={changeMode}/>}<span>{machine.online ? 'Shift+Tab to switch' : 'Machine offline'}</span>{!!machine.snapshot.models?.length && <ModelPicker className="home-model-picker remote-model-picker" iconOnly models={machine.snapshot.models.map(item => ({ ...item, icon: <ProviderLogo name={item.id}/> }))} value={model ?? session.modelId} disabled={!machine.online || pending} onChange={next => { setModel(next); void send({ type: 'model', session: session.id, model: next }).then(sent => { if (!sent) setModel(null); }); }}/>}<span className={styles.composerSpacer}/>{session.busy && !!session.questionId && <button className={styles.iconButton} type="button" aria-label="Stop response" title="Stop response" disabled={!machine.online || pending || stopping || !session.runId} onClick={stop}><Square size={16} fill="currentColor"/></button>}{running && !session.questionId ? <button className={styles.iconButton} type="button" aria-label="Stop response" title="Stop response" disabled={!machine.online || pending || stopping || !session.runId} onClick={stop}><Square size={16} fill="currentColor"/></button> : <button className={styles.iconButton} type="submit" aria-label="Send message" title="Send message" disabled={!machine.online || pending || !!optimistic || !!session.confirm || !text.trim()}><ArrowUp size={18}/></button>}</div>{error && <p className="notice" role="alert">{error}</p>}</form>
+    <form className={styles.reply} onSubmit={submit}><label className="sr-only" htmlFor="remote-reply">{session.question ? 'Answer' : 'Message'}</label><textarea id="remote-reply" value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (machine.online && !pending && agentModes.includes(shownMode as AgentMode) && isAgentModeShortcut(event)) { event.preventDefault(); changeMode(nextAgentMode(shownMode as AgentMode)); } else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!event.repeat) event.currentTarget.form?.requestSubmit(); } }} disabled={!!session.confirm} maxLength={16000} rows={2} placeholder={session.confirm ? 'Choose an option above' : session.question ? 'Reply to the question…' : 'Send a follow-up…'}/><div className={styles.composerFooter}>{agentModes.includes(shownMode as AgentMode) && <AgentModePicker mode={shownMode as AgentMode} disabled={!machine.online || pending} onChange={changeMode}/>}<span>{machine.online ? 'Shift+Tab to switch' : awake ? 'Run eniloop, then /remote' : 'Machine offline'}</span>{!!machine.snapshot.models?.length && <ModelPicker className="home-model-picker remote-model-picker" iconOnly models={machine.snapshot.models.map(item => ({ ...item, icon: <ProviderLogo name={item.id}/> }))} value={model ?? session.modelId} disabled={!machine.online || pending} onChange={next => { setModel(next); void send({ type: 'model', session: session.id, model: next }).then(sent => { if (!sent) setModel(null); }); }}/>}<span className={styles.composerSpacer}/>{session.busy && !!session.questionId && <button className={styles.iconButton} type="button" aria-label="Stop response" title="Stop response" disabled={!machine.online || pending || stopping || !session.runId} onClick={stop}><Square size={16} fill="currentColor"/></button>}{running && !session.questionId ? <button className={styles.iconButton} type="button" aria-label="Stop response" title="Stop response" disabled={!machine.online || pending || stopping || !session.runId} onClick={stop}><Square size={16} fill="currentColor"/></button> : <button className={styles.iconButton} type="submit" aria-label="Send message" title="Send message" disabled={!machine.online || pending || !!optimistic || !!session.confirm || !text.trim()}><ArrowUp size={18}/></button>}</div>{error && <p className="notice" role="alert">{error}</p>}</form>
   </div>;
 }
