@@ -7,6 +7,7 @@ import { useHomeCache } from './thread-navigation';
 import { NotificationSettings } from './completion-notifications';
 import { setDeveloperMode, useDeveloperMode } from './developer-mode';
 import { setPullRequestPreference, usePullRequestPreference } from './pull-request-preference';
+import { defaultHomeGradient, homeGradientColors, setHomeGradientPreference, useHomeGradientPreference } from './home-gradient-preference';
 import { SnoozeSettings, useDispositions } from './thread-preferences';
 import { isWorkspaceTab } from '../lib/workspace-tabs';
 import { WorkspaceLink } from './workspace-navigation';
@@ -219,6 +220,7 @@ export function SidebarSettings({ csrfToken }: { csrfToken?: string }) {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);
   const developerMode = useDeveloperMode();
   const createPullRequest = usePullRequestPreference();
+  const homeGradient = useHomeGradientPreference() ?? defaultHomeGradient;
   const modeLabels: Record<Mode, string> = { full: 'Full', collapsed: 'Collapsed', hidden: 'Hidden', hover: 'On hover' };
   const themes: { id: Theme; label: string }[] = [{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'midnight', label: 'Midnight' }, { id: 'system', label: 'System' }];
   return <div className="settings-page">
@@ -229,6 +231,25 @@ export function SidebarSettings({ csrfToken }: { csrfToken?: string }) {
       </SettingsRow>
       <SettingsRow label="Sidebar" description={<>Full shows icons and labels. <Kbd>Ctrl B</Kbd> cycles views.</>}>
         <Segmented label="Main sidebar" value={mode} onChange={setMode} items={modes.map(id => ({ id, label: modeLabels[id] }))}/>
+      </SettingsRow>
+      <SettingsRow label="Background gradient" htmlFor="home-gradient-enabled">
+        <Toggle id="home-gradient-enabled" label="Background gradient" checked={homeGradient.enabled} onChange={event => setHomeGradientPreference({ enabled: event.target.checked })}/>
+      </SettingsRow>
+      <SettingsRow label="Show gradient on all pages" description="When off, the gradient appears on Home." htmlFor="gradient-all-pages">
+        <Toggle id="gradient-all-pages" label="Show gradient on all pages" checked={homeGradient.allPages} disabled={!homeGradient.enabled} onChange={event => setHomeGradientPreference({ allPages: event.target.checked })}/>
+      </SettingsRow>
+      <SettingsRow label="Gradient color" htmlFor="home-gradient-color">
+        <select id="home-gradient-color" value={homeGradient.color} disabled={!homeGradient.enabled} onChange={event => {
+          const color = homeGradientColors.find(color => color === event.target.value);
+          if (color) setHomeGradientPreference({ color });
+        }}>
+          {homeGradientColors.map(color => <option key={color}>{color}</option>)}
+        </select>
+      </SettingsRow>
+      <SettingsRow label="Gradient intensity" htmlFor="gradient-intensity">
+        <input id="gradient-intensity" type="range" min={0} max={100} value={homeGradient.intensity} aria-valuetext={`${homeGradient.intensity}%`} disabled={!homeGradient.enabled}
+          onChange={event => setHomeGradientPreference({ intensity: event.target.valueAsNumber })}/>
+        <span aria-hidden="true">{homeGradient.intensity}%</span>
       </SettingsRow>
     </SettingsGroup>
     <SettingsGroup title="Agent runs">

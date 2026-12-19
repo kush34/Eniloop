@@ -39,10 +39,10 @@ const startErrors: Record<string, string> = {
 const eventLabels: Record<string, string> = { progress: 'Progress', plan: 'Plan', step: 'Workflow step', classify: 'Classified PostHog error', 'github-issue': 'Created GitHub issue', handoff: 'Step inputs', check: 'Verification', replay: 'Replay verdict', rules: 'Approved rules applied', approval: 'Approval requested', approved: 'Approved', rejected: 'Rejected', agent: 'Agent', agent_diagnostic: 'Sandbox command failed', diff: 'Changes', pull_request: 'Pull request', error: 'Error', stopped: 'Stopped' };
 const activeStatuses = ['queued', 'inspecting', 'awaiting_approval'];
 
-function Layout({ panel, children, thread }: { panel: ReactNode; children: ReactNode; thread?: { project: string; title: string } }) {
+function Layout({ panel, children, thread, showGradient = false }: { panel: ReactNode; children: ReactNode; thread?: { project: string; title: string }; showGradient?: boolean }) {
   return <>
     {!thread && <WorkspaceHeader activeTab="Home"/>}
-    <div className={`home-layout${thread ? ' home-layout-thread' : ''}`}>
+    <div className={`home-layout${thread ? ' home-layout-thread' : ''}`} data-home-gradient={showGradient || undefined}>
       {thread && <WorkspaceHeader activeTab="Home" thread={thread}/>}
       {panel}
       <div className="home-main">{children}</div>
@@ -54,8 +54,8 @@ function Intro({ children, description }: { children: ReactNode; description?: s
   return <div className="home-compose"><h1>What should we build?</h1>{description && <p className="home-lede">{description}</p>}{children}</div>;
 }
 
-function HomeSkeleton() {
-  return <Layout panel={<section className="home-sidebar" aria-hidden="true"></section>}>
+function HomeSkeleton({ showGradient }: { showGradient: boolean }) {
+  return <Layout showGradient={showGradient} panel={<section className="home-sidebar" aria-hidden="true"></section>}>
     <LoadingIndicator label="Loading Home"/>
   </Layout>;
 }
@@ -151,6 +151,7 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
   const remoteMachine = machines.find(machine => machine.id === remoteMachineId);
   const remoteSession = remoteMachine?.snapshot.sessions?.find(session => session.id === remoteSessionId);
   const remoteView = remoteThread && csrfToken ? <RemoteThread key={`${remoteMachineId}:${remoteSessionId}`} machine={remoteMachine} sessionId={remoteSessionId!} csrf={csrfToken} loaded={machinesLoaded} threads={allThreads} previewPrompt={previewPrompt}/> : null;
+  const showGradient = !key && !remoteThread;
   const detail = key ? cache.details.get(key)?.data : undefined;
   const summary = list?.threads.find(thread => thread.id === key);
   const threadTitle = detail?.kind === 'chat' ? detail.chat.title : detail?.kind === 'run' ? detail.run.title : summary?.title;
@@ -235,9 +236,9 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
   if (!workspace) {
     if (remoteView) return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "Web threads are unavailable."}/>} thread={breadcrumb}>{remoteView}</Layout>;
     if (failed) return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "Threads are unavailable."}/>}><Intro><p className="notice" role="alert">Unable to load your workspace. Check the server setup and your GitHub access, then try again.</p>{retry}</Intro></Layout>;
-    if (status === 'signed-out') return <Layout panel={<ThreadPanel threads={[]} message="Sign in to see your threads."/>}><Intro><p>Sign in to start a thread using a repository available to the GitHub App.</p><p><a className="button" href="/api/auth/login">Sign in with GitHub ↗</a></p></Intro></Layout>;
-    if (status === 'disconnected') return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "No accessible repositories found."}/>} thread={breadcrumb}><Intro description="Choose where to run your thread.">{csrfToken && <RemoteNewThread machines={machines} csrf={csrfToken} onThreadCreated={rememberPrompt}/>}<p>No accessible repositories found. Check GitHub App access in <Link href="/?tab=connectors">Connectors</Link> to start an E2B thread.</p></Intro></Layout>;
-    return <HomeSkeleton/>;
+    if (status === 'signed-out') return <Layout showGradient={showGradient} panel={<ThreadPanel threads={[]} message="Sign in to see your threads."/>}><Intro><p>Sign in to start a thread using a repository available to the GitHub App.</p><p><a className="button" href="/api/auth/login">Sign in with GitHub ↗</a></p></Intro></Layout>;
+    if (status === 'disconnected') return <Layout showGradient={showGradient} panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "No accessible repositories found."}/>} thread={breadcrumb}><Intro description="Choose where to run your thread.">{csrfToken && <RemoteNewThread machines={machines} csrf={csrfToken} onThreadCreated={rememberPrompt}/>}<p>No accessible repositories found. Check GitHub App access in <Link href="/?tab=connectors">Connectors</Link> to start an E2B thread.</p></Intro></Layout>;
+    return <HomeSkeleton showGradient={showGradient}/>;
   }
 
   const panel = <ThreadPanel threads={allThreads} repository={workspace.repository.name} activeId={remoteActiveId ?? key} scope={workspace.scope} workingThreads={workingThreads} message={!list ? (failed ? "Unable to load threads." : "Loading threads…") : undefined}>
@@ -287,5 +288,5 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
       {composer(params.get('issue') ?? undefined)}
     </div>;
   };
-  return <Layout panel={panel} thread={breadcrumb}>{renderContent()}</Layout>;
+  return <Layout showGradient={showGradient} panel={panel} thread={breadcrumb}>{renderContent()}</Layout>;
 }

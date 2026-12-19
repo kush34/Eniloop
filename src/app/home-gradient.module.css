@@ -1,0 +1,96 @@
+body:has(> .backdrop):has(> .backdrop[data-scope="all"], :global(.home-layout[data-home-gradient])) {
+  isolation: isolate;
+
+  & :global(.home-content) > header,
+  & :global(.home-layout) > :global(:is(.home-thread-header, .home-sidebar)),
+  & :global(main:not(.sidebar-hover) > #main-sidebar) {
+    background: transparent;
+    border-color: transparent;
+  }
+}
+
+body:not(:has(:global(.home-layout[data-home-gradient]))) > .backdrop[data-scope="home"] {
+  display: none;
+}
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: #080809;
+  opacity: var(--gradient-intensity);
+  filter: contrast(1.1) hue-rotate(var(--gradient-hue, 0deg)) brightness(.94);
+}
+
+.backdrop[data-color="Amber"] { --gradient-hue: 27deg; }
+.backdrop[data-color="Green"] { --gradient-hue: 95deg; }
+.backdrop[data-color="Teal"] { --gradient-hue: 161deg; }
+.backdrop[data-color="Blue"] { --gradient-hue: 205deg; }
+.backdrop[data-color="Violet"] { --gradient-hue: 250deg; }
+.backdrop[data-color="Rose"] { --gradient-hue: 315deg; }
+
+:global([data-theme="light"]) .backdrop {
+  opacity: calc(.14 * var(--gradient-intensity));
+}
+
+.slide,
+.cover {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+@media (max-width: 700px) {
+  .slide,
+  .cover {
+    background-position: 68% center;
+  }
+}
+
+.slide {
+  display: none;
+  opacity: 0;
+}
+
+.cover {
+  background-image: url('/brand/home-gradients/01.png');
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .slide {
+    display: block;
+    animation: slide-fade 140s ease-in-out infinite;
+  }
+
+  .slide:first-child {
+    animation: none;
+    opacity: 1;
+  }
+
+  .cover {
+    animation: cover-fade 140s ease-in-out infinite;
+  }
+}
+
+/* Each slide fades in over 10s and stays opaque until the following slide
+   covers it. The cover sits on top so the last fade closes the loop. */
+@keyframes slide-fade {
+  0%, 17.142857%, 100% { opacity: 0; }
+  7.142857% {
+    opacity: 1;
+    animation-timing-function: steps(1, jump-end);
+  }
+}
+
+@keyframes cover-fade {
+  0%, 97.142857%, 100% { opacity: 1; }
+  7.142857%, 90% { opacity: 0; }
+}
+
+@media (forced-colors: active) {
+  .backdrop { display: none; }
+}
