@@ -9,6 +9,8 @@ test('CLI settlement follows the device and session across reconnects', () => {
   const second = remoteThreads([{ id: 'relay-two', device_id: 'device', name: 'Laptop', online: true, snapshot: { sessions: [{ ...session, activity: 'Ready' }] } }])[0];
   const key = (thread: typeof first) => threadPreferenceKey('1:42', thread.id, thread.remote?.deviceId);
   assert.equal(key(first), key(second));
+  assert.equal(first.indicator, 'completed');
+  assert.equal(first.label, 'Completed');
   assert.equal(threadGroup(second, { settled: true, version: first.version }, Date.now()), 'settled');
   assert.equal(threadGroup({ ...second, version: '124:false::Ready' }, { settled: true, version: first.version }, Date.now()), 'attention');
 });

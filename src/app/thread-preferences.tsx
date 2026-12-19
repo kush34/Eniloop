@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { SettingsGroup, SettingsRow } from '../components/ui';
 import { threadVersionMatches, type ThreadDisposition as Disposition } from '../lib/threads';
 
@@ -16,6 +17,8 @@ let poll: ReturnType<typeof setInterval> | undefined;
 let refresh: Promise<void> | undefined;
 let revision = 0;
 let writes: Promise<void> = Promise.resolve();
+const pendingWrites = new Map<symbol, Record<string, Disposition>>();
+const displayedDispositions = () => Object.assign({}, shared, ...pendingWrites.values());
 const changed = () => window.dispatchEvent(new Event('thread-preferences'));
 async function refreshShared() {
   if (refresh) return refresh;
@@ -50,13 +53,22 @@ async function refreshShared() {
   })().finally(() => { refresh = undefined; });
   return refresh;
 }
-function updateShared(key: string, disposition: Disposition) {
+function updateShared(updates: { key: string; disposition: Disposition }[]) {
+  const operation = Symbol();
+  pendingWrites.set(operation, Object.fromEntries(updates.map(({ key, disposition }) => [key, disposition])));
+  changed();
   const write = writes.then(async () => {
     if (!csrfToken) await refreshShared();
     if (!csrfToken) throw new Error('Sign in to sync thread preferences.');
-    const response = await fetch('/api/thread-dispositions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf: csrfToken, key, disposition }) });
-    if (!response.ok) throw new Error('Shared thread preferences are unavailable.');
-    revision++; shared = { ...shared, [key]: disposition }; changed();
+    for (const { key, disposition } of updates) {
+      const response = await fetch('/api/thread-dispositions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf: csrfToken, key, disposition }) });
+      if (!response.ok) throw new Error('Shared thread preferences are unavailable.');
+      revision++;
+      shared = { ...shared, [key]: disposition };
+    }
+  }).finally(() => {
+    pendingWrites.delete(operation);
+    changed();
   });
   writes = write.catch(() => {});
   return write;
@@ -74,11 +86,12 @@ function useStored<T>(key: string, fallback: T) {
 }
 export function useDispositions() {
   const local = useStored<Record<string, Disposition>>(stateKey, emptyDispositions);
-  const [remote, setRemote] = useState(shared);
+  const [remote, setRemote] = useState(displayedDispositions);
   const [now, setNow] = useState(0);
   useEffect(() => {
-    const update = () => setRemote(shared);
+    const update = () => setRemote(displayedDispositions());
     window.addEventListener('thread-preferences', update);
+    update();
     if (++listeners === 1) { void refreshShared().catch(() => {}); poll = setInterval(() => { void refreshShared().catch(() => {}); }, 15000); }
     return () => { window.removeEventListener('thread-preferences', update); if (--listeners === 0 && poll) { clearInterval(poll); poll = undefined; } };
   }, []);
@@ -99,7 +112,12 @@ export function ThreadActions({ id, legacyId, naturallySettled, version, settleC
   const [custom, setCustom] = useState('');
   const [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
-  function update(value: Disposition) { void (async () => { if (value.settled === true) for (const child of settleChildren) await updateShared(child.id, { settled: true, version: child.version }); await updateShared(id, { ...value, version }); })().then(() => setError('')).catch(() => setError('Unable to save shared thread state. Check the connection and database migration.')); }
+  function update(value: Disposition) {
+    const updates = value.settled === true ? settleChildren.map(child => ({ key: child.id, disposition: { settled: true, version: child.version } })) : [];
+    setError('');
+    void updateShared([...updates, { key: id, disposition: { ...value, version } }])
+      .catch(() => toast.error('Unable to save shared thread state.'));
+  }
   function snooze(until: number) { if (!Number.isFinite(until) || until <= Date.now()) { setError('Choose a future date and time.'); return; } update({ until }); dialog.current?.close(); }
   const snoozed = !!disposition?.until && disposition.until > now;
   const settled = (disposition?.settled ?? naturallySettled) && !needsChildSettlement;
