@@ -1,11 +1,13 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
+import { shortcutThreads, threadShortcutIndex } from '../lib/thread-shortcuts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { matchesThread, threadDescendants, threadGroup, threadHref, threadParentId, threadPreferenceKey, sidebarThreads, threadTreeGroup, type ThreadSummary } from '../lib/threads';
 import { CheckCircle2, CircleAlert, CircleHelp, Clock3, GitPullRequest, LoaderCircle, Square, type LucideIcon } from 'lucide-react';
 import { ThreadActions, useDispositions } from './thread-preferences';
 import { NewThreadLink } from './thread-navigation';
-import { WorkspaceLink } from './workspace-navigation';
+import { navigateWorkspace, WorkspaceLink } from './workspace-navigation';
 import { ProviderLogo } from '../components/ui';
 
 type Fold = 'working' | 'settled' | 'snoozed';
@@ -49,14 +51,14 @@ function ThreadPullRequest({ thread }: { thread: ThreadSummary }) {
   </span>;
 }
 
-function ThreadCard({ thread, repository, active, scope, naturallySettled, descendants, child = false }: { thread: ThreadSummary; repository: string; active: boolean; scope: string; naturallySettled: boolean; descendants: ThreadSummary[]; child?: boolean }) {
+function ThreadCard({ thread, repository, active, scope, naturallySettled, descendants, shortcut, child = false }: { thread: ThreadSummary; repository: string; active: boolean; scope: string; naturallySettled: boolean; descendants: ThreadSummary[]; shortcut?: number; child?: boolean }) {
   const href = threadHref(thread);
   if (child) return <div className="thread-card-wrap thread-child-wrap"><WorkspaceLink className="thread-card thread-child-card" href={href} aria-current={active ? 'page' : undefined} title={thread.title}>
-    <strong className="thread-title">{thread.title}</strong><span className="thread-child-meta"><ThreadPullRequest thread={thread}/><ThreadStatus thread={thread}/><span aria-hidden="true">·</span><span>{thread.age}</span></span>
+    <strong className="thread-title">{thread.title}</strong>{shortcut && <kbd className="thread-shortcut" aria-label={`Control ${shortcut}`}>{shortcut}</kbd>}<span className="thread-child-meta"><ThreadPullRequest thread={thread}/><ThreadStatus thread={thread}/><span aria-hidden="true">·</span><span>{thread.age}</span></span>
   </WorkspaceLink><ThreadActions id={threadPreferenceKey(scope, thread.id, thread.remote?.deviceId)} legacyId={`${scope}:${thread.id}`} naturallySettled={naturallySettled} version={thread.version} settleChildren={descendants.map(item => ({ id: threadPreferenceKey(scope, item.id, item.remote?.deviceId), version: item.version }))} needsChildSettlement={descendants.some(item => item.group === 'attention')} compact/></div>;
   return <div className="thread-card-wrap"><WorkspaceLink className="thread-card" href={href} aria-current={active ? 'page' : undefined} title={thread.title}>
     <span className="thread-row thread-row-top"><span className="thread-repo">{thread.remote ? thread.remote.machineName : [repository.split('/').pop(), 'E2B'].filter(Boolean).join(' · ')}</span><span className="thread-age">{thread.age}</span></span>
-    <strong className="thread-title">{thread.title}</strong>
+    <strong className="thread-title">{thread.title}</strong>{shortcut && <kbd className="thread-shortcut" aria-label={`Control ${shortcut}`}>{shortcut}</kbd>}
     <span className="thread-row">
       <span className="thread-repo">{thread.remote ? 'Thread' : thread.chat ? 'Chat' : `Run #${thread.id}`}</span>
       <span className="thread-row-status">
@@ -89,7 +91,10 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
     return root;
   };
   const activeGroup = activeThread && groupOf(rootFor(activeThread));
-  const [query, setQuery] = useState('');
+  const searchQuery = useSearchParams().get('q') ?? '';
+  const [query, setQuery] = useState(searchQuery);
+  useEffect(() => { setQuery(searchQuery); }, [searchQuery]);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [folds, setFolds] = useState<Record<Fold, boolean>>({ working: true, settled: activeGroup === 'settled', snoozed: activeGroup === 'snoozed' });
 
   // Saved folds are read after mount so the server and client render the same markup.
@@ -114,7 +119,21 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
   // Search results are direct links to matching threads, including nested children.
   const roots = sidebarThreads(displayed, query);
   const attention = roots.filter(thread => groupOf(thread) === 'attention');
-  const card = (thread: ThreadSummary, child = false) => { const descendants = threadDescendants(displayed, thread.id); return <ThreadCard key={thread.id} thread={thread} repository={repository} active={thread.id === activeId || descendants.some(item => item.id === activeId)} scope={scope} naturallySettled={threads.find(item => item.id === thread.id)?.group === 'settled'} descendants={descendants} child={child}/>; };
+  const visibleThreads = shortcutThreads(roots.map(thread => ({ ...thread, group: groupOf(thread) })), folds, searching, !!message);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Control' && !event.repeat && !document.querySelector('dialog[open]')) setShowShortcuts(true);
+      const index = threadShortcutIndex(event);
+      if (index === null || document.querySelector('dialog[open]')) return;
+      const thread = visibleThreads[index];
+      if (thread) { event.preventDefault(); navigateWorkspace(threadHref(thread)); }
+    };
+    const onKeyUp = (event: KeyboardEvent) => { if (event.key === 'Control' || !event.ctrlKey) setShowShortcuts(false); };
+    const clear = () => setShowShortcuts(false);
+    window.addEventListener('keydown', onKeyDown); window.addEventListener('keyup', onKeyUp); window.addEventListener('blur', clear); document.addEventListener('visibilitychange', clear);
+    return () => { window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp); window.removeEventListener('blur', clear); document.removeEventListener('visibilitychange', clear); };
+  });
+  const card = (thread: ThreadSummary, child = false) => { const descendants = threadDescendants(displayed, thread.id); const index = visibleThreads.findIndex(item => item.id === thread.id); return <ThreadCard key={thread.id} thread={thread} repository={repository} active={thread.id === activeId || descendants.some(item => item.id === activeId)} scope={scope} naturallySettled={threads.find(item => item.id === thread.id)?.group === 'settled'} descendants={descendants} child={child} shortcut={showShortcuts && index >= 0 ? index + 1 : undefined}/>; };
   const tree = (thread: ThreadSummary) => card(thread);
   const group = (fold: Fold, label: string) => {
     const list = roots.filter(thread => groupOf(thread) === fold);
@@ -128,7 +147,7 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
   return <section className="home-sidebar" aria-label="Home threads">
     <div className="thread-tools">
       <label className="thread-search"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="Search" aria-label="Search threads" autoComplete="off" value={query} onChange={event => setQuery(event.target.value)}/></label>
-      <NewThreadLink className="thread-new" aria-label="New thread" title="New thread"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-4"/><path d="m17 3 4 4-9 9H8v-4Z"/></svg></NewThreadLink>
+      <NewThreadLink className="thread-new" aria-label="New thread" title="New thread (Ctrl+Alt+Shift+N)"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-4"/><path d="m17 3 4 4-9 9H8v-4Z"/></svg></NewThreadLink>
     </div>
     <div className="side-runs">
       {message || !threads.length ? <p className="thread-empty">{message ?? 'No threads yet.'}</p> : searching && !matches.length ? <p className="thread-empty" role="status">No matching threads.</p> : <>

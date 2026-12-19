@@ -1,5 +1,8 @@
 'use client';
 
+import { appShortcut } from '../lib/app-shortcuts';
+import { GlobalSearch } from './global-search';
+import { ProjectChooser } from './project-chooser';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { BrandLogo, Button, Kbd, Segmented, SettingsGroup, SettingsRow, Toggle } from '../components/ui';
 import { ExecutionLink, useExecutionCache } from './execution-cache';
@@ -9,7 +12,7 @@ import { setDeveloperMode, useDeveloperMode } from './developer-mode';
 import { setPullRequestPreference, usePullRequestPreference } from './pull-request-preference';
 import { SnoozeSettings, useDispositions } from './thread-preferences';
 import { isWorkspaceTab } from '../lib/workspace-tabs';
-import { WorkspaceLink } from './workspace-navigation';
+import { navigateWorkspace, WorkspaceLink } from './workspace-navigation';
 import type { HomeResponse } from '../lib/home-data';
 import type { ExecutionResponse } from '../lib/execution-data';
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
@@ -179,6 +182,7 @@ const groups = [['Home', 'Loops', 'Executions', 'Tickets'], ['Rules', 'Connector
 
 export function Sidebar({ activeTab: serverTab, user, attention = [], scope = '' }: { activeTab?: string; user?: string; attention?: string[]; scope?: string }) {
   const params = useSearchParams();
+  const router = useRouter();
   const activeTab = serverTab ?? tabs.find(name => name.toLowerCase() === params.get('tab')) ?? 'Home';
   const { setMode } = useContext(SidebarContext);
   const { cache } = useHomeCache();
@@ -186,11 +190,43 @@ export function Sidebar({ activeTab: serverTab, user, attention = [], scope = ''
   const cachedAttention = activeTab === 'Home' && cache.workspace?.scope === scope ? cache.list?.data.attention : undefined;
   const liveAttention = useSidebarValue(cachedAttention ?? attention, attention);
   const count = liveAttention.filter(id => { const state = values[`${scope}:${id}`]; return !(state?.settled === true || (state?.until && state.until > now)); }).length;
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [projectOpen, setProjectOpen] = useState(false);
+  function search() { setSearchOpen(true); }
+  const shortcutTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearInterval(shortcutTimer.current), []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const action = appShortcut(event);
+      if (!action || document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      window.clearInterval(shortcutTimer.current);
+      if (action === 'search') { search(); return; }
+      if (action === 'new-project') { setProjectOpen(true); return; }
+      if (action === 'new-thread') { if (isWorkspaceTab(activeTab.toLowerCase())) navigateWorkspace('/?tab=home'); else router.push('/?tab=home'); return; }
+      const deliver = () => {
+        const composer = document.querySelector<HTMLElement>('.home-prompt');
+        if (!composer) return false;
+        composer.dispatchEvent(new CustomEvent('eniloop-shortcut', { detail: action }));
+        return true;
+      };
+      if (deliver()) return;
+      if (isWorkspaceTab(activeTab.toLowerCase())) navigateWorkspace('/?tab=home');
+      else router.push('/?tab=home');
+      let attempts = 0;
+      shortcutTimer.current = window.setInterval(() => { if (deliver() || ++attempts >= 50) window.clearInterval(shortcutTimer.current); }, 100);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); };
+  });
   return <aside id="main-sidebar">
+    <ProjectChooser open={projectOpen} onClose={() => setProjectOpen(false)}/>
+    <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)}/>
     <div className="side-brand">
       <WorkspaceLink href="/?tab=home" className="side-logo" aria-label="EniLoop home"><BrandLogo height={12}/><span className="side-wordmark">EniLoop</span></WorkspaceLink>
       <button type="button" className="side-collapse" onClick={() => setMode('collapsed')} aria-label="Collapse sidebar" title="Collapse sidebar"><Icon name="Toggle"/></button>
     </div>
+    <button type="button" className="side-search" onClick={search} aria-label="Search Eniloop"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search</span></button>
     <nav aria-label="Workspace">{groups.map((group, index) => <div className="side-group-links" key={index}>
       {index === 1 && <div className="side-label">Configure</div>}
       {group.map(name => <TabLink key={name} name={name} activeTab={activeTab}><SidebarIcon name={name}/><span>{name}</span>{name === 'Home' && count > 0 && <span className="side-badge" aria-label={`${count} need attention`}>{count}</span>}</TabLink>)}
@@ -211,6 +247,22 @@ export function WorkspaceHeader({ activeTab, detail }: { activeTab: string; deta
 export function SidebarSettings({ csrfToken }: { csrfToken?: string }) {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);
   const developerMode = useDeveloperMode();
+  const focusSetting = useSearchParams().get('focus');
+  useEffect(() => {
+    const selectors: Record<string, string> = {
+      theme: '.theme-tiles [role="radio"][aria-checked="true"]',
+      sidebar: '[aria-label="Main sidebar"] button[aria-checked="true"]',
+      'pull-requests': '#create-pull-request', notifications: '#notify-toast', developer: '#developer-mode',
+    };
+    const selector = focusSetting && selectors[focusSetting];
+    if (!selector) return;
+    const frame = requestAnimationFrame(() => {
+      const target = document.querySelector<HTMLElement>(selector);
+      target?.scrollIntoView({ block: 'center' });
+      target?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusSetting]);
   const createPullRequest = usePullRequestPreference();
   const modeLabels: Record<Mode, string> = { full: 'Full', collapsed: 'Collapsed', hidden: 'Hidden', hover: 'On hover' };
   const themes: { id: Theme; label: string }[] = [{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }, { id: 'midnight', label: 'Midnight' }, { id: 'system', label: 'System' }];

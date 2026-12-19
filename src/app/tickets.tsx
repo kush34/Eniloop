@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Search, Plus, ChevronLeft, ChevronRight, X, Play, ExternalLink } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { BrandMark, Button, ChipButtons, Notice, Page, Tag } from '../components/ui';
@@ -43,6 +43,8 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
   repository: Repository; repositories: Repository[]; csrf: string; issues?: SourcedTicket[]; failedRepositories?: string[]; labels?: string[]; labelsByRepository: { id: number; labels: string[] | null }[]; workflows: { id: string; version: number; name: string }[] | null; runs?: Run[]; canRunRepositoryId?: number; allRepositories?: boolean;
 }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const searchQuery = searchParams.get('q') ?? '';
   const [composing, setComposing] = useState(false);
   const [mode, setMode] = useState<'write' | 'preview'>('write');
   const [title, setTitle] = useState('');
@@ -56,13 +58,28 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
   const [missingLabels, setMissingLabels] = useState<string[]>([]);
   const [labelFilter, setLabelFilter] = useState('');
   const [latest, setLatest] = useState<Ticket | null>(null);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(searchQuery);
+  useEffect(() => { setQuery(searchQuery); if (searchQuery) setStatus('all'); }, [searchQuery]);
   const [platform, setPlatform] = useState('All platforms');
   const [status, setStatus] = useState('open');
   const [sort, setSort] = useState('updated');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(6);
   const [selected, setSelected] = useState<SourcedTicket | null>(null);
+  const ticketParam = searchParams.get('ticket');
+  useEffect(() => {
+    if (!ticketParam || !issues) return;
+    const ticket = issues.find(item => String(item.number) === ticketParam && String(item.source.id) === searchParams.get('repo'));
+    if (ticket) setSelected(ticket);
+  }, [ticketParam, issues, searchParams]);
+  function closeTicket() {
+    setSelected(null);
+    if (ticketParam) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('ticket');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+  }
   const [updates, setUpdates] = useState<Platform[]>(['GitHub']);
   const [runError, setRunError] = useState('');
   const [runBusy, setRunBusy] = useState(false);
@@ -287,8 +304,8 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
       </footer>
     </section></div>}
     {selectedError && posthog && <PostHogIssuePanel key={selectedError.id} error={selectedError} source={posthog} csrf={csrf} closeRef={closeRef} onClose={() => setSelectedError(null)}/>}
-    {selectedTicket && <div className="ticket-overlay" onMouseDown={event => { if (event.target === event.currentTarget) setSelected(null); }}><section className="ticket-panel" role="dialog" aria-modal="true" aria-labelledby="ticket-panel-title">
-      <header className="ticket-panel-header"><div className="ticket-panel-top"><PlatformBadge platform="GitHub"/><span aria-label={`GitHub ${selectedTicket.source.name}, ticket ${selectedTicket.number}`}>{selectedTicket.source.name} · #{selectedTicket.number}</span><button ref={closeRef} aria-label="Close" onClick={() => setSelected(null)}><X size={18}/></button></div><h2 id="ticket-panel-title">{selectedTicket.title}</h2><div className="ticket-panel-meta"><span className={`ticket-status ${selectedTicket.state === 'closed' ? 'closed' : ''}`}>{selectedTicket.state === 'closed' ? 'Closed' : 'Open'}</span>{selectedTicket.labels.map(label => <Tag key={label}>{label}</Tag>)}<span>Opened{selectedTicket.author ? ` by ${selectedTicket.author}` : ''}{selectedTicket.created ? ` · ${relative(selectedTicket.created)}` : ''}</span></div></header>
+    {selectedTicket && <div className="ticket-overlay" onMouseDown={event => { if (event.target === event.currentTarget) closeTicket(); }}><section className="ticket-panel" role="dialog" aria-modal="true" aria-labelledby="ticket-panel-title">
+      <header className="ticket-panel-header"><div className="ticket-panel-top"><PlatformBadge platform="GitHub"/><span aria-label={`GitHub ${selectedTicket.source.name}, ticket ${selectedTicket.number}`}>{selectedTicket.source.name} · #{selectedTicket.number}</span><button ref={closeRef} aria-label="Close" onClick={closeTicket}><X size={18}/></button></div><h2 id="ticket-panel-title">{selectedTicket.title}</h2><div className="ticket-panel-meta"><span className={`ticket-status ${selectedTicket.state === 'closed' ? 'closed' : ''}`}>{selectedTicket.state === 'closed' ? 'Closed' : 'Open'}</span>{selectedTicket.labels.map(label => <Tag key={label}>{label}</Tag>)}<span>Opened{selectedTicket.author ? ` by ${selectedTicket.author}` : ''}{selectedTicket.created ? ` · ${relative(selectedTicket.created)}` : ''}</span></div></header>
       <div className="ticket-panel-body"><section><h3>What it’s about</h3><div className="ticket-markdown">{parts?.description.trim() ? <Markdown remarkPlugins={[remarkGfm]} skipHtml>{parts.description}</Markdown> : <p>No description provided.</p>}</div>{!!parts?.criteria.length && <div className="ticket-criteria"><strong>Done when</strong>{parts.criteria.map((item, index) => <div key={index}><span className="ticket-checkbox"/><span><Markdown remarkPlugins={[remarkGfm]} skipHtml>{item}</Markdown></span></div>)}</div>}</section>
       <section><h3>Runs {ticketRuns?.length ?? ''}</h3>{!ticketRuns ? <p className="muted">Runs could not be loaded.</p> : ticketRuns.length ? <div className="ticket-runs">{ticketRuns.map(run => <a key={run.id} href={`/?tab=executions&run=${run.id}&repo=${selectedTicket.source.id}`}>Run #{run.id} <span>{run.status} · {relative(run.created_at)}</span></a>)}</div> : <div className="ticket-runs-empty"><span><Play size={16}/></span>Nothing has run on this ticket yet. Start one below and it’ll show up here.</div>}</section></div>
       <footer className="ticket-panel-footer"><h3>Send updates to</h3><div className="ticket-platforms">{platforms.map(item => <button key={item} className={updates.includes(item) ? 'selected' : ''} aria-pressed={updates.includes(item)} onClick={() => setUpdates(current => current.includes(item) ? current.filter(value => value !== item) : [...current, item])}><PlatformBadge platform={item} round/>{item}</button>)}</div><p className="ticket-run-note">Update destinations are saved in this view only; delivery is not connected yet.</p>
