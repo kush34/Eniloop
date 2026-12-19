@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Search, Plus, ChevronLeft, ChevronRight, X, Play, ExternalLink } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { useExecutionCache } from './execution-cache';
+import { homeHref, useHomeCache } from './thread-navigation';
+import { navigateWorkspace } from './workspace-navigation';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { BrandMark, Button, ChipButtons, Notice, Page, Tag } from '../components/ui';
@@ -40,10 +43,12 @@ function descriptionParts(body: string) {
   const remaining = lines.slice(start + 1, end).filter(line => !/^\s*[-*]\s+(?:\[[ xX]\]\s*)?(.+)$/.test(line));
   return { description: [...lines.slice(0, start), ...remaining, ...lines.slice(end)].join('\n').replace(/^#{1,6}\s*description:?\s*\n/i, ''), criteria };
 }
-export function Tickets({ repository, repositories, csrf, issues, failedRepositories = [], labels, labelsByRepository, workflows, runs, canRunRepositoryId, allRepositories = false }: {
-  repository: Repository; repositories: Repository[]; csrf: string; issues?: SourcedTicket[]; failedRepositories?: string[]; labels?: string[]; labelsByRepository: { id: number; labels: string[] | null }[]; workflows: { id: string; version: number; name: string }[] | null; runs?: Run[]; canRunRepositoryId?: number; allRepositories?: boolean;
+export function Tickets({ repository, repositories, csrf, issues, failedRepositories = [], labels, labelsByRepository, workflows, runs, allRepositories = false }: {
+  repository: Repository; repositories: Repository[]; csrf: string; issues?: SourcedTicket[]; failedRepositories?: string[]; labels?: string[]; labelsByRepository: { id: number; labels: string[] | null }[]; workflows: { id: string; version: number; name: string }[] | null; runs?: Run[]; allRepositories?: boolean;
 }) {
   const router = useRouter();
+  const { selectProject } = useHomeCache();
+  const { refresh: refreshExecutions } = useExecutionCache();
   const [composing, setComposing] = useState(false);
   const [mode, setMode] = useState<'write' | 'preview'>('write');
   const [title, setTitle] = useState('');
@@ -121,16 +126,17 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
     return () => { document.removeEventListener('keydown', onKey); opener.current?.focus(); };
   }, [selected, composing, selectedError]);
   async function switchRepository(source: Repository) {
-    if (source.id === canRunRepositoryId) return;
     const data = new FormData();
-    data.set('csrf', csrf); data.set('repository', String(source.id)); data.set('return_to', 'home');
+    data.set('csrf', csrf); data.set('repository', String(source.id)); data.set('return_to', 'home'); data.set('response', 'json');
     const response = await fetch('/api/repository', { method: 'POST', body: data });
-    if (!response.ok || !response.redirected || new URL(response.url).origin !== window.location.origin) throw new Error('Unable to switch repositories. Check Connectors and try again.');
+    if (!response.ok) throw new Error('Unable to switch repositories. Check Connectors and try again.');
+    selectProject(await response.json(), csrf);
+    refreshExecutions();
   }
   async function runWithoutTicket() {
     if (!selectedTicket || runBusy) return;
     setRunBusy(true); setRunError('');
-    try { await switchRepository(selectedTicket.source); window.location.assign('/?tab=home'); }
+    try { await switchRepository(selectedTicket.source); navigateWorkspace(homeHref); }
     catch (failure) { setRunError(failure instanceof Error ? failure.message : 'Unable to switch repositories.'); setRunBusy(false); }
   }
   async function startRun() {

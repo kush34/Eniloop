@@ -122,6 +122,8 @@ To move data from an existing local database: `pg_dump "$DATABASE_URL" --data-on
 
 On Home, Agent mode starts a coding run from a task description, optionally including an open issue number. For issue-free tasks, select **Create a pull request for changes** to publish; otherwise the patch is available in execution activity. Select Chat mode to talk to the selected model without starting a run. A run's thread answers questions about that run (using the run's model or `SIE_CODE_MODEL`). For an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-thread-messages.sql` (with Docker: `docker compose -f docker/docker-compose.yml exec -T db psql -U eniloo -d eniloo < src/worker/db/migrate-thread-messages.sql`).
 
+Apply `psql "$DATABASE_URL" -f src/worker/db/migrate-direct-chat.sql` after the thread-message migration on existing databases. Signed-in users can chat without connecting a repository.
+
 ### PostHog error tracking
 
 Apply `psql "$DATABASE_URL" -f src/worker/db/migrate-posthog.sql` to existing databases. In Connectors, select the PostHog US or EU cloud region and enter the project ID and a personal or service-account API key with `error_tracking:read` access, and choose the GitHub repository that owns the project. For a previously connected project, use **Choose repository** to keep the existing key and enable error runs. Eniloop verifies the connection and stores the key encrypted using `CREDENTIAL_ENCRYPTION_KEY`. Disconnect removes the saved key, and **Edit connection** saves a new key and repository binding. Self-hosted PostHog is not supported.

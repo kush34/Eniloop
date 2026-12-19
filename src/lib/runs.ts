@@ -1,7 +1,7 @@
 import pg from 'pg';
 import type { Repository } from './github';
 import type { IssueSnapshot } from '../worker/runtime/shared.ts';
-import { isPullRequestUrl } from './threads.ts';
+import { isPullRequestUrl, repositoryKeys, rowRepository } from './threads.ts';
 import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
 import { chooseReplayCommits, isReplayOutOfDate, loadCommitInputs, type ReplayResult } from '../worker/feedback/replay.ts';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
@@ -59,10 +59,37 @@ export function scheduleQueuedRun(runId: string, schedule: (task: () => Promise<
 }
 
 /** Ids of the user's runs that need them (failed or awaiting approval); settle and snooze are applied in the browser. */
-export async function attentionRunIds(userId: string, repository: string) {
-  const result = await pool.query<{ id: string }>("SELECT id::text FROM runs WHERE requester=$1 AND repository=$2 AND status IN ('failed','awaiting_approval')", [userId, repository]);
-  return result.rows.map(row => row.id);
+export async function attentionRunIds(userId: string, repositories: Repository[]) {
+  const result = await pool.query<{ id: string; repository: string; repository_id: string | null }>("SELECT id::text, repository, issue_snapshot->>'_eniloo_repository_id' AS repository_id FROM runs WHERE requester=$1 AND repository=ANY($2::text[]) AND status IN ('failed','awaiting_approval')", [userId, repositories.map(repository => repository.name)]);
+  // Keys match the browser's per-project settle and snooze preferences.
+  return result.rows.flatMap(row => {
+    const repository = rowRepository(repositories, row.repository, row.repository_id);
+    return repository ? [`${userId}:${repository.id}:${row.id}`] : [];
+  });
 }
+
+/** The accessible repository a run belongs to, so it can be acted on without selecting that project. */
+export async function runRepository(runId: string, available: Repository[]) {
+  if (!/^[1-9]\d{0,17}$/.test(runId)) return;
+  // `disconnected` marks an automated run whose owner no longer has its repository selected; the worker cannot resume it.
+  const result = await pool.query<{ repository: string; repository_id: string | null; disconnected: boolean }>(`
+    SELECT r.repository, r.issue_snapshot->>'_eniloo_repository_id' AS repository_id,
+      r.issue_snapshot->>'_eniloo_installation_id' IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM repository_connections c WHERE c.github_user_id=r.requester AND c.repository_name=r.repository
+          AND c.repository_id::text=r.issue_snapshot->>'_eniloo_repository_id' AND c.installation_id::text=r.issue_snapshot->>'_eniloo_installation_id'
+      ) AS disconnected
+    FROM runs r WHERE r.id=$1`, [runId]);
+  const row = result.rows[0];
+  const repository = row && rowRepository(available, row.repository, row.repository_id);
+  return repository && { repository, disconnected: row.disconnected };
+}
+
+/** Matches runs of any of the repositories passed as names ($2) and name:id keys ($3). */
+const inRepositories = `r.repository=ANY($2::text[]) AND (r.issue_snapshot->>'_eniloo_repository_id' IS NULL OR r.repository || ':' || (r.issue_snapshot->>'_eniloo_repository_id') = ANY($3::text[]))`;
+const repositoryValues = (repositories: Repository | Repository[]) => {
+  const list = [repositories].flat();
+  return [list.map(repository => repository.name), repositoryKeys(list)];
+};
 
 const threadAccess = `(r.requester=$1 OR EXISTS (
   SELECT 1 FROM runs source WHERE source.id::text=r.issue_snapshot->'_eniloo_feedback'->>'run'
@@ -72,7 +99,7 @@ const threadAccess = `(r.requester=$1 OR EXISTS (
 
 type RunCompletion = { id: string; title: string; finishedAt: number };
 
-export async function getRunCompletions(userId: string, repository: Repository, since: number) {
+export async function getRunCompletions(userId: string, repositories: Repository | Repository[], since: number) {
   const result = await pool.query<{ checkedAt: number; runs: RunCompletion[] }>(`
     SELECT (EXTRACT(EPOCH FROM statement_timestamp()) * 1000)::double precision AS "checkedAt",
       COALESCE(json_agg(json_build_object(
@@ -81,22 +108,22 @@ export async function getRunCompletions(userId: string, repository: Repository, 
       ) ORDER BY j.finished_at, r.id), '[]'::json) AS runs
     FROM runs r
     JOIN jobs j ON j.run_id=r.id
-    WHERE r.repository=$2 AND COALESCE(r.issue_snapshot->>'_eniloo_repository_id',$3)=$3
+    WHERE ${inRepositories}
       AND r.status='completed' AND j.finished_at >= to_timestamp($4::double precision / 1000)
-      AND ${threadAccess}`, [userId, repository.name, String(repository.id), since]);
+      AND ${threadAccess}`, [userId, ...repositoryValues(repositories), since]);
   return result.rows[0];
 }
 
-export async function getThreadRuns(userId: string, repository: Repository) {
-  const result = await pool.query<{ id: string; issue_number: number | null; title: string | null; status: string; created_at: Date; updated_at: Date; last_reply_id: string | null; pull_request_url: string | null; own: boolean; parent_run_id: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null }>(`
-    SELECT r.id::text, r.issue_number, r.issue_snapshot->>'title' AS title, r.status, r.created_at, r.updated_at, r.requester=$1 AS own, r.issue_snapshot->>'_eniloo_parent_run' AS parent_run_id,
+export async function getThreadRuns(userId: string, repositories: Repository | Repository[]) {
+  const result = await pool.query<{ repository: string; repository_id: string | null; id: string; issue_number: number | null; title: string | null; status: string; created_at: Date; updated_at: Date; last_reply_id: string | null; pull_request_url: string | null; own: boolean; parent_run_id: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null }>(`
+    SELECT r.id::text, r.repository, r.issue_snapshot->>'_eniloo_repository_id' AS repository_id, r.issue_number, r.issue_snapshot->>'title' AS title, r.status, r.created_at, r.updated_at, r.requester=$1 AS own, r.issue_snapshot->>'_eniloo_parent_run' AS parent_run_id,
       r.issue_snapshot->'_eniloo_workflow'->>'id' AS workflow_id,
       r.issue_snapshot->'_eniloo_workflow'->>'name' AS workflow_name,
       r.issue_snapshot->'_eniloo_workflow'->>'version' AS workflow_version,
       (SELECT e.message FROM run_events e WHERE e.run_id=r.id AND e.kind='pull_request' ORDER BY e.id DESC LIMIT 1) AS pull_request_url,
       (SELECT m.id::text FROM thread_messages m WHERE m.run_id=r.id AND m.role='assistant' ORDER BY m.id DESC LIMIT 1) AS last_reply_id
-    FROM runs r WHERE r.repository=$2 AND COALESCE(r.issue_snapshot->>'_eniloo_repository_id',$3)=$3
-      AND ${threadAccess} ORDER BY r.id DESC`, [userId, repository.name, String(repository.id)]);
+    FROM runs r WHERE ${inRepositories}
+      AND ${threadAccess} ORDER BY r.id DESC`, [userId, ...repositoryValues(repositories)]);
   return result.rows.map(({ pull_request_url, ...run }) => ({
     ...run,
     has_pull_request: pull_request_url !== null,

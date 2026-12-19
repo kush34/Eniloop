@@ -1,14 +1,13 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ComposerField } from './composer-field';
 import { ArrowUp, Check, FolderGit2, Search } from 'lucide-react';
 import { ProviderLogo } from '../components/ui';
 import type { IssueSummary } from '../lib/github';
 import { ModelPicker } from '../components/model-picker';
 import { useExecutionCache } from './execution-cache';
-import { homeHref, useHomeCache } from './thread-navigation';
+import { useHomeCache } from './thread-navigation';
 import type { HomeWorkspace } from '../lib/home-data';
 import { navigateWorkspace } from './workspace-navigation';
 import { usePullRequestPreference } from './pull-request-preference';
@@ -20,61 +19,59 @@ import { MachinePicker } from './machine-picker';
 import { AgentModePicker } from './agent-mode-picker';
 import { isAgentModeShortcut, nextAgentMode, type AgentMode } from '../lib/agent-mode';
 import type { RemoteMachine } from './remote-machines';
-import { ThreadPrompt } from './thread-prompt';
+import { ThinkingReply, ThreadPrompt } from './thread-prompt';
 
-type Props = { models: string[]; defaultModel: string; csrf: string; repository: { id: number; name: string }; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string; machines?: RemoteMachine[]; projectLoading: boolean; modelsLoading: boolean; onBusyChange: (busy: boolean) => void; onThreadCreated: (key: string, prompt: string) => void };
+type Props = { models: string[]; chatModels: string[]; defaultModel: string; csrf: string; repository: HomeWorkspace['repository']; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string; machines?: RemoteMachine[]; projectLoading: boolean; modelsLoading: boolean; onBusyChange: (busy: boolean) => void; onThreadCreated: (key: string, prompt: string, chatModel?: string) => void; beforeComposer?: ReactNode; children?: ReactNode };
 
-export function Composer({ models, defaultModel, csrf, repository, repositories, issues, files = [], defaultIssue = '', machines = [], projectLoading, modelsLoading, onBusyChange, onThreadCreated }: Props) {
-  const router = useRouter();
-  const { refresh, selectProject } = useHomeCache();
-  const { refresh: refreshExecutions, reset: resetExecutions } = useExecutionCache();
+export function Composer({ models: agentModels, chatModels, defaultModel, csrf, repository, repositories, issues, files = [], defaultIssue = '', machines = [], projectLoading, modelsLoading, onBusyChange, onThreadCreated, beforeComposer, children }: Props) {
+  const { refresh, switchProject, projectSaved } = useHomeCache();
+  const { refresh: refreshExecutions } = useExecutionCache();
   const request = useRef<{ prompt: string; model: string; publish: boolean; agentMode: AgentMode; key: string } | null>(null);
   const [preferredModel, setModel] = useState('');
+  const [mode, setMode] = useState('agent');
+  const chatting = !repository || mode === 'chat';
+  const listed = chatting ? chatModels : agentModels;
+  // Offer the default while the list loads; the server checks the model again on send.
+  const models = !listed.length && modelsLoading && defaultModel ? [defaultModel] : listed;
   const model = models.includes(preferredModel) ? preferredModel : models.includes(defaultModel) ? defaultModel : models[0] ?? '';
   const [remoteModel, setRemoteModel] = useState('');
   const [pendingPrompt, setPendingPrompt] = useState('');
   const pending = !!pendingPrompt;
-  const [mode, setMode] = useState('agent');
   const [agentMode, setAgentMode] = useState<AgentMode>('auto');
   const [destination, setDestination] = useState('e2b');
   const remote = destination !== 'e2b';
   const machine = machines.find(item => item.id === destination);
   const createPullRequest = usePullRequestPreference();
   const [error, setError] = useState('');
-  const [switching, setSwitching] = useState<string | null>(null);
   useEffect(() => {
-    onBusyChange(pending || !!switching);
+    onBusyChange(pending);
     return () => onBusyChange(false);
-  }, [onBusyChange, pending, switching]);
-  async function switchRepository(id: string) {
-    if (pending || switching || id === String(repository.id)) return;
-    setSwitching(id); setError('');
-    const data = new FormData(); data.set('csrf', csrf); data.set('repository', id); data.set('return_to', 'home'); data.set('response', 'json');
-    try {
-      const response = await fetch('/api/repository', { method: 'POST', body: data });
-      if (!response.ok) throw new Error();
-      const selection: Pick<HomeWorkspace, 'scope' | 'repository'> = await response.json();
-      if (String(selection.repository.id) !== id) throw new Error();
-      request.current = null;
-      setValue(current => defaultIssue && current === `#${defaultIssue}` ? '' : current);
-      selectProject(selection, csrf);
-      resetExecutions();
-      if (new URLSearchParams(window.location.search).has('issue')) navigateWorkspace(homeHref);
-      router.refresh();
-    } catch { setError('Unable to switch repositories. Please try again.'); }
-    finally { setSwitching(null); }
+  }, [onBusyChange, pending]);
+  function switchRepository(id: string) {
+    const next = repositories.find(item => String(item.id) === id);
+    if (!repository || pending || !next || next.id === repository.id) return;
+    setError('');
+    request.current = null;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('issue')) {
+      url.searchParams.delete('issue');
+      window.history.replaceState(null, '', url);
+    }
+    void switchProject(next, csrf).then(saved => {
+      if (saved) refreshExecutions();
+      else setError('Unable to switch repositories. Please try again.');
+    });
   }
   const [value, setValue] = useState(defaultIssue ? `#${defaultIssue}` : '');
-  function openThread(search: string, href: string, key: string, prompt: string) {
-    if (window.location.search !== search) {
-      setPendingPrompt('');
-      return;
-    }
-    onThreadCreated(key, prompt);
+  function openThread(search: string, href: string, key: string, prompt: string, chatModel?: string) {
+    setPendingPrompt('');
+    setValue('');
+    if (window.location.search !== search) return;
+    onThreadCreated(key, prompt, chatModel);
     navigateWorkspace(href);
   }
   async function submit(prompt: string) {
-    if (pending || switching) return;
+    if (pending) return;
     if (remote) {
       if (!machine?.online || !prompt.trim() || prompt.trim().startsWith('/') || prompt.length > 16000) return;
       const search = window.location.search;
@@ -88,7 +85,8 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
       }
       return;
     }
-    if (mode === 'chat') { if (prompt.trim()) await startChat(prompt.trim()); return; }
+    if (chatting) { if (prompt.trim()) await startChat(prompt.trim()); return; }
+    if (!repository) return;
     const { number, instructions, noPr } = parseAgentRequest(prompt);
     const publishTask = createPullRequest && !noPr;
     if (!number && !instructions) return;
@@ -111,6 +109,7 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     if (instructions) data.set('prompt', instructions);
     setPendingPrompt(prompt); setError('');
     try {
+      if (!await projectSaved()) throw new Error('Unable to switch repositories. Please try again.');
       const response = await fetch('/api/runs', { method: 'POST', body: data });
       if (!response.ok) throw new Error(await response.text());
       const { id } = await response.json();
@@ -128,56 +127,57 @@ export function Composer({ models, defaultModel, csrf, repository, repositories,
     const search = window.location.search;
     setPendingPrompt(prompt); setError('');
     try {
-      const response = await fetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf, repository: repository.id, model, prompt }) });
+      if (!await projectSaved()) throw new Error('Unable to switch repositories. Please try again.');
+      const response = await fetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf, repository: repository?.id ?? null, model, prompt }) });
       if (!response.ok) throw new Error(response.status >= 500 ? 'Unable to start the chat. Please try again.' : await response.text());
       const { id } = await response.json();
       if (typeof id !== 'string' || !/^\d+$/.test(id)) throw new Error('Invalid chat response.');
-      openThread(search, `/?tab=home&chat=${encodeURIComponent(id)}`, `chat-${id}`, prompt);
+      openThread(search, `/?tab=home&chat=${encodeURIComponent(id)}`, `chat-${id}`, prompt, model);
       refresh();
     } catch (failure) {
       setPendingPrompt('');
       setError(failure instanceof Error && failure.message ? failure.message : 'Unable to start the chat. Please try again.');
     }
   }
-  if (pendingPrompt) return <div className="thread-ask-log"><ThreadPrompt text={pendingPrompt} status="Starting thread…"/></div>;
-  const chatting = mode === 'chat';
   const parsed = parseAgentRequest(value);
   const waitingForIssue = !remote && !chatting && !!parsed.number && projectLoading;
-  const blocked = waitingForIssue || pending || !!switching || !value.trim() || (remote ? !machine?.online || value.trim().startsWith('/') || value.length > 16000 : !model || (!chatting && !parsed.number && !parsed.instructions));
-  const modelPicker = (remote ? machine?.snapshot.models?.length : models.length) ? <ModelPicker className="home-model-picker" models={remote ? machine!.snapshot.models!.map(item => ({ id: item.id, name: item.name })) : models.map(name => ({ id: name, name: modelLabel(name), provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={remote ? (machine?.snapshot.models?.some(item => item.id === remoteModel) ? remoteModel : machine?.snapshot.models?.[0]?.id ?? '') : model} onChange={remote ? setRemoteModel : setModel} disabled={pending || !!switching}/> : <button type="button" className="composer-select-trigger" disabled>{modelsLoading && !remote ? 'Loading models…' : 'No models available'}</button>;
-  return <>
-    <ProjectHeading repository={repository} repositories={repositories}
-      disabled={pending || !!switching || remote} onChange={switchRepository}/>
-    <p className="home-lede">Describe a task for the agent, or switch to Chat mode.</p>
-    <div className="home-prompt" onKeyDown={event => { if (!remote && !chatting && !pending && !switching && isAgentModeShortcut(event)) { event.preventDefault(); setAgentMode(current => nextAgentMode(current)); } }}>
+  const blocked = waitingForIssue || pending || !value.trim() || (remote ? !machine?.online || value.trim().startsWith('/') || value.length > 16000 : !model || (!chatting && !parsed.number && !parsed.instructions));
+  const modelPicker = (remote ? machine?.snapshot.models?.length : models.length) ? <ModelPicker className="home-model-picker" models={remote ? machine!.snapshot.models!.map(item => ({ id: item.id, name: item.name })) : models.map(name => ({ id: name, name: modelLabel(name), provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={remote ? (machine?.snapshot.models?.some(item => item.id === remoteModel) ? remoteModel : machine?.snapshot.models?.[0]?.id ?? '') : model} onChange={remote ? setRemoteModel : setModel} disabled={pending}/> : <button type="button" className="composer-select-trigger" disabled>{modelsLoading && !remote ? 'Loading models…' : 'No models available'}</button>;
+  return <div className={pending ? 'thread-chat' : 'home-compose'}><div className={pending ? 'thread-ask' : undefined}>
+    {pending ? <div className="thread-ask-scroll" role="log"><ThreadPrompt text={pendingPrompt}/><ThinkingReply/></div> : <>
+    {beforeComposer}
+    {repository ? <ProjectHeading repository={repository} repositories={repositories}
+      disabled={pending || remote} onChange={switchRepository}/> : <h1>New chat</h1>}
+    {repository && <p className="home-lede">Describe a task for the agent, or switch to Chat mode.</p>}
+    </>}
+    <div className="home-prompt" onKeyDown={event => { if (!remote && !chatting && !pending && isAgentModeShortcut(event)) { event.preventDefault(); setAgentMode(current => nextAgentMode(current)); } }}>
     <div className="composer-box">
-      <label htmlFor="home-issue" className="sr-only">Describe a task or chat with the model</label>
-      <ComposerField id="home-issue" value={value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={remote ? [] : issues} files={remote ? [] : files} repository={repository.name} disabled={pending} describedBy="issue-help" placeholder={remote ? 'Describe a task for this machine' : 'Ask anything. # issues, @ files'}/>
-      <p id="issue-help" className="sr-only">{remote ? 'Uses the workspace selected in the machine’s CLI.' : <>Describe a task or type # to select an issue, @ to mention a file{!chatting && ', Shift+Tab to switch agent mode'}</>}</p>
+      <label htmlFor="home-issue" className="sr-only">{chatting ? 'Chat message' : 'Describe a task'}</label>
+      <ComposerField id="home-issue" value={pending ? '' : value} onChange={setValue} onSubmit={() => !blocked && void submit(value)} issues={remote || chatting ? [] : issues} files={remote || chatting ? [] : files} repository={repository?.name ?? ''} disabled={pending} describedBy="issue-help" placeholder={pending ? 'Send a follow-up…' : remote ? 'Describe a task for this machine' : chatting ? 'Ask anything' : 'Ask anything. # issues, @ files'}/>
+      <p id="issue-help" className="sr-only">{chatting ? 'Type a message to start a chat.' : remote ? 'Uses the workspace selected in the machine’s CLI.' : <>Describe a task or type # to select an issue, @ to mention a file, or Shift+Tab to switch agent mode</>}</p>
       <div className="composer-bar">
-        <div className="composer-mode" role="group" aria-label="Mode">
-          <button type="button" aria-pressed={chatting} disabled={pending || !!switching || remote} onClick={() => setMode('chat')}>Chat</button>
-          <button type="button" aria-pressed={!chatting} disabled={pending || !!switching} onClick={() => setMode('agent')}>Agent</button>
-        </div>
+        {repository && <div className="composer-mode" role="group" aria-label="Mode">
+          <button type="button" aria-pressed={chatting} disabled={pending || remote} onClick={() => setMode('chat')}>Chat</button>
+          <button type="button" aria-pressed={!chatting} disabled={pending} onClick={() => setMode('agent')}>Agent</button>
+        </div>}
         <span className="composer-spacer"/>{modelPicker}
-        <button type="button" className="composer-send" disabled={blocked} aria-label={pending ? 'Starting…' : chatting ? 'Start chat' : 'Start run'} title={chatting ? 'Start chat' : 'Start run'} onClick={() => void submit(value)}><ArrowUp size={18} aria-hidden="true"/></button>
+        <button type="button" className="composer-send" disabled={blocked} aria-label="Send message" title="Send message" onClick={() => void submit(value)}><ArrowUp size={18} aria-hidden="true"/></button>
       </div>
     </div>
-    <div className="composer-foot">
-      <MachinePicker machines={machines} value={destination} disabled={pending || !!switching} onChange={value => { setDestination(value); if (value !== 'e2b') setMode('agent'); }}/>
+    {repository && <div className="composer-foot">
+      <MachinePicker machines={machines} value={destination} disabled={pending} onChange={value => { setDestination(value); if (value !== 'e2b') setMode('agent'); }}/>
       <span className="composer-spacer"/>
-      {!remote && !chatting && <AgentModePicker mode={agentMode} disabled={pending || !!switching} onChange={setAgentMode}/>}
-    </div>
-    {!models.length && !remote && !modelsLoading && <p className="notice" role="alert">No tool-capable models available. Check the SIE connection.</p>}
+      {!remote && !chatting && <AgentModePicker mode={agentMode} disabled={pending} onChange={setAgentMode}/>}
+    </div>}
+    {!models.length && !remote && !modelsLoading && <p className="notice" role="alert">{chatting ? 'No chat models available.' : 'No tool-capable models available.'} Check the SIE connection.</p>}
     {error && <p className="notice" role="alert">{error}</p>}
-    {(switching || (!remote && projectLoading)) && <p className="composer-hint" role="status">
-      {switching ? 'Switching project…' : 'Loading issues and files…'}
-    </p>}
+    {!remote && !chatting && projectLoading && /[#@]/.test(value) && <p className="composer-hint" role="status">Loading issues and files…</p>}
     </div>
-  </>;
+  </div>{!pending && children}</div>;
 }
 
-function ProjectHeading({ repository, repositories, disabled, onChange }: Pick<Props, 'repository' | 'repositories'> & {
+function ProjectHeading({ repository, repositories, disabled, onChange }: Pick<Props, 'repositories'> & {
+  repository: NonNullable<Props['repository']>;
   disabled: boolean; onChange: (id: string) => void;
 }) {
   const listId = useId();

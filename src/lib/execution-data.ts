@@ -9,8 +9,9 @@ type Run = Awaited<ReturnType<typeof getThreadRun>>;
 export type ExecutionSummary = Omit<RunSummary, 'own' | 'created_at'> & { created_at: string };
 export type ExecutionRun = Omit<Run, 'created_at'> & { created_at: string };
 export type ExecutionProposals = (Omit<Awaited<ReturnType<typeof getProposals>>[number], 'created_at'> & { created_at: string })[] | null;
-export type ExecutionDetail = { run: ExecutionRun; proposals: ExecutionProposals; canApprove: boolean; canMerge: boolean; pullRequest: PullRequestView | null };
-export type ExecutionWorkspace = { scope: string; csrf?: string; userId: string; connected?: boolean; repository: { id: number; name: string } };
+export type ExecutionDetail = { repository: { id: number; name: string }; connected: boolean; run: ExecutionRun; proposals: ExecutionProposals; canApprove: boolean; canMerge: boolean; pullRequest: PullRequestView | null };
+// `repository` is the selected project, which new runs start in. The list and details cover every project.
+export type ExecutionWorkspace = { scope: string; csrf: string; userId: string; repository: { id: number; name: string } | null };
 export type ExecutionIssues = { issues: Pick<Issue, 'number' | 'title'>[]; error?: string };
 export type ExecutionResponse = { status: 'disconnected' } | {
   status: 'ready';

@@ -1,9 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { mergePullRequest } from '../../../../worker/github/publish.ts';
 import { config, equal, getSession, repositories } from '../../../../lib/github';
-import { getConnection } from '../../../../lib/connections';
 import { captureServerEvent } from '../../../../lib/posthog-server';
-import { getThreadRun } from '../../../../lib/runs';
+import { getThreadRun, runRepository } from '../../../../lib/runs';
 
 export async function POST(request: NextRequest) {
   try {
@@ -14,9 +13,7 @@ export async function POST(request: NextRequest) {
     if (!equal(form.get('csrf'), session.csrf)) return new NextResponse('Forbidden', { status: 403 });
     const id = form.get('run');
     if (typeof id !== 'string' || !/^[1-9]\d{0,17}$/.test(id)) return new NextResponse('Invalid run.', { status: 400 });
-    const saved = await getConnection(session.userId);
-    const repository = saved && (await repositories(session.token)).find(item =>
-      item.id === saved.id && item.installation === saved.installation && item.name === saved.name);
+    const repository = (await runRepository(id, await repositories(session.token)))?.repository;
     if (!repository) return new NextResponse('Repository is no longer accessible.', { status: 403 });
     const run = await getThreadRun(session.userId, repository, id);
     const pullRequest = run?.events.findLast(event => event.kind === 'pull_request' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(event.message))?.message;

@@ -35,3 +35,29 @@ test('thread lists include the latest assistant reply and run update', { skip: !
     await pool.end();
   }
 });
+
+test('runs and chats list across accessible projects only', { skip: !database }, async () => {
+  process.env.DATABASE_URL = database;
+  const { getChats } = await import('./thread-chat.ts');
+  const { attentionRunIds, getThreadRuns, runRepository } = await import('./runs.ts');
+  const pool = new pg.Pool({ connectionString: database });
+  const user = 'projects-test-user';
+  const [one, two, hidden] = [1, 2, 3].map(n => ({ id: 880 + n, installation: n, name: `projects/repo-${n}` }));
+  try {
+    const ids: string[] = [];
+    for (const repo of [one, two, hidden]) {
+      ids.push((await pool.query("INSERT INTO runs (request_key, requester, repository, issue_snapshot, base_sha, status) VALUES ($1,$2,$3,$4,$5,'failed') RETURNING id::text", [`projects-${repo.id}-${Date.now()}`, user, repo.name, { title: 'Task', _eniloo_repository_id: String(repo.id) }, 'a'.repeat(40)])).rows[0].id);
+      await pool.query("INSERT INTO chats (requester, repository, repository_id, model, title, prompt) VALUES ($1,$2,$3,'model','Chat','Hi')", [user, repo.name, repo.id]);
+    }
+    const available = [one, two];
+    assert.deepEqual((await getThreadRuns(user, available)).map(run => run.repository).sort(), [one.name, two.name]);
+    assert.deepEqual((await getChats(user, available)).map(chat => chat.repository).sort(), [one.name, two.name]);
+    assert.deepEqual((await attentionRunIds(user, available)).sort(), [`${user}:${one.id}:${ids[0]}`, `${user}:${two.id}:${ids[1]}`].sort());
+    assert.equal((await runRepository(ids[1], available))?.repository.id, two.id);
+    assert.equal(await runRepository(ids[2], available), undefined);
+  } finally {
+    await pool.query('DELETE FROM chats WHERE requester=$1', [user]);
+    await pool.query('DELETE FROM runs WHERE requester=$1', [user]);
+    await pool.end();
+  }
+});

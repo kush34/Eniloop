@@ -466,7 +466,7 @@ button.composer-select-trigger:hover { background: var(--surface-2); }
 .thread-request, .thread-reply { border-radius: var(--radius-md); }
 
 /* Workflow editor */
-.workflow-editor-head { height: 56px; padding: 0 var(--space-5); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.workflow-editor-head { min-height: 56px; padding: var(--space-2) var(--space-5); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .workflow-editor-head h1 { font-size: var(--text-md); font-weight: 600; letter-spacing: 0; }
 .workflow-name-cell { width: 100%; max-width: 0; }
 .workflow-identity { display: flex; align-items: center; gap: 14px; min-width: 0; }
@@ -488,17 +488,49 @@ button.composer-select-trigger:hover { background: var(--surface-2); }
 .workflow-toolbar button { height: 30px; border: 0; background: none; color: var(--text-body); }
 .workflow-toolbar button:hover { background: var(--surface-3); color: var(--text); }
 .workflow-toolbar span { min-width: 44px; text-align: center; color: var(--muted); }
+button.composer-select-trigger.dropdown-trigger.exec-projects { width: 200px; }
 .workflow-toolbar .dropdown-trigger { width: auto; height: 30px; border: 0; background: var(--surface-3); }
 .workflow-editor .workflow-node, .thread-workflow-canvas .workflow-node { border-radius: var(--radius-lg); background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--text); }
 .workflow-node[data-selected="true"] { background: var(--surface-2); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.workflow-side { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--surface); }
-.workflow-side > .ui-tabs { padding: 0 var(--space-3); }
+.workflow-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--border); background: var(--surface); }
+.workflow-side-header { display: flex; flex: none; align-items: center; padding: 0 var(--space-3); border-bottom: 1px solid var(--border); }
+.workflow-side-header .ui-tabs { flex: 1; border-bottom: 0; }
+.workflow-side-header .ui-tab { height: 40px; border-radius: 0; }
+.workflow-side-header .workflow-dismiss { display: grid; width: 32px; place-items: center; border-radius: var(--radius-md); }
 .workflow-side-body { flex: 1; min-height: 0; overflow: auto; }
-.workflow-side-empty { margin: 0; padding: var(--space-4); color: var(--muted); font-size: var(--text-base); }
 .workflow-side .workflow-inspector { position: static; width: auto; max-height: none; margin: 0; padding: var(--space-4); border: 0; border-radius: 0; box-shadow: none; background: none; }
-.workflow-side .workflow-assistant { position: static; flex: 1; width: auto; min-height: 0; border: 0; box-shadow: none; display: flex; flex-direction: column; background: none; }
-.workflow-side .workflow-assistant-head { display: none; }
-.workflow-editor .workflow-suggestion { text-align: left; height: auto; padding: 10px var(--space-3); border-radius: var(--radius-md); background: none; font-weight: 400; line-height: 1.45; }
+.workflow-assistant { display: flex; flex: 1; flex-direction: column; min-height: 0; font-size: var(--text-base); }
+.workflow-assistant-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--space-4); overflow-wrap: anywhere; }
+.workflow-assistant-body > p:first-child { margin-top: 0; }
+.workflow-assistant-body > p:first-child:not(.workflow-assistant-message) { color: var(--text-body); }
+.workflow-suggestions { display: grid; gap: var(--space-2); }
+.workflow-editor .workflow-suggestion {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
+    height: auto; padding: var(--space-2) var(--space-3); text-align: left; font-weight: 400; line-height: 1.45;
+    border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); color: var(--text);
+}
+.workflow-editor .workflow-suggestion:hover { background: var(--surface-3); border-color: var(--border-strong); }
+.workflow-suggestion svg { flex: none; color: var(--muted); }
+.workflow-assistant-footer { flex: none; padding: var(--space-3); border-top: 1px solid var(--border); }
+.workflow-assistant-review { display: flex; justify-content: flex-end; align-items: center; margin-bottom: var(--space-2); }
+.workflow-assistant-review > span { color: var(--success); }
+.workflow-assistant-form { background: var(--surface-2); }
+.workflow-assistant-form:focus-within { border-color: var(--accent-ring); }
+.workflow-assistant-form .composer-bar { justify-content: space-between; flex-wrap: nowrap; padding: var(--space-2) var(--space-3); }
+.workflow-assistant-form .composer-hint { padding: 0; }
+.workflow-editor .composer-send { height: 40px; padding: 0; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+    .workflow-assistant-spinner { animation: loading-indicator-spin 1s linear infinite; }
+}
+@media (max-width: 1050px) {
+    .workflow-editor[data-side="open"] { grid-template-columns: minmax(0, 1fr); }
+    .workflow-side { position: absolute; inset: 0 0 0 auto; z-index: 4; width: min(360px, 100%); box-shadow: var(--shadow-edge); }
+}
+@media (max-width: 700px) {
+    .workflow-side { width: 100%; }
+    .workflow-assistant-form .composer-field textarea { font-size: 16px; }
+    .workflow-assistant-form .composer-bar { flex-wrap: nowrap; }
+}
 
 /* Loops list */
 .loops-list { max-width: var(--page-max); margin: 0 auto; padding: var(--space-6); }
@@ -602,6 +634,8 @@ aside#main-sidebar {
 .thread-prompt-actions .ui-btn.run-icon-btn { width: 28px; height: 28px; border-color: transparent; background: transparent; color: var(--muted); }
 .thread-prompt-actions .ui-btn.run-icon-btn:hover { background: var(--surface-2); color: var(--text); }
 .thread-ask-answer { color: var(--text-body); }
+.thread-thinking { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--text-sm); }
+.thread-thinking p { margin: 0; }
 .thread-ask-answer :is(p, ul, ol, pre, blockquote, h3, h4, h5) { margin: 0; }
 /* The global button look would turn the reply's icon buttons into primary buttons. */
 button[data-slot="streaming-response-button"] { height: 32px; width: 32px; padding: 0; gap: 0; border-radius: 999px; background: none; color: inherit; font-weight: inherit; }

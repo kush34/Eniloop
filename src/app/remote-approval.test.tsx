@@ -34,6 +34,19 @@ test('sandbox approvals render before the thread input', async () => {
   assert.ok(html.indexOf('Permission requested') < html.indexOf('data-slot="prompt-box-input"'));
 });
 
+test('an opening chat shows the sent message and thinking animation with the composer visible', async () => {
+  const { ThreadChat } = await import('./thread-chat');
+  const { HomeCacheProvider } = await import('./thread-navigation');
+  const html = renderToStaticMarkup(createElement(HomeCacheProvider, null, createElement(ThreadChat, {
+    endpoint: '/api/chats/1/messages', csrf: 'csrf', initial: [], title: 'Chat', opening: 'Explain the task.',
+    suggestions: ['Ask a follow-up…'], workingKey: 'chat-1', onChanged: () => {},
+  })));
+  assert.match(html, /Explain the task\./);
+  assert.match(html, /Thinking…/);
+  assert.match(html, /data-slot="streaming-response-caret"/);
+  assert.match(html, /data-slot="prompt-box-input"/);
+});
+
 test('remote transcript shows icons and switches between send and stop controls', () => {
   const session = { ...machine.snapshot.sessions![0], busy: true, confirm: false, question: undefined, questionId: undefined, runId: 'run-1', entries: [{ kind: 'message', role: 'user', text: 'Check it' }, { kind: 'notice', text: 'npm test', tool: 'shell' }, { kind: 'message', role: 'assistant', text: 'Done' }] };
   const html = renderToStaticMarkup(createElement(RemoteThread, { machine: { ...machine, snapshot: { sessions: [session] } }, sessionId: session.id, csrf: 'csrf', loaded: true }));

@@ -36,7 +36,7 @@ export async function TicketsView({ selectedRepo }: { selectedRepo?: string }) {
     return <Tickets key={allRepositories ? 'all' : `${repo.id}:${repo.installation}`} repository={repo} repositories={repos} csrf={session.csrf}
       allRepositories={allRepositories} issues={failedRepositories.length === results.length ? undefined : tickets} failedRepositories={failedRepositories} labels={labels}
       labelsByRepository={labelResults} workflows={workflowResult?.map(({ id, version, name }) => ({ id, version, name })) ?? null}
-      canRunRepositoryId={saved?.id} runs={results.some(result => result.runs.status === 'rejected') ? undefined : runs}/>;
+      runs={results.some(result => result.runs.status === 'rejected') ? undefined : runs}/>;
   } catch {
     return <Page>
       <PageHeader title="Tickets"/>

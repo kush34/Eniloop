@@ -184,9 +184,9 @@ export function Sidebar({ activeTab: serverTab, user, attention = [], scope = ''
   const { setMode } = useContext(SidebarContext);
   const { cache } = useHomeCache();
   const { values, now } = useDispositions();
-  const cachedAttention = activeTab === 'Home' && cache.workspace?.scope === scope ? cache.list?.data.attention : undefined;
+  const cachedAttention = activeTab === 'Home' && cache.workspace?.scope.startsWith(`${scope}:`) ? cache.list?.data.attention : undefined;
   const liveAttention = useSidebarValue(cachedAttention ?? attention, attention);
-  const count = liveAttention.filter(id => { const state = values[`${scope}:${id}`]; return !(state?.settled === true || (state?.until && state.until > now)); }).length;
+  const count = liveAttention.filter(id => { const state = values[id]; return !(state?.settled === true || (state?.until && state.until > now)); }).length;
   return <aside id="main-sidebar">
     <div className="side-brand">
       <WorkspaceLink href="/?tab=home" className="side-logo" aria-label="EniLoop home"><BrandLogo height={12}/><span className="side-wordmark">EniLoop</span></WorkspaceLink>

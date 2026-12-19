@@ -16,7 +16,7 @@ import { nearThreadBottom, remoteNoticeType } from '../lib/remote-thread-view';
 import type { ThreadSummary } from '../lib/threads';
 import { ChildThreads, ParentThreadLink } from './child-threads';
 import { AgentModePicker } from './agent-mode-picker';
-import { CopyPrompt, ThreadPrompt } from './thread-prompt';
+import { CopyPrompt, PendingThread, ThinkingReply, ThreadPrompt } from './thread-prompt';
 import { CopyRunLogs } from './copy-run-logs';
 import { agentModes, isAgentModeShortcut, nextAgentMode, type AgentMode } from '../lib/agent-mode';
 import styles from './remote-machines.module.css';
@@ -194,8 +194,9 @@ export function RemoteNewThread({ machines, csrf, onThreadCreated }: { machines:
       setError(cause instanceof Error ? cause.message : 'Unable to start thread.');
     });
   }
-  if (pending) return <ThreadPrompt text={text} status="Starting thread…"/>;
-  return <form className="home-prompt" onSubmit={submit}><div className="composer-box"><label className="sr-only" htmlFor="remote-new-task">Task</label><textarea className={styles.newTask} id="remote-new-task" value={text} onChange={event => setText(event.target.value)} maxLength={16000} rows={4} placeholder="Describe a task"/><p className="composer-hint">{destination === 'e2b' ? 'Connect a repository to run on E2B.' : 'Uses the workspace and model selected in the machine’s CLI.'}</p><div className="composer-bar"><div className="composer-selects"><MachinePicker machines={machines} value={destination} disabled={pending} onChange={setDestination}/></div><span className="composer-spacer"/><Button type="submit" variant="primary" disabled={!machine?.online || pending || !text.trim() || text.trim().startsWith('/')}>{pending ? 'Starting…' : 'Start run'}</Button></div></div>{error && <p className="notice" role="alert">{error}</p>}</form>;
+  return <form className="home-prompt" onSubmit={submit}>
+    {pending && <div className="thread-ask-log" role="log"><ThreadPrompt text={text}/><ThinkingReply/></div>}
+    <div className="composer-box"><label className="sr-only" htmlFor="remote-new-task">Task</label><textarea className={styles.newTask} id="remote-new-task" value={pending ? '' : text} disabled={pending} onChange={event => setText(event.target.value)} maxLength={16000} rows={4} placeholder={pending ? 'Send a follow-up…' : 'Describe a task'}/><p className="composer-hint">{destination === 'e2b' ? 'Connect a repository to run on E2B.' : 'Uses the workspace and model selected in the machine’s CLI.'}</p><div className="composer-bar"><div className="composer-selects"><MachinePicker machines={machines} value={destination} disabled={pending} onChange={setDestination}/></div><span className="composer-spacer"/><Button type="submit" variant="primary" disabled={!machine?.online || pending || !text.trim() || text.trim().startsWith('/')}>Send message</Button></div></div>{error && <p className="notice" role="alert">{error}</p>}</form>;
 }
 
 export function RemoteThread({ machine, sessionId, csrf, loaded, threads = [], previewPrompt }: { machine?: RemoteMachine; sessionId: string; csrf: string; loaded: boolean; threads?: ThreadSummary[]; previewPrompt?: string }) {
@@ -245,9 +246,8 @@ export function RemoteThread({ machine, sessionId, csrf, loaded, threads = [], p
     following.current = true; setShowBottom(false);
     void send({ type: 'input', session: session.id, text: sentText, expected }).then(sent => { if (!sent) { setOptimistic(null); setText(current => current || sentText); } });
   }
-  if (!machine || !session) return <div className="thread-chat">{previewPrompt
-    ? <ThreadPrompt text={previewPrompt} status={loaded ? 'Waiting for the machine to start the thread…' : 'Connecting to the machine…'}/>
-    : <div className={styles.empty}><Terminal size={24}/><h2>{loaded ? 'Waiting for the session' : 'Loading session…'}</h2><p>{loaded ? 'The machine may be starting the thread or may be offline.' : 'Connecting to the machine.'}</p></div>}</div>;
+  if (!machine || !session) return previewPrompt ? <PendingThread prompt={previewPrompt}/> : <div className="thread-chat">
+    <div className={styles.empty}><Terminal size={24}/><h2>{loaded ? 'Waiting for the session' : 'Loading session…'}</h2><p>{loaded ? 'The machine may be starting the thread or may be offline.' : 'Connecting to the machine.'}</p></div></div>;
   const shownMode = mode ?? session.mode;
   function changeMode(next: AgentMode) {
     if (!machine?.online || !session || pending) return;
@@ -259,7 +259,7 @@ export function RemoteThread({ machine, sessionId, csrf, loaded, threads = [], p
   }
   const running = session.busy || !!optimistic;
   return <div className={`thread-chat ${styles.thread}`}><div className={styles.threadHeader}><div><ParentThreadLink id={remoteThreadId(machine.id, session.id)} threads={threads}/><p><Monitor size={14}/> {machine.online ? session.activity : 'Offline'}</p></div><div className={styles.actions}><ChildThreads parentId={remoteThreadId(machine.id, session.id)} threads={threads}/></div></div>
-    <div className={styles.messages} ref={scroll} onScroll={event => { const el = event.currentTarget; const atBottom = nearThreadBottom(el.scrollHeight, el.scrollTop, el.clientHeight); following.current = atBottom; setShowBottom(!atBottom); }} aria-live="polite">{previewPrompt && !session.entries.some(entry => entry.role === 'user') && <ThreadPrompt text={previewPrompt} status="Starting thread…"/>}{session.entries.filter(entry => !(entry.kind === 'notice' && ((session.confirm && entry.text === session.question) || /^Mode: (?:auto|plan|supervised)(?: \(applies to upcoming actions; running commands and pending approvals remain in effect\))?$/.test(entry.text)))).map((entry, index) => {
+    <div className={styles.messages} ref={scroll} onScroll={event => { const el = event.currentTarget; const atBottom = nearThreadBottom(el.scrollHeight, el.scrollTop, el.clientHeight); following.current = atBottom; setShowBottom(!atBottom); }} aria-live="polite">{previewPrompt && !session.entries.some(entry => entry.role === 'user') && <><ThreadPrompt text={previewPrompt}/><ThinkingReply/></>}{session.entries.filter(entry => !(entry.kind === 'notice' && ((session.confirm && entry.text === session.question) || /^Mode: (?:auto|plan|supervised)(?: \(applies to upcoming actions; running commands and pending approvals remain in effect\))?$/.test(entry.text)))).map((entry, index) => {
       if (entry.role === 'user') return <article className={styles.userMessage} key={index}><p>{entry.text}</p><CopyPrompt text={entry.text}/></article>;
       if (entry.role === 'assistant') return <article className={styles.assistantMessage} key={index}><div className="run-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml>{entry.text}</Markdown></div></article>;
       const kind = remoteNoticeType(entry.text, entry.tool), Icon = kind === 'tool' ? Wrench : kind === 'thinking' ? Brain : kind === 'error' ? AlertCircle : Info;
