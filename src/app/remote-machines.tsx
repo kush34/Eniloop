@@ -17,6 +17,7 @@ import type { ThreadSummary } from '../lib/threads';
 import { ChildThreads, ParentThreadLink } from './child-threads';
 import { AgentModePicker } from './agent-mode-picker';
 import { CopyPrompt, ThreadPrompt } from './thread-prompt';
+import { CopyRunLogs } from './copy-run-logs';
 import { agentModes, isAgentModeShortcut, nextAgentMode, type AgentMode } from '../lib/agent-mode';
 import styles from './remote-machines.module.css';
 
@@ -60,6 +61,13 @@ async function sendCommand(csrf: string, machine: string, command: Record<string
 
 type Updating = { id: string; name: string; version: string; errorAt?: number; others: string[] };
 const updateTimeoutMs = 5 * 60 * 1000;
+
+function CliCommand({ command }: { command: string }) {
+  return <div className={styles.cliCommand}>
+    <code>{command}</code>
+    <CopyRunLogs logs={command} label={command} disabled={false} showText/>
+  </div>;
+}
 
 export function RemoteMachines({ csrf, data }: { csrf?: string; data: ReturnType<typeof useRemoteMachines> }) {
   const { machines, devices, loaded, error } = data;
@@ -128,7 +136,7 @@ export function RemoteMachines({ csrf, data }: { csrf?: string; data: ReturnType
     {(error || sendError) && <p className="notice" role="alert">{error || sendError}</p>}
     {machineStatus && <p className={styles.updating} role="status">{machineStatus}</p>}
     {waiting.map(item => <p className={styles.updating} role="status" key={item.id}>Updating {item.name} to v{item.version}. It steps away for a moment and comes back on its own.</p>)}
-    {!csrf ? <div className={styles.empty}><Monitor size={24}/><h2>Sign in to see your machines</h2><a href="/api/auth/login">Sign in with GitHub</a></div> : !loaded ? <p className={styles.muted}>Loading machines…</p> : !rows.length ? <div className={styles.empty}><Monitor size={24}/><h2>No connected machines</h2><p>Sign in to the CLI and enable /remote on a machine to see it here.</p></div> : <div className={styles.machineList}>{rows.map(({ machine, online: machineOnline, shelved, seen_at }) => {
+    {!csrf ? <div className={styles.empty}><Monitor size={24}/><h2>Sign in to see your machines</h2><a href="/api/auth/login">Sign in with GitHub</a></div> : !loaded ? <p className={styles.muted}>Loading machines…</p> : rows.length > 0 && <div className={styles.machineList}>{rows.map(({ machine, online: machineOnline, shelved, seen_at }) => {
       const { sessions = [], version, update: latest, updateError } = machine.snapshot;
       const pending = waiting.some(item => item.id === machine.id), busy = sessions.some(session => session.busy);
       const machineKey = machine.device_id ?? machine.id;
@@ -139,6 +147,30 @@ export function RemoteMachines({ csrf, data }: { csrf?: string; data: ReturnType
         <Button size="sm" disabled={!!pendingAction} aria-label={`Revoke access for ${machine.name}`} onClick={() => void manageMachine(machine, 'revoke')}>{activeAction === 'revoke' ? 'Revoking…' : 'Revoke access'}</Button>
         <span className={styles.machineState}><span className={styles.dot} data-active={machineOnline || undefined}/> {machineOnline ? 'Online' : shelved ? 'Shelved' : 'Offline'}</span></article>;
     })}</div>}
+    <section className={styles.cliSetup} aria-labelledby="machine-cli-setup">
+      <header className={styles.cliHeading}>
+        <Terminal size={19} aria-hidden="true"/>
+        <h2 id="machine-cli-setup">Connect a machine</h2>
+      </header>
+      <div className={styles.cliSteps}>
+        <section className={styles.cliStep}>
+          <h3>1. In your terminal</h3>
+          <p>On the machine you want to connect, use Node.js 22+ and sign in with the same GitHub account.</p>
+          <div className={styles.cliCommands}>
+            <CliCommand command="npm install -g eniloop"/>
+            <CliCommand command="eniloop login"/>
+            <CliCommand command="eniloop"/>
+          </div>
+        </section>
+        <section className={styles.cliStep}>
+          <h3>2. Inside Eniloop</h3>
+          <p>Enter this command in the CLI prompt. Keep Eniloop open to stay connected.</p>
+          <div className={styles.cliCommands}>
+            <CliCommand command="/remote"/>
+          </div>
+        </section>
+      </div>
+    </section>
   </section>;
 }
 
