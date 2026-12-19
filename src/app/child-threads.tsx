@@ -3,11 +3,11 @@
 import { threadHref, threadParentId, type ThreadSummary } from '../lib/threads';
 import { WorkspaceLink } from './workspace-navigation';
 
-export function ThreadBreadcrumb({ id, threads }: { id: string; threads: ThreadSummary[] }) {
+export function ParentThreadLink({ id, threads }: { id: string; threads: ThreadSummary[] }) {
   const current = threads.find(thread => thread.id === id);
   const parent = current && threads.find(thread => thread.id === threadParentId(current));
-  if (!parent || !current) return null;
-  return <nav className="thread-breadcrumb" aria-label="Thread breadcrumb"><WorkspaceLink href={threadHref(parent)}>{parent.title}</WorkspaceLink><span aria-hidden="true"> / </span><span aria-current="page">{current.title}</span></nav>;
+  if (!parent) return null;
+  return <nav className="thread-breadcrumb" aria-label="Parent thread"><WorkspaceLink href={threadHref(parent)}>{parent.title}</WorkspaceLink></nav>;
 }
 
 export function ChildThreads({ parentId, threads }: { parentId: string; threads: ThreadSummary[] }) {

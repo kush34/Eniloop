@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { config, equal, getSession, canReviewRepository, repositories } from '../../../../lib/github';
-import { getConnection } from '../../../../lib/connections';
-import { decideRun } from '../../../../lib/runs';
+import { decideRun, runRepository } from '../../../../lib/runs';
 
 export async function POST(request: NextRequest) {
   try {
@@ -13,13 +12,14 @@ export async function POST(request: NextRequest) {
     const id = form.get('run'), step = form.get('step'), decision = form.get('decision');
     if (typeof id !== 'string' || !/^[1-9]\d{0,17}$/.test(id) || typeof step !== 'string' ||
         !/^[\w-]{1,80}$/.test(step) || (decision !== 'approve' && decision !== 'reject')) return new NextResponse('Invalid decision.', { status: 400 });
-    const repo = await getConnection(session.userId);
-    if (!repo || !(await repositories(session.token)).some(r => r.id === repo.id && r.name === repo.name && r.installation === repo.installation)) {
-      return new NextResponse('Repository access is required.', { status: 403 });
-    }
+    const found = await runRepository(id, await repositories(session.token));
+    if (!found) return new NextResponse('Repository access is required.', { status: 403 });
+    const repo = found.repository;
     if (!(await canReviewRepository(repo, session.token))) {
       return new NextResponse('A repository maintainer must make this decision.', { status: 403 });
     }
+    // Rejecting only stops the run, but approving would queue work the worker cannot authorize.
+    if (decision === 'approve' && found.disconnected) return new NextResponse('This automated run needs its repository selected. Select it, then approve.', { status: 409 });
     if (!await decideRun(session.userId, repo, id, step, decision === 'approve')) {
       return new NextResponse('This run is no longer waiting for that decision.', { status: 409 });
     }

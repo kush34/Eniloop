@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { saveConnection } from '../../../lib/connections';
+import { getConnection, saveConnection } from '../../../lib/connections';
 import { config, equal, getSession, repositories } from '../../../lib/github';
 import { captureServerEvent } from '../../../lib/posthog-server';
 export async function POST(request: NextRequest) {
@@ -11,8 +11,9 @@ export async function POST(request: NextRequest) {
     const repos = await repositories(session.token);
     const repo = repos.find(item => String(item.id) === form.get('repository'));
     if (!repo) return new NextResponse('Repository is no longer available.', { status: 403 });
+    const previous = await getConnection(session.userId);
     await saveConnection(session.userId, session.user, repo, session.token, session.expires);
-    captureServerEvent('repository_selected', session.userId);
+    if (previous?.id !== repo.id) captureServerEvent('repository_selected', session.userId);
     if (form.get('response') === 'json') {
       return NextResponse.json({ scope: `${session.userId}:${repo.id}`, repository: { id: repo.id, name: repo.name } },
         { headers: { 'Cache-Control': 'private, no-store' } });

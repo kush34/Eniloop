@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { config, equal, getSession } from '../../../lib/github';
+import { config, equal, getSession, verifyRepository } from '../../../lib/github';
 import { getConnection } from '../../../lib/connections';
-import { availableModels } from '../../../lib/models';
+import { chatModels, findChatModel } from '../../../lib/models';
 import { captureServerEvent } from '../../../lib/posthog-server';
 import { createChat } from '../../../lib/thread-chat';
 
@@ -15,11 +15,17 @@ export async function POST(request: NextRequest) {
     if (!equal(body.csrf, session.csrf)) return new NextResponse('Forbidden.', { status: 403 });
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
     if (!prompt) return new NextResponse('Write a message.', { status: 400 });
-    const connection = await getConnection(session.userId);
-    if (!connection || String(connection.id) !== String(body.repository)) return new NextResponse('Connect this repository first.', { status: 403 });
-    const models: string[] = await availableModels().catch(() => []);
-    if (typeof body.model !== 'string' || !models.includes(body.model)) return new NextResponse('Choose an available model.', { status: 400 });
-    const id = await createChat(session.userId, { id: connection.id, name: connection.name }, body.model, prompt);
+    let repository = null;
+    if (body.repository != null) {
+      const connection = await getConnection(session.userId);
+      if (!connection || String(connection.id) !== String(body.repository) || !await verifyRepository(connection, session.token)) {
+        return new NextResponse('Connect this repository first.', { status: 403 });
+      }
+      repository = connection;
+    }
+    const model = typeof body.model === 'string' && findChatModel(await chatModels(), body.model);
+    if (!model) return new NextResponse('Choose an available model.', { status: 400 });
+    const id = await createChat(session.userId, repository, body.model, prompt);
     captureServerEvent('chat_started', session.userId, { model: body.model });
     return NextResponse.json({ id });
   } catch {

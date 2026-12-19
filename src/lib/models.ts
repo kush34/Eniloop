@@ -28,8 +28,19 @@ export async function availableModels(): Promise<string[]> {
   return modelNames((await textModels()).filter(model => model.capabilities?.tools === true));
 }
 
-const recentModels = recentResults<string[]>();
+const recentModels = recentResults<Model[]>();
+export const chatModels = () => recentModels('models', textModels);
 
-export function composerModels(): Promise<string[]> {
-  return recentModels('models', availableModels);
+export async function composerModels() {
+  const models = await chatModels();
+  return {
+    models: modelNames(models.filter(model => model.capabilities?.tools === true)),
+    chatModels: modelNames(models),
+  };
+}
+
+export function findChatModel(models: Model[], id: string) {
+  const [name] = id.split('@');
+  if (!modelNames(models).includes(id)) return undefined;
+  return models.find(model => model.name === name) ?? models.find(model => model.aliases?.includes(name));
 }

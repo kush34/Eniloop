@@ -1,7 +1,7 @@
 import pg from 'pg';
 import { NextResponse, type NextRequest } from 'next/server';
-import { config, equal, getSession } from '../../../../../lib/github';
-import { getConnection } from '../../../../../lib/connections';
+import { config, equal, getSession, repositories } from '../../../../../lib/github';
+import { runRepository } from '../../../../../lib/runs';
 import type { Workflow } from '../../../../../worker/workflows/workflows.ts';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
@@ -16,8 +16,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const body = await request.json();
     if (!equal(body.csrf, session.csrf)) return new NextResponse('Forbidden.', { status: 403 });
     if (typeof body.stepId !== 'string' || typeof body.text !== 'string' || !body.text.trim() || body.text.length > 2000) return new NextResponse('Choose an agent stage and enter an instruction of up to 2,000 characters.', { status: 400 });
-    const connection = await getConnection(session.userId);
-    if (!connection) return new NextResponse('Connect the run’s repository first.', { status: 403 });
+    const repository = (await runRepository(id, await repositories(session.token)))?.repository;
+    if (!repository) return new NextResponse('You no longer have access to the run’s repository.', { status: 403 });
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -25,7 +25,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         FROM runs r JOIN jobs j ON j.run_id=r.id
         WHERE r.id=$1 AND r.requester=$2 AND r.repository=$3
           AND (r.issue_snapshot->>'_eniloo_repository_id' IS NULL OR r.issue_snapshot->>'_eniloo_repository_id'=$4)
-        FOR UPDATE OF j`, [id, session.userId, connection.name, String(connection.id)]);
+        FOR UPDATE OF j`, [id, session.userId, repository.name, String(repository.id)]);
       const run = result.rows[0];
       if (!run) { await client.query('ROLLBACK'); return new NextResponse('Run not found.', { status: 404 }); }
       const latest = await client.query('SELECT status FROM runs WHERE id=$1', [id]);

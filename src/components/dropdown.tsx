@@ -31,9 +31,9 @@ function collect(children: ReactNode, items: Item[] = []): Item[] {
   return items;
 }
 
-export function Dropdown({ value, defaultValue, onChange, children, disabled, name, required, id, className = '', title, 'aria-label': ariaLabel }: {
+export function Dropdown({ value, defaultValue, onChange, children, disabled, name, required, id, className = '', title, prefix, 'aria-label': ariaLabel }: {
   value?: string | number; defaultValue?: string | number; onChange?: (event: DropdownChange) => void; children?: ReactNode;
-  disabled?: boolean; name?: string; required?: boolean; id?: string; className?: string; title?: string; 'aria-label'?: string;
+  disabled?: boolean; name?: string; required?: boolean; id?: string; className?: string; title?: string; prefix?: ReactNode; 'aria-label'?: string;
 }) {
   const all = collect(children);
   const placeholder = all.find(item => item.disabled && item.value === '');
@@ -48,6 +48,7 @@ export function Dropdown({ value, defaultValue, onChange, children, disabled, na
   }
   return <Select.Root value={current === '' && hasEmpty ? EMPTY : current} onValueChange={change} disabled={disabled} name={name} required={required}>
     <Select.Trigger id={id} title={title} aria-label={ariaLabel} className={`composer-select-trigger dropdown-trigger ${className}`}>
+      {prefix && <span className="dropdown-prefix" aria-hidden="true">{prefix}</span>}
       <span className="composer-select-value"><Select.Value placeholder={placeholder?.label ?? 'Select'}/></span>
       <Select.Icon className="composer-select-icon" aria-hidden="true"><ChevronDown size={14}/></Select.Icon>
     </Select.Trigger>

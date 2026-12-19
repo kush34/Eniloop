@@ -68,13 +68,13 @@ export async function callWebThreadTool(name: string, args: Record<string, unkno
     const query = typeof args.query === 'string' ? args.query.toLowerCase() : '';
     const stored = await preferences();
     const dispositions = (stored.dispositions ?? {}) as Record<string, ThreadDisposition>;
-    return { repository: data.repository, threads: threads.filter(thread => `${thread.id} ${thread.title} ${thread.parentRunId ?? ''}`.toLowerCase().includes(query)).map(thread => ({ ...thread, group: threadGroup(thread, dispositions[`${data.scope}:${thread.id}`], Date.now()) })).filter(thread => !args.pool || thread.group === args.pool) };
+    return { repository: data.repository, threads: threads.filter(thread => `${thread.id} ${thread.title} ${thread.parentRunId ?? ''}`.toLowerCase().includes(query)).map(thread => ({ ...thread, group: threadGroup(thread, dispositions[`${thread.scope ?? data.scope}:${thread.id}`] ?? dispositions[`${data.scope}:${thread.id}`], Date.now()) })).filter(thread => !args.pool || thread.group === args.pool) };
   }
   if (name !== 'organize_web_thread') throw new Error('Unknown tool.');
   const thread = threads.find(item => item.id === required(args, 'thread_id'));
   if (!thread || typeof data.scope !== 'string') throw new Error('Web thread not found.');
   const disposition = dispositionFor(args, thread.version);
-  await preferences({ key: `${data.scope}:${thread.id}`, disposition });
+  await preferences({ key: `${thread.scope ?? data.scope}:${thread.id}`, disposition });
   return { status: 'saved', disposition };
 }
 export async function callThreadTool(name: string, args: Record<string, unknown>, request: Request = remoteRequest, preferences: Request = dispositionRequest): Promise<unknown> {

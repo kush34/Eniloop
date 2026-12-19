@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { HomeDetail, HomeList, HomeResponse, HomeWorkspace } from '../lib/home-data';
 import type { ThreadMessage } from '../lib/thread-chat';
 import type { Cached, CacheRead } from '../lib/view-cache';
@@ -8,12 +8,14 @@ import { WorkspaceLink } from './workspace-navigation';
 
 export const homeHref = '/?tab=home';
 const detailLimit = 24;
+type Selection = Pick<HomeWorkspace, 'scope' | 'repository'>;
 
+// The list and details cover every project, so selecting another one keeps them.
 type HomeCache = {
-  status?: HomeResponse['status'];
-  workspace?: HomeWorkspace;
   list?: Cached<HomeList>;
   details: Map<string, Cached<HomeDetail | null>>;
+  status?: HomeResponse['status'];
+  workspace?: HomeWorkspace;
 };
 
 function emptyCache(): HomeCache {
@@ -22,7 +24,7 @@ function emptyCache(): HomeCache {
 
 function merge(current: HomeCache, data: HomeResponse, key: string | undefined, read: CacheRead): HomeCache {
   if (data.status !== 'ready') return { ...emptyCache(), status: data.status };
-  const sameWorkspace = current.workspace?.scope === data.workspace.scope && current.workspace.csrf === data.workspace.csrf;
+  const sameWorkspace = current.workspace?.csrf === data.workspace.csrf;
   const previous = sameWorkspace ? current : emptyCache();
   const details = new Map(previous.details);
   if (key && data.detail !== undefined) {
@@ -49,17 +51,55 @@ function useHomeState() {
     if (working) next.add(key); else next.delete(key);
     return next;
   }), []);
-  const store = useCallback((data: HomeResponse, key: string | undefined, read: CacheRead, requestedScope?: string) => setCache(current => {
-    if (requestedScope && current.workspace?.scope !== requestedScope) return current;
-    return merge(current, data, key, read);
-  }), []);
-  const selectProject = useCallback((selection: Pick<HomeWorkspace, 'scope' | 'repository'>, csrf: string) => {
+  // The project picker changes at once; this tracks the save behind it.
+  const project = useRef({ saving: Promise.resolve(true), turn: 0, pending: 0, settledAt: 0, saved: undefined as Selection | undefined });
+  const store = useCallback((data: HomeResponse, key: string | undefined, read: CacheRead, requestedScope?: string) => {
+    // A read that overlapped a project change may still name the previous project.
+    const overlapped = project.current.pending > 0 || read.readAt <= project.current.settledAt;
+    setCache(current => {
+      if (requestedScope && current.workspace?.scope !== requestedScope) return current;
+      const kept = overlapped && data.status === 'ready' && current.workspace?.csrf === data.workspace.csrf
+        ? { ...data, workspace: { ...data.workspace, scope: current.workspace.scope, repository: current.workspace.repository } } : data;
+      return merge(current, kept, key, read);
+    });
+  }, []);
+  const selectProject = useCallback((selection: Selection, csrf: string) => {
     setCache(current => {
       if (!current.workspace || current.workspace.csrf !== csrf) return current;
-      return { ...emptyCache(), status: 'ready', workspace: { ...current.workspace, ...selection } };
+      if (current.workspace.scope === selection.scope) return current;
+      return { ...current, workspace: { ...current.workspace, ...selection } };
     });
-    setRevision(value => value + 1);
   }, []);
+  /** Selects a project at once and saves it behind the scenes. Resolves to false if the latest choice could not be saved. */
+  const switchProject = useCallback((repository: NonNullable<HomeWorkspace['repository']>, csrf: string) => {
+    const workspace = cache.workspace, state = project.current;
+    if (!workspace?.repository || workspace.csrf !== csrf) return Promise.resolve(false);
+    if (!state.pending) state.saved = { scope: workspace.scope, repository: workspace.repository };
+    const turn = ++state.turn;
+    state.pending++;
+    selectProject({ scope: `${workspace.scope.split(':')[0]}:${repository.id}`, repository }, csrf);
+    state.saving = state.saving.then(async () => {
+      try {
+        if (turn !== state.turn) return true;
+        const data = new FormData(); data.set('csrf', csrf); data.set('repository', String(repository.id)); data.set('return_to', 'home'); data.set('response', 'json');
+        const response = await fetch('/api/repository', { method: 'POST', body: data });
+        if (!response.ok) throw new Error('Unable to switch repositories.');
+        const selection: Selection = await response.json();
+        if (selection.repository?.id !== repository.id) throw new Error('Unable to switch repositories.');
+        state.saved = selection;
+        return true;
+      } catch {
+        if (turn !== state.turn) return true;
+        selectProject(state.saved!, csrf);
+        return false;
+      } finally {
+        state.pending--;
+        state.settledAt = Date.now();
+      }
+    });
+    return state.saving;
+  }, [cache.workspace, selectProject]);
+  const projectSaved = useCallback(() => project.current.pending ? project.current.saving : Promise.resolve(true), []);
   const storeExchange = useCallback((workspace: HomeWorkspace, key: string, exchange: ThreadMessage[], previousCount: number) => setCache(current => {
     const detail = current.details.get(key);
     if (!detail?.data || detail.data.messages.length !== previousCount || current.workspace?.scope !== workspace.scope || current.workspace.csrf !== workspace.csrf) return current;
@@ -68,8 +108,8 @@ function useHomeState() {
     return { ...current, details };
   }), []);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
-  return useMemo(() => ({ cache, revision, lastHref, setLastHref, store, selectProject, storeExchange, refresh, workingThreads, setThreadWorking }),
-    [cache, revision, lastHref, store, selectProject, storeExchange, refresh, workingThreads, setThreadWorking]);
+  return useMemo(() => ({ cache, revision, lastHref, setLastHref, store, selectProject, switchProject, projectSaved, storeExchange, refresh, workingThreads, setThreadWorking }),
+    [cache, revision, lastHref, store, selectProject, switchProject, projectSaved, storeExchange, refresh, workingThreads, setThreadWorking]);
 }
 
 export function HomeCacheProvider({ children }: { children: ReactNode }) {
