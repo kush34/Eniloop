@@ -33,6 +33,8 @@ test('the background service runs in the chosen folder with a usable PATH', () =
   assert.match(content, /^WorkingDirectory=\/home\/me\/my app 100%%$/m);
   assert.match(content, /^Environment="PATH=\/opt\/node\/bin:\/usr\/bin"$/m);
   assert.match(content, /^ExecStart="\/opt\/node\/bin\/node" "\/opt\/eniloop\/index\.js" serve$/m);
+  // A clean exit is deliberate, such as a refused sign-in, and must not be restarted.
+  assert.match(content, /^Restart=on-failure$/m);
   assert.throws(() => backgroundService('/cli', '/a\n[Service]', '/usr/bin', '/node', 'linux'), /unsupported characters/);
   assert.throws(() => backgroundService('/cli', '/a', '/usr/bin', '/node', 'win32'), /Linux and macOS/);
   assert.equal(stablePath(`${tmpdir()}:/no/such/folder:${tmpdir()}`).includes('/no/such'), false);

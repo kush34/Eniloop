@@ -20,7 +20,7 @@ test('eniloop serve runs a task with no terminal, asks the web for approval, and
   await mkdir(folder); await mkdir(config, { recursive: true });
 
   let snapshot: { project?: string; update?: string; sessions?: Session[] } = {};
-  let disconnected = false, reachable = false;
+  let disconnected = false, reachable = false, refused = false;
   const commands: { id: string; payload: object }[] = [];
   const server = createServer(async (request, response) => {
     let raw = ''; for await (const chunk of request) raw += chunk;
@@ -35,6 +35,7 @@ test('eniloop serve runs a task with no terminal, asks the web for approval, and
       return reply({ choices: [{ message }] });
     }
     if (body.action === 'register' && !reachable) { response.statusCode = 503; return reply({ error: 'Down for a moment.' }); }
+    if (body.action === 'register' && refused) { response.statusCode = 401; return reply({ error: 'Sign in again.' }); }
     if (body.action === 'register') return reply({ id: '11111111-1111-4111-8111-111111111111', secret: 'secret' });
     if (body.action === 'disconnect') { disconnected = true; return reply({ ok: true }); }
     if (body.action === 'poll') {
@@ -73,6 +74,11 @@ test('eniloop serve runs a task with no terminal, asks the web for approval, and
   assert.equal(await start('index', ['serve']).exit, 1, log);
   assert.match(log, /Remote control failed: Down for a moment/);
   reachable = true;
+  // A refused sign-in will not fix itself, so it exits cleanly and the service manager leaves it stopped.
+  refused = true; log = '';
+  assert.equal(await start('index', ['serve']).exit, 0, log);
+  assert.match(log, /eniloop serve on/);
+  refused = false;
 
   const serve = start('index', ['serve']);
   const until = async (what: string, check: () => boolean) => {

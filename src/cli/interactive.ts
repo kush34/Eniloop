@@ -30,6 +30,7 @@ import { assertCanUpdate, availableUpdate, cliVersion } from './update.ts';
 import { modes, nextMode, type Mode } from './modes.ts';
 import { animateLogo, logoSize } from './launch-animation.ts';
 import { loadSettings, saveSettings } from './settings.ts';
+import { signInRefused } from './auth.ts';
 import { findModelChoice, modelLabel, topModels, type ModelChoice } from './models.ts';
 const colors: Record<Mode, string> = { supervised: '#e5b567', auto: '#74c99a', plan: '#73c9e8' };
 
@@ -40,9 +41,9 @@ const colors: Record<Mode, string> = { supervised: '#e5b567', auto: '#74c99a', p
 export async function interactiveSession(client: ModelClient, initialModel: string, { headless = false, initialMode = 'supervised' }: { headless?: boolean; initialMode?: Mode } = {}) {
   if (!headless && (!process.stdin.isTTY || !process.stdout.isTTY)) throw new Error('Interactive mode requires a terminal.');
   const renderer = headless ? (await (await import('@opentui/core/testing')).createTestRenderer({})).renderer : await createCliRenderer({ exitOnCtrlC: true, useMouse: true });
-  /** With no screen, the service log is the only place a problem can show, and exiting lets the service restart. */
+  /** With no screen, the service log is the only place a problem can show. Exit 1 has the service try again; exit 0 leaves it stopped. */
   const report = (text: string) => { process.stderr.write(`${text}\n`); };
-  const giveUp = (text: string) => { report(text); process.exitCode = 1; renderer.destroy(); };
+  const giveUp = (text: string, code = 1) => { report(text); process.exitCode = code; renderer.destroy(); };
   type Session = SavedSession & { runStarted?: number; handoffFrom?: string; liveText?: string; idleId: string; mode: Mode; entries: TranscriptEntry[]; busy: boolean; activity: string; prompts: PromptHistory; attachments: Attachment[]; contextUsage?: ContextUsage; promptTokens?: number; contextModel?: string; pending?: (answer: string) => void; question?: string; questionId?: string; runId?: string; confirm?: ConfirmChoice; controller?: AbortController };
   const store = new SessionStore();
   const threadParents = new Map<string, Session>();
@@ -334,7 +335,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
         else report(error);
       }, machines => { remoteMachines = machines; if (!closing && selectedRemote) renderRemote(); }, parents => {
         remoteParents = updateRemoteParents(sessions, parents);
-      }).then(connection => { if (closing) connection.stop(); else { remoteConnection = connection; saveDefaults({ remoteEnabled: true }); say('Remote mode enabled. Sessions appear in /sessions.'); if (headless) process.stdout.write(`Ready to control from the web: ${process.cwd()}\n`); } }).catch(error => { const message = `Remote control failed: ${error instanceof Error ? error.message : 'Unknown error'}`; if (headless) giveUp(message); else say(message); }).finally(() => { connectingRemote = false; });
+      }).then(connection => { if (closing) connection.stop(); else { remoteConnection = connection; saveDefaults({ remoteEnabled: true }); say('Remote mode enabled. Sessions appear in /sessions.'); if (headless) process.stdout.write(`Ready to control from the web: ${process.cwd()}\n`); } }).catch(error => { const message = `Remote control failed: ${error instanceof Error ? error.message : 'Unknown error'}`; if (!headless) say(message); else if (signInRefused(error)) giveUp(`${message} Then run eniloop serve on.`, 0); else giveUp(message); }).finally(() => { connectingRemote = false; });
       return;
     }
     if (message === '/sessions') { openSessions(); return; }

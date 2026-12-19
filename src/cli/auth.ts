@@ -10,6 +10,8 @@ export const cliHeaders = ({ accessToken, cliSession }: Pick<Credentials, 'acces
   Authorization: `Bearer ${accessToken}`, ...(cliSession ? { 'X-Eniloop-Cli-Session': cliSession } : {}),
 });
 
+/** True when the sign-in itself was turned down, so trying again cannot help. */
+export const signInRefused = (error: unknown) => (error as { status?: number } | undefined)?.status === 401;
 async function post(path: string, body: Record<string, string>) {
   const response = await fetch(`https://github.com/${path}`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
   const data = await response.json().catch(() => ({})) as Record<string, unknown>;
@@ -22,7 +24,7 @@ async function post(path: string, body: Record<string, string>) {
 }
 async function user(token: string) {
   const response = await fetch('https://api.github.com/user', { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'eniloop-cli' }, signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error('GitHub authorization expired or was revoked. Run eniloop login again.');
+  if (!response.ok) throw Object.assign(new Error('GitHub authorization expired or was revoked. Run eniloop login again.'), { status: response.status });
   const data = await response.json() as { login?: unknown; id?: unknown };
   if (typeof data.login !== 'string' || typeof data.id !== 'number') throw new Error('GitHub returned an invalid user.');
   return { login: data.login, id: data.id };
@@ -71,7 +73,7 @@ async function refreshed() {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('Not signed in. Run eniloop login.', { cause: error }); throw error; }
   if (credentials.expiresAt && credentials.expiresAt <= Date.now() + 60000 && credentials.refreshToken) {
     const result = await post('login/oauth/access_token', { client_id: credentials.clientId, grant_type: 'refresh_token', refresh_token: credentials.refreshToken });
-    if (typeof result.access_token !== 'string' || typeof result.refresh_token !== 'string' || typeof result.expires_in !== 'number') throw new Error('GitHub authorization expired. Run eniloop login again.');
+    if (typeof result.access_token !== 'string' || typeof result.refresh_token !== 'string' || typeof result.expires_in !== 'number') throw Object.assign(new Error('GitHub authorization expired. Run eniloop login again.'), { status: 401 });
     credentials = { ...credentials, accessToken: result.access_token, refreshToken: result.refresh_token, expiresAt: Date.now() + result.expires_in * 1000 };
     await save(credentials);
   }

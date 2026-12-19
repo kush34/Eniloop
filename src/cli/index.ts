@@ -10,7 +10,7 @@ import { startThreadsMcp } from './threads-mcp.ts';
 import { loadSettings, saveSettings, validRemoteUrl } from './settings.ts';
 import { modes, type Mode } from './modes.ts';
 import { topModels } from './models.ts';
-import { login, logout, signedIn, status } from './auth.ts';
+import { signInRefused, login, logout, signedIn, status } from './auth.ts';
 import { appClientId, appUrl, createModelClient, DEFAULT_APP_URL, modelSource } from './model-client.ts';
 import { assertCanUpdate, availableUpdate, cliVersion, installLatest, RESTART_FOR_UPDATE, shellEnv } from './update.ts';
 import { reportCliError, watchCliCrashes } from './telemetry.ts';
@@ -208,6 +208,7 @@ watchCliCrashes();
 main(process.argv.slice(2)).catch(async error => {
   const message = error instanceof Error ? error.message : 'CLI failed.';
   console.error(process.env.ENILOOP_CLI_WATCH === '1' ? message.replaceAll('eniloop login', 'npm run cli -- login') : message);
-  process.exitCode = 1;
+  // For the background service, exit 0 means stay stopped: a refused sign-in will not fix itself.
+  process.exitCode = process.argv[2] === 'serve' && signInRefused(error) ? 0 : 1;
   await reportCliError(error, 'main');
 });

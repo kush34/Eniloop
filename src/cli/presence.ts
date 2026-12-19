@@ -99,11 +99,11 @@ export function backgroundService(entry: string, folder: string, path: string, n
   if (os === 'linux') return {
     file: join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd', 'user', 'eniloop-serve.service'),
     // Agent commands rely on the same tools as your shell, and a service starts with almost none of them on PATH.
-    content: `[Unit]\nDescription=Eniloop background control\nAfter=network-online.target\n\n[Service]\nWorkingDirectory=${folder.replace(/%/g, '%%')}\nEnvironment=${systemdArg(`PATH=${path}`)}\nExecStart=${systemdArg(node)} ${systemdArg(entry)} serve\nRestart=always\nRestartSec=15\n\n[Install]\nWantedBy=default.target\n`,
+    content: `[Unit]\nDescription=Eniloop background control\nAfter=network-online.target\n\n[Service]\nWorkingDirectory=${folder.replace(/%/g, '%%')}\nEnvironment=${systemdArg(`PATH=${path}`)}\nExecStart=${systemdArg(node)} ${systemdArg(entry)} serve\nRestart=on-failure\nRestartSec=15\n\n[Install]\nWantedBy=default.target\n`,
   };
   if (os === 'darwin') return {
     file: join(homedir(), 'Library', 'LaunchAgents', 'app.eniloop.serve.plist'),
-    content: `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>app.eniloop.serve</string><key>ProgramArguments</key><array>${[node, entry, 'serve'].map(value => `<string>${xml(value)}</string>`).join('')}</array><key>WorkingDirectory</key><string>${xml(folder)}</string><key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(path)}</string></dict><key>StandardErrorPath</key><string>${xml(join(configDir(), 'serve.log'))}</string><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>15</integer></dict></plist>`,
+    content: `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>app.eniloop.serve</string><key>ProgramArguments</key><array>${[node, entry, 'serve'].map(value => `<string>${xml(value)}</string>`).join('')}</array><key>WorkingDirectory</key><string>${xml(folder)}</string><key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(path)}</string></dict><key>StandardErrorPath</key><string>${xml(join(configDir(), 'serve.log'))}</string><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ThrottleInterval</key><integer>15</integer></dict></plist>`,
   };
   throw new Error('Background control works on Linux and macOS for now.');
 }

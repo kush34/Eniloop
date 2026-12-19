@@ -59,6 +59,7 @@ On Linux and macOS, `eniloop serve on` in a project folder keeps that folder con
 - Every thread starts supervised, whatever your saved default, so commands wait for your approval on the web.
 - A terminal and the background service cannot share a folder. While the service runs, `eniloop` in that folder asks you to run `eniloop serve off` first.
 - It uses the `PATH` of the shell you ran `serve on` from, but not other shell variables. Run `serve on` again after switching Node versions or updating Eniloop.
+- If the service stops because your sign-in was revoked, run `eniloop login` and then `serve on` again. It keeps retrying through network trouble.
 - On Linux it runs while you are logged in; `loginctl enable-linger` keeps it running after you log out.
 
 Machine presence runs as a per-user background service after sign-in on Linux, macOS, and Windows. Existing installations can run `eniloop presence install` or restart the interactive CLI. An online machine still needs an interactive CLI with `/remote` enabled, or background control, to accept thread commands. The service requires a logged-in user and connectivity to the Eniloop app. Self-hosted installations must apply `src/worker/db/migrate-machine-presence.sql`.
