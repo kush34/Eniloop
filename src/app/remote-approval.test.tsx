@@ -11,7 +11,7 @@ test('CLI permission choices appear above the composer', () => {
   assert.match(html, /Permission requested/);
   assert.match(html, /Yes, allow/);
   assert.match(html, /No, deny/);
-  assert.ok(html.indexOf('Permission requested') < html.indexOf('id="remote-reply"'));
+  assert.ok(html.indexOf('Permission requested') < html.indexOf('data-slot="prompt-box-input"'));
   assert.match(html, /↑ ↓ choose · Enter confirm/);
 });
 
@@ -47,13 +47,39 @@ test('an opening chat shows the sent message and thinking animation with the com
   assert.match(html, /data-slot="prompt-box-input"/);
 });
 
-test('remote transcript shows icons and switches between send and stop controls', () => {
+test('remote transcript uses the web chat layout, activity and composer', () => {
   const session = { ...machine.snapshot.sessions![0], busy: true, confirm: false, question: undefined, questionId: undefined, runId: 'run-1', entries: [{ kind: 'message', role: 'user', text: 'Check it' }, { kind: 'notice', text: 'npm test', tool: 'shell' }, { kind: 'message', role: 'assistant', text: 'Done' }] };
   const html = renderToStaticMarkup(createElement(RemoteThread, { machine: { ...machine, snapshot: { sessions: [session] } }, sessionId: session.id, csrf: 'csrf', loaded: true }));
-  assert.match(html, /Run command: npm test/);
-  assert.doesNotMatch(html, />ACTIVITY</);
-  assert.match(html, /aria-label="Stop response"/);
-  assert.doesNotMatch(html, /aria-label="Send message"/);
+  assert.match(html, /class="thread-header"/);
+  assert.match(html, /class="thread-ask-log"/);
+  assert.match(html, /class="thread-ask-question">Check it/);
+  assert.match(html, /data-slot="streaming-response"/);
+  assert.match(html, /Execution activity/);
+  assert.match(html, /<h2>Run command<\/h2><p>npm test/);
+  assert.match(html, /data-slot="prompt-box-input"/);
+  assert.match(html, /aria-label="Stop"/);
+  assert.doesNotMatch(html, /aria-label="Send, hold to think harder"/);
   const idle = renderToStaticMarkup(createElement(RemoteThread, { machine: { ...machine, snapshot: { sessions: [{ ...session, busy: false }] } }, sessionId: session.id, csrf: 'csrf', loaded: true }));
-  assert.match(idle, /aria-label="Send message"/);
+  assert.match(idle, /aria-label="Send, hold to think harder"/);
+});
+
+test('CLI replies preserve GFM in history and show the full live snapshot immediately', () => {
+  const markdown = '| Check | Result |\n| --- | --- |\n| Lint | Passed |\n\n- [x] Verified';
+  const session = { ...machine.snapshot.sessions![0], confirm: false, question: undefined, questionId: undefined,
+    entries: [{ kind: 'message', role: 'assistant', text: markdown }], liveText: 'Latest tool summary' };
+  const html = renderToStaticMarkup(createElement(RemoteThread, { machine: { ...machine, snapshot: { sessions: [session] } }, sessionId: session.id, csrf: 'csrf', loaded: true }));
+  assert.match(html, /<table>/);
+  assert.match(html, /class="task-list-item"/);
+  assert.match(html, /Latest tool summary/);
+  assert.match(html, /data-slot="streaming-response-caret"/);
+});
+
+test('CLI replies only offer retry for prompts that can be sent as text', () => {
+  const render = (text: string) => {
+    const session = { ...machine.snapshot.sessions![0], busy: false, confirm: false, question: undefined, questionId: undefined, idleId: 'idle',
+      entries: [{ kind: 'message', role: 'user', text }, { kind: 'message', role: 'assistant', text: 'Done' }] };
+    return renderToStaticMarkup(createElement(RemoteThread, { machine: { ...machine, snapshot: { sessions: [session] } }, sessionId: session.id, csrf: 'csrf', loaded: true }));
+  };
+  assert.match(render('Check it'), /aria-label="Retry"/);
+  assert.doesNotMatch(render('Check it\n[Attached: results.txt]'), /aria-label="Retry"/);
 });

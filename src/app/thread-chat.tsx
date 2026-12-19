@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { PromptBox } from '../components/prompt-box';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { PromptBox, type PromptBoxProps } from '../components/prompt-box';
 import { ProviderLogo } from '../components/ui';
 import { ModelPicker } from '../components/model-picker';
 import { modelLabel } from '../lib/model-options';
@@ -13,6 +13,26 @@ import { useHomeCache } from './thread-navigation';
 import { ThinkingReply, ThreadPrompt, ThreadReply } from './thread-prompt';
 
 type Shown = ThreadMessage & { status?: StreamingResponseStatus };
+
+export function ThreadChatLayout({ headingId, title, intro, children, aboveInput, composer, scroll }: {
+  headingId: string;
+  title: string;
+  intro?: ReactNode;
+  children: ReactNode;
+  aboveInput?: ReactNode;
+  composer: PromptBoxProps;
+  scroll?: Pick<ComponentProps<'div'>, 'ref' | 'onScroll'>;
+}) {
+  return <section className="thread-ask" aria-labelledby={headingId}>
+    <div className="thread-ask-scroll" {...scroll}>
+      {intro}
+      <h2 id={headingId} className="thread-ask-title">{title}</h2>
+      {children}
+    </div>
+    {aboveInput}
+    <div className="home-prompt"><PromptBox efforts={[{ id: 'ask', label: 'Ask' }]} hint={null} {...composer}/></div>
+  </section>;
+}
 
 /**
  * Talk to a thread; answers stream in. `endpoint` is a run's questions or a chat's messages.
@@ -118,10 +138,12 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
   const lastQuestion = messages.findLast(message => message.role === 'user')?.content;
   const headingId = `ask-${endpoint.replace(/\W+/g, '-')}`;
   const showingOpening = !!opening && !initial.length && !messages.length && !attemptedOpening.current;
-  return <section className="thread-ask" aria-labelledby={headingId}>
-    <div className="thread-ask-scroll">
-    {children}
-    <h2 id={headingId} className="thread-ask-title">{title}</h2>
+  return <ThreadChatLayout headingId={headingId} title={title} intro={children} aboveInput={aboveInput} composer={{
+    value, onValueChange: setValue, onSubmit: prompt => void ask(prompt), disabled: showingOpening, status: busy ? 'streaming' : 'idle', onStop: () => abort.current?.abort(),
+    actions: <>{composerAction}{!!models?.length && <ModelPicker className="home-model-picker thread-model-picker" iconOnly={!!messages.length || !!opening} models={models.map(name => ({ id: name, name: modelLabel(name), icon: <ProviderLogo name={name}/> }))} value={selectedModel} onChange={changeModel}/>}</>,
+    placeholder: messages.length ? 'Ask a follow-up…' : suggestions,
+    inputProps: { 'aria-label': title },
+  }}>
     {showingOpening && <div className="thread-ask-log" role="log"><ThreadPrompt text={opening}/><ThinkingReply/></div>}
     {!!messages.length && <div className="thread-ask-log" role="log" aria-live="polite">
       {messages.map((message, index) => <div className="thread-message-group" key={message.id}>{handoffs.filter(handoff => handoff.at === index).map((handoff, i) => <p className="thread-handoff" role="status" key={i}>Context handoff: {modelLabel(handoff.from)} → {modelLabel(handoff.to)}{handoff.applied ? '' : ' · Applies to the next reply'}</p>)}{message.role === 'user'
@@ -133,11 +155,5 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
       <div ref={end}/>
     </div>}
     {error && <p className="notice" role="alert">{error}</p>}
-    </div>
-    {aboveInput}
-    <div className="home-prompt"><PromptBox value={value} onValueChange={setValue} onSubmit={prompt => void ask(prompt)} disabled={showingOpening} status={busy ? 'streaming' : 'idle'} onStop={() => abort.current?.abort()}
-      actions={<>{composerAction}{!!models?.length && <ModelPicker className="home-model-picker thread-model-picker" iconOnly={!!messages.length || !!opening} models={models.map(name => ({ id: name, name: modelLabel(name), icon: <ProviderLogo name={name}/> }))} value={selectedModel} onChange={changeModel}/>}</>}
-      efforts={[{ id: 'ask', label: 'Ask' }]} hint={null} placeholder={messages.length ? 'Ask a follow-up…' : suggestions}
-      inputProps={{ 'aria-label': title }}/></div>
-  </section>;
+  </ThreadChatLayout>;
 }

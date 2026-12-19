@@ -472,6 +472,8 @@ export type StreamingResponseProps = Omit<React.ComponentProps<'div'>, 'children
     speed?: number
     ink?: string
     caretContent?: React.ReactNode
+    /** Render a full snapshot that may replace, rather than append to, previous text. */
+    renderSnapshot?: (text: string) => React.ReactNode
     actions?: boolean
     onRetry?: () => void
     onCopy?: (text: string) => void
@@ -483,6 +485,7 @@ function StreamingResponse({
     speed = SPEED,
     ink,
     caretContent,
+    renderSnapshot,
     actions = true,
     onRetry,
     onCopy,
@@ -491,9 +494,10 @@ function StreamingResponse({
 }: StreamingResponseProps) {
     const reduced = !!useReducedMotion()
     const streaming = status === 'streaming'
+    const snapshot = !!renderSnapshot
 
     // text that is already there on mount, like history, shows at once without animating
-    const [initial] = useState(() => (status === 'streaming' ? 0 : text.length))
+    const [initial] = useState(() => (streaming || snapshot ? 0 : text.length))
     const [shown, setShown] = useState(initial)
     const [initialWords] = useState(() => {
         const ctx: Ctx = { i: 0, from: Infinity, ink, caret: null }
@@ -506,7 +510,7 @@ function StreamingResponse({
     const seen = useRef(text.slice(0, initial))
 
     useEffect(() => {
-        if (status === 'stopped') {
+        if (snapshot || status === 'stopped') {
             return
         }
         const ends = wordEnds(text, !streaming)
@@ -544,15 +548,15 @@ function StreamingResponse({
         }
         frame = requestAnimationFrame(tick)
         return () => cancelAnimationFrame(frame)
-    }, [text, status, streaming, speed, reduced])
+    }, [text, status, streaming, speed, reduced, snapshot])
 
     const visible = text.slice(0, shown)
-    const settled = status === 'stopped' || (!streaming && shown >= text.length)
+    const settled = status === 'stopped' || (!streaming && (snapshot || shown >= text.length))
     const caretTrack = useRef<CaretTrack>(null)
     const caret = !settled ? <Caret key="caret" ink={ink} reduced={reduced} trackRef={caretTrack}>{caretContent}</Caret> : null
 
     const ctx: Ctx = { i: 0, from: reduced ? Infinity : run ? 0 : initialWords, ink, caret }
-    const blocks = parseBlocks(visible)
+    const blocks = snapshot ? [] : parseBlocks(visible)
     const content = blocks.map((block, n) => (
         <React.Fragment key={`b${run}-${n}`}>{renderBlock(block, ctx, n === blocks.length - 1 && !!caret, !streaming)}</React.Fragment>
     ))
@@ -564,7 +568,7 @@ function StreamingResponse({
 
     const copy = () => {
         // after a stop, copy what the reader actually saw
-        const value = status === 'stopped' ? visible : text
+        const value = !snapshot && status === 'stopped' ? visible : text
         navigator.clipboard?.writeText(value).catch(() => {})
         onCopy?.(value)
         setCopied(true)
@@ -580,7 +584,9 @@ function StreamingResponse({
             className={cn('flex flex-col text-[15px] leading-7', className)}
             {...props}
         >
-            <div className="flex flex-col gap-4 break-words">{content.length ? content : caret && <p>{caret}</p>}</div>
+            <div className="flex flex-col gap-4 break-words">
+                {renderSnapshot ? <>{renderSnapshot(text)}{caret && <p>{caret}</p>}</> : content.length ? content : caret && <p>{caret}</p>}
+            </div>
 
             <AnimatePresence>
                 {actions && settled && (

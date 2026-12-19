@@ -80,8 +80,10 @@ export type PromptBoxProps = Omit<React.ComponentProps<'div'>, 'onSubmit' | 'chi
     defaultValue?: string
     onValueChange?: (value: string) => void
     onSubmit?: (prompt: string, effort: PromptEffort) => void
+    preserveWhitespace?: boolean
     status?: PromptBoxStatus
     onStop?: () => void
+    stopDisabled?: boolean
     efforts?: PromptEffort[]
     placeholder?: string | string[]
     hint?: React.ReactNode
@@ -101,8 +103,10 @@ function PromptBox({
     defaultValue = '',
     onValueChange,
     onSubmit,
+    preserveWhitespace = false,
     status = 'idle',
     onStop,
+    stopDisabled = false,
     efforts: effortsProp = DEFAULT_EFFORTS,
     placeholder = 'Ask anything',
     hint = 'Hold to think harder',
@@ -280,7 +284,7 @@ function PromptBox({
         }
         setSent(toRgb(effort.color))
         setValue('')
-        onSubmit?.(prompt, effort)
+        onSubmit?.(preserveWhitespace ? value : prompt, effort)
     }
 
     const begin = (source: 'key' | 'pointer') => {
@@ -560,7 +564,7 @@ function PromptBox({
                     <motion.button
                         type="button"
                         data-slot="prompt-box-button"
-                        disabled={!ready}
+                        disabled={!ready || (streaming && stopDisabled)}
                         aria-label={streaming ? 'Stop' : 'Send, hold to think harder'}
                         style={{ scale: squeeze }}
                         // keeps focus in the textarea, so a press doesn't blur it and drop the charge
