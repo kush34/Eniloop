@@ -13,6 +13,10 @@ export async function POST(request: NextRequest) {
     if (!repo) return new NextResponse('Repository is no longer available.', { status: 403 });
     await saveConnection(session.userId, session.user, repo, session.token, session.expires);
     captureServerEvent('repository_selected', session.userId);
+    if (form.get('response') === 'json') {
+      return NextResponse.json({ scope: `${session.userId}:${repo.id}`, repository: { id: repo.id, name: repo.name } },
+        { headers: { 'Cache-Control': 'private, no-store' } });
+    }
     session.selected = repo;
     return NextResponse.redirect(`${origin}/?tab=${form.get('return_to') === 'home' ? 'home' : 'connectors'}`, 303);
   } catch { return new NextResponse('Unable to verify repository access. Try again.', { status: 502 }); }

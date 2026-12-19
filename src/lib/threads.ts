@@ -2,7 +2,7 @@
 export type ThreadTone = 'muted' | 'success' | 'danger';
 export type ThreadGroup = 'attention' | 'working' | 'settled' | 'snoozed';
 export type ThreadState = { label: string; tone: ThreadTone; group: ThreadGroup };
-export type ThreadSummary = ThreadState & { id: string; issue: number | null; title: string; age: string; chat?: boolean; model?: string; parentRunId?: string; version?: string; indicator?: 'completed' | 'input' | 'working'; updatedAt?: number; remote?: { machineId: string; sessionId: string; machineName: string; deviceId?: string | null; parentId?: string } };
+export type ThreadSummary = ThreadState & { id: string; issue: number | null; title: string; age: string; chat?: boolean; model?: string; pullRequestNumber?: string; runStatus?: string; parentRunId?: string; version?: string; indicator?: 'completed' | 'input' | 'working'; updatedAt?: number; remote?: { machineId: string; sessionId: string; machineName: string; deviceId?: string | null; parentId?: string } };
 
 export const threadHref = (thread: Pick<ThreadSummary, 'id' | 'chat' | 'remote'>) => thread.remote ? `/?tab=home&machine=${encodeURIComponent(thread.remote.machineId)}&session=${encodeURIComponent(thread.remote.sessionId)}` : thread.chat ? `/?tab=home&chat=${thread.id.replace(/^chat-/, '')}` : `/?tab=home&run=${thread.id}`;
 

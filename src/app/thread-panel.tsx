@@ -2,25 +2,69 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { matchesThread, threadDescendants, threadGroup, threadHref, threadParentId, threadPreferenceKey, sidebarThreads, threadTreeGroup, type ThreadSummary } from '../lib/threads';
-import { CheckCircle2, CircleHelp, LoaderCircle } from 'lucide-react';
-import { Icon } from './sidebar';
+import { CheckCircle2, CircleAlert, CircleHelp, Clock3, GitPullRequest, LoaderCircle, Square, type LucideIcon } from 'lucide-react';
 import { ThreadActions, useDispositions } from './thread-preferences';
 import { NewThreadLink } from './thread-navigation';
 import { WorkspaceLink } from './workspace-navigation';
-import { ProviderLogo, StatusPill } from '../components/ui';
+import { ProviderLogo } from '../components/ui';
 
 type Fold = 'working' | 'settled' | 'snoozed';
 const storageKey = 'eniloo-thread-folds';
 
+function ThreadStatus({ thread }: { thread: ThreadSummary }) {
+  let Icon: LucideIcon | undefined;
+  let label = thread.label;
+  let state = '';
+  let display = '';
+
+  if (thread.indicator === 'input') {
+    Icon = CircleHelp; state = 'input';
+  } else if (thread.runStatus === 'queued') {
+    Icon = Clock3; state = 'queued';
+  } else if (thread.indicator === 'working') {
+    Icon = LoaderCircle; state = 'working'; label = 'Working';
+  } else if (thread.runStatus === 'failed') {
+    Icon = CircleAlert; state = 'failed';
+  } else if (thread.runStatus === 'stopped') {
+    Icon = Square; state = 'stopped';
+  } else if (thread.indicator === 'completed') {
+    Icon = CheckCircle2; state = 'completed'; label = 'Completed'; display = 'Done';
+  }
+
+  if (!Icon) return <span className={`thread-status tone-${thread.tone}`}>{thread.label}</span>;
+  return <span className={`thread-state thread-state-${state}`} title={label}>
+    <Icon size={15} className={`thread-indicator thread-indicator-${state}`} aria-hidden="true"/>
+    <span className="sr-only">{label}</span>
+    {display && <span aria-hidden="true">{display}</span>}
+  </span>;
+}
+
+function ThreadPullRequest({ thread }: { thread: ThreadSummary }) {
+  if (!thread.pullRequestNumber && thread.label !== 'PR opened') return null;
+  const number = thread.pullRequestNumber ? `#${thread.pullRequestNumber}` : '';
+  const label = number ? `Pull request ${number} opened` : 'Pull request opened';
+  return <span className="thread-state thread-state-pr" title={label}>
+    <GitPullRequest size={15} aria-hidden="true"/><span className="sr-only">{label}</span>
+    {number && <span aria-hidden="true">{number}</span>}
+  </span>;
+}
+
 function ThreadCard({ thread, repository, active, scope, naturallySettled, descendants, child = false }: { thread: ThreadSummary; repository: string; active: boolean; scope: string; naturallySettled: boolean; descendants: ThreadSummary[]; child?: boolean }) {
   const href = threadHref(thread);
   if (child) return <div className="thread-card-wrap thread-child-wrap"><WorkspaceLink className="thread-card thread-child-card" href={href} aria-current={active ? 'page' : undefined} title={thread.title}>
-    <strong className="thread-title">{thread.title}</strong><span className="thread-child-meta"><span className={`thread-status tone-${thread.tone}`}>{thread.label}</span><span aria-hidden="true">·</span><span>{thread.age}</span></span>
+    <strong className="thread-title">{thread.title}</strong><span className="thread-child-meta"><ThreadPullRequest thread={thread}/><ThreadStatus thread={thread}/><span aria-hidden="true">·</span><span>{thread.age}</span></span>
   </WorkspaceLink><ThreadActions id={threadPreferenceKey(scope, thread.id, thread.remote?.deviceId)} legacyId={`${scope}:${thread.id}`} naturallySettled={naturallySettled} version={thread.version} settleChildren={descendants.map(item => ({ id: threadPreferenceKey(scope, item.id, item.remote?.deviceId), version: item.version }))} needsChildSettlement={descendants.some(item => item.group === 'attention')} compact/></div>;
   return <div className="thread-card-wrap"><WorkspaceLink className="thread-card" href={href} aria-current={active ? 'page' : undefined} title={thread.title}>
     <span className="thread-row thread-row-top"><span className="thread-repo">{thread.remote ? thread.remote.machineName : [repository.split('/').pop(), 'E2B'].filter(Boolean).join(' · ')}</span><span className="thread-age">{thread.age}</span></span>
     <strong className="thread-title">{thread.title}</strong>
-    <span className="thread-row"><span className="thread-repo">{thread.remote ? 'Thread' : thread.chat ? 'Chat' : `Run #${thread.id}`}</span><span className="thread-row-status">{thread.chat && thread.model ? <span className="thread-card-model" role="img" aria-label={thread.label} title={thread.label}><ProviderLogo name={thread.model}/></span> : <StatusPill tone={thread.tone === 'success' ? 'success' : thread.tone === 'danger' ? 'danger' : 'neutral'}>{thread.label}</StatusPill>}{thread.indicator === 'completed' ? <CheckCircle2 className="thread-indicator thread-indicator-completed" size={16} role="img" aria-label="Completed"/> : thread.indicator === 'working' ? <LoaderCircle className="thread-indicator thread-indicator-working" size={16} role="img" aria-label="Working"/> : thread.indicator === 'input' ? <CircleHelp className="thread-indicator thread-indicator-input" size={16} role="img" aria-label="Input needed"/> : null}</span></span>
+    <span className="thread-row">
+      <span className="thread-repo">{thread.remote ? 'Thread' : thread.chat ? 'Chat' : `Run #${thread.id}`}</span>
+      <span className="thread-row-status">
+        <ThreadPullRequest thread={thread}/>
+        <ThreadStatus thread={thread}/>
+        {thread.chat && thread.model && <span className="thread-card-model" role="img" aria-label={thread.label} title={thread.label}><ProviderLogo name={thread.model}/></span>}
+      </span>
+    </span>
   </WorkspaceLink><ThreadActions id={threadPreferenceKey(scope, thread.id, thread.remote?.deviceId)} legacyId={`${scope}:${thread.id}`} naturallySettled={naturallySettled} version={thread.version} settleChildren={descendants.map(item => ({ id: threadPreferenceKey(scope, item.id, item.remote?.deviceId), version: item.version }))} needsChildSettlement={descendants.some(item => item.group === 'attention')} compact/></div>;
 }
 
@@ -93,6 +137,5 @@ export function ThreadPanel({ threads, repository = '', activeId, message, child
       </>}
     </div>
     {children}
-    <div className="thread-footer">{['Settings', 'Executions', 'Tickets'].map(name => <WorkspaceLink key={name} href={`/?tab=${name.toLowerCase()}`} aria-label={name} title={name}><Icon name={name}/></WorkspaceLink>)}</div>
   </section>;
 }

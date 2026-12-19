@@ -10,8 +10,8 @@ export type HomeDetail = { kind: 'run'; run: HomeRun; messages: ThreadMessage[] 
 export type HomeComposer = {
   issues: IssueSummary[];
   issueError: boolean;
-  models: string[];
   files: string[];
+  fileError: boolean;
 };
 
 export type HomeList = {
@@ -33,5 +33,6 @@ export type HomeResponse = { status: 'signed-out' | 'disconnected' } | {
   workspace: HomeWorkspace;
   list?: HomeList;
   detail?: HomeDetail | null;
-  composer?: HomeComposer;
 };
+
+export type ProjectComposerResponse = { repositoryId: number; csrf: string; composer: HomeComposer };
