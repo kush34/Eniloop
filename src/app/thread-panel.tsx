@@ -163,7 +163,7 @@ export function ThreadPanel({ threads, activeId, message, children, scope = '', 
   return <section className="home-sidebar" aria-label="Home threads">
     <div className="thread-tools">
       <label className="thread-search"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input type="search" placeholder="Search" aria-label="Search threads" autoComplete="off" value={query} onChange={event => setQuery(event.target.value)}/></label>
-      <NewThreadLink className="thread-new" aria-label="New thread" title="New thread (Ctrl+Alt+Shift+N)"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-4"/><path d="m17 3 4 4-9 9H8v-4Z"/></svg></NewThreadLink>
+      <NewThreadLink className="thread-new" aria-label="New thread" title="New thread (Ctrl+Shift+O or Ctrl+Alt+Shift+N)"><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-4"/><path d="m17 3 4 4-9 9H8v-4Z"/></svg></NewThreadLink>
     </div>
     {projects.length > 1 && <select className="thread-projects" aria-label="Filter by project" value={project} onChange={event => setProject(event.target.value)}>
       <option value="">All projects</option>
