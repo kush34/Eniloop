@@ -65,7 +65,7 @@ export function PostHogConnector({ csrf, signedIn, connection, repos, loading = 
     {!needsBinding && <>
       <label>Region (must match where the API key was created) <Dropdown value={host} onChange={event => setHost(event.target.value)}><option value="https://us.posthog.com">US cloud</option><option value="https://eu.posthog.com">EU cloud</option></Dropdown></label>
       <label>Project ID <input value={projectId} inputMode="numeric" autoComplete="off" placeholder="For example, 12345" required onChange={event => setProjectId(event.target.value)}/><span>Find this number in your PostHog URL after /project/.</span></label>
-      <label>Personal or service account API key <input type="password" value={apiKey} autoComplete="new-password" required onChange={event => setApiKey(event.target.value)}/></label>
+      <label>Personal or service account API key <input type="password" value={apiKey} autoComplete="new-password" required onChange={event => setApiKey(event.target.value)}/><span>Use error_tracking:read for issues and query:read for exception details.</span></label>
     </>}
     <label>GitHub repository <Dropdown value={repository} required onChange={event => setRepository(event.target.value)}><option value="" disabled>Choose a repository</option>{repos.map(repo => <option key={repo.id} value={repo.id}>{repo.name}</option>)}</Dropdown></label>
     <div className="connector-actions"><Button type="submit" variant="primary" disabled={busy || !repository}>{busy ? 'Saving…' : needsBinding ? 'Save repository' : 'Connect'}</Button></div>

@@ -103,6 +103,35 @@ test('SIE ranks eligible paths before inspection', async () => {
   await assert.rejects(rankFiles(snapshot, tree, { score: async () => ({ scores: [] }) }), /invalid ranking/);
 });
 
+test('SIE batches repository paths and selects the five highest scores across requests', async t => {
+  const previous = process.env.SIE_SCORE_BATCH_SIZE;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SIE_SCORE_BATCH_SIZE;
+    else process.env.SIE_SCORE_BATCH_SIZE = previous;
+  });
+  delete process.env.SIE_SCORE_BATCH_SIZE;
+
+  const tree: TreeItem[] = Array.from({ length: 398 }, (_, index) => ({
+    type: 'blob', path: `src/file-${index}.ts`, sha: 'a', size: 100,
+  }));
+  const sizes: number[] = [];
+  const client: Scorer = { score: async (_model, _query, items) => {
+    sizes.push(items.length);
+    return { scores: [...items].reverse().map(({ id }, rank) => ({ itemId: String(id), rank, score: Number(id) })) };
+  } };
+  const snapshot = { title: 'Fix login' };
+  const files = await rankFiles(snapshot, tree, client);
+  assert.deepEqual(sizes, [100, 100, 100, 98]);
+  assert.deepEqual(files.map(file => file.path), [397, 396, 395, 394, 393].map(index => `src/file-${index}.ts`));
+
+  sizes.length = 0;
+  process.env.SIE_SCORE_BATCH_SIZE = '3';
+  await rankFiles(snapshot, tree.slice(0, 7), client);
+  assert.deepEqual(sizes, [3, 3, 1]);
+  process.env.SIE_SCORE_BATCH_SIZE = '0';
+  await assert.rejects(rankFiles(snapshot, tree, client), /SIE_SCORE_BATCH_SIZE/);
+});
+
 const testCredentialKey = '02'.repeat(32);
 function testCredential() {
   const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', Buffer.from(testCredentialKey, 'hex'), iv);

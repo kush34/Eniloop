@@ -1,5 +1,6 @@
 'use client';
 
+import { defaultThreadTextMaxChars } from '../worker/limits';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Monitor, Terminal } from 'lucide-react';
 import Markdown from 'react-markdown';
@@ -37,6 +38,7 @@ export type PresenceDevice = { id: string; name: string; online: boolean; shelve
 export function useRemoteMachines(enabled: boolean) {
   const [machines, setMachines] = useState<RemoteMachine[]>([]);
   const [devices, setDevices] = useState<PresenceDevice[]>([]);
+  const [threadTextMaxChars, setThreadTextMaxChars] = useState(defaultThreadTextMaxChars);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -48,8 +50,8 @@ export function useRemoteMachines(enabled: boolean) {
       try {
         const response = await fetch('/api/remote', { cache: 'no-store' });
         if (!response.ok) throw new Error('Unable to load connected machines.');
-        const data = await response.json() as { machines: RemoteMachine[]; devices: PresenceDevice[] };
-        if (alive) { setMachines(data.machines); setDevices(data.devices ?? []); setLoaded(true); setError(''); }
+        const data = await response.json() as { machines: RemoteMachine[]; devices: PresenceDevice[]; threadTextMaxChars?: number };
+        if (alive) { setMachines(data.machines); setDevices(data.devices ?? []); setThreadTextMaxChars(data.threadTextMaxChars ?? defaultThreadTextMaxChars); setLoaded(true); setError(''); }
       } catch (cause) { if (alive) setError(cause instanceof Error ? cause.message : 'Connection failed.'); }
       finally { running = false; }
     }
@@ -57,7 +59,7 @@ export function useRemoteMachines(enabled: boolean) {
     const timer = window.setInterval(refresh, 3000);
     return () => { alive = false; window.clearInterval(timer); };
   }, [enabled]);
-  return { machines, devices, loaded, error };
+  return { machines, devices, loaded, error, threadTextMaxChars };
 }
 
 async function sendCommand(csrf: string, machine: string, command: Record<string, string>) {
@@ -182,12 +184,12 @@ export function RemoteMachines({ csrf, data }: { csrf?: string; data: ReturnType
   </section>;
 }
 
-export function RemoteNewThread({ machines, csrf, onThreadCreated }: { machines: RemoteMachine[]; csrf: string; onThreadCreated: (key: string, prompt: string) => void }) {
+export function RemoteNewThread({ machines, csrf, onThreadCreated, threadTextMaxChars = defaultThreadTextMaxChars }: { threadTextMaxChars?: number; machines: RemoteMachine[]; csrf: string; onThreadCreated: (key: string, prompt: string) => void }) {
   const [text, setText] = useState(''), [destination, setDestination] = useState('e2b'), [error, setError] = useState(''), [pending, setPending] = useState(false);
   const machine = machines.find(item => item.id === destination);
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!machine?.online || !text.trim() || text.trim().startsWith('/') || text.length > 16000 || pending) return;
+    if (!machine?.online || !text.trim() || text.trim().startsWith('/') || text.length > threadTextMaxChars || pending) return;
     const search = window.location.search;
     setPending(true); setError('');
     void startRemoteThread(csrf, machine.id, text).then(session => {
@@ -204,10 +206,10 @@ export function RemoteNewThread({ machines, csrf, onThreadCreated }: { machines:
   }
   return <form className="home-prompt" onSubmit={submit}>
     {pending && <div className="thread-ask-log" role="log"><ThreadPrompt text={text}/><ThinkingReply/></div>}
-    <div className="composer-box"><label className="sr-only" htmlFor="remote-new-task">Task</label><textarea className={styles.newTask} id="remote-new-task" value={pending ? '' : text} disabled={pending} onChange={event => setText(event.target.value)} maxLength={16000} rows={4} placeholder={pending ? 'Send a follow-up…' : 'Describe a task'}/><p className="composer-hint">{destination === 'e2b' ? 'Connect a repository to run on E2B.' : 'Uses the workspace and model selected in the machine’s CLI.'}</p><div className="composer-bar"><div className="composer-selects"><MachinePicker machines={machines} value={destination} disabled={pending} onChange={setDestination}/></div><span className="composer-spacer"/><Button type="submit" variant="primary" disabled={!machine?.online || pending || !text.trim() || text.trim().startsWith('/')}>Send message</Button></div></div>{error && <p className="notice" role="alert">{error}</p>}</form>;
+    <div className="composer-box"><label className="sr-only" htmlFor="remote-new-task">Task</label><textarea className={styles.newTask} id="remote-new-task" value={pending ? '' : text} disabled={pending} onChange={event => setText(event.target.value)} maxLength={threadTextMaxChars} rows={4} placeholder={pending ? 'Send a follow-up…' : 'Describe a task'}/><p className="composer-hint">{destination === 'e2b' ? 'Connect a repository to run on E2B.' : 'Uses the workspace and model selected in the machine’s CLI.'}</p><div className="composer-bar"><div className="composer-selects"><MachinePicker machines={machines} value={destination} disabled={pending} onChange={setDestination}/></div><span className="composer-spacer"/><Button type="submit" variant="primary" disabled={!machine?.online || pending || !text.trim() || text.trim().startsWith('/')}>Send message</Button></div></div>{error && <p className="notice" role="alert">{error}</p>}</form>;
 }
 
-export function RemoteThread({ machine, awake, sessionId, csrf, loaded, threads = [], previewPrompt }: { machine?: RemoteMachine; awake?: boolean; sessionId: string; csrf: string; loaded: boolean; threads?: ThreadSummary[]; previewPrompt?: string }) {
+export function RemoteThread({ machine, awake, sessionId, csrf, loaded, threads = [], previewPrompt, threadTextMaxChars = defaultThreadTextMaxChars }: { threadTextMaxChars?: number; machine?: RemoteMachine; awake?: boolean; sessionId: string; csrf: string; loaded: boolean; threads?: ThreadSummary[]; previewPrompt?: string }) {
   const session = machine?.snapshot.sessions?.find(item => item.id === sessionId);
   const [text, setText] = useState(''), [error, setError] = useState(''), [pending, setPending] = useState(false);
   const [optimistic, setOptimistic] = useState<{ text: string; count: number; timestamp?: number } | null>(null);
@@ -337,7 +339,7 @@ export function RemoteThread({ machine, awake, sessionId, csrf, loaded, threads 
         disabled: !machine.online || !!session.confirm || (!session.questionId && !session.idleId) || (pending && (!running || waitingForText)),
         status: running && !waitingForText ? 'streaming' : 'idle', stopDisabled: !canStop, onStop: stop,
         placeholder: session.confirm ? 'Choose an option above' : waitingForText ? 'Reply to the question…' : 'Ask a follow-up…',
-        inputProps: { 'aria-label': waitingForText ? 'Answer' : 'Chat', maxLength: 16000 },
+        inputProps: { 'aria-label': waitingForText ? 'Answer' : 'Chat', maxLength: threadTextMaxChars },
         actions: <>
           {modeAvailable && <AgentModePicker mode={shownMode as AgentMode} disabled={!machine.online || pending} onChange={changeMode}/>}
           {!!machine.snapshot.models?.length && <ModelPicker className="home-model-picker thread-model-picker" iconOnly models={machine.snapshot.models.map(item => ({ ...item, icon: <ProviderLogo name={item.id}/> }))} value={activeModel} disabled={!machine.online || pending} onChange={next => { setModel(next); void send({ type: 'model', session: session.id, model: next }).then(sent => { if (!sent) setModel(null); }); }}/>}

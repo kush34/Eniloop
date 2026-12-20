@@ -7,7 +7,7 @@ const accent = '#e8855b';
 
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
-    if (posthog.__loaded) posthog.captureException(error, error.digest ? { digest: error.digest } : undefined);
+    if (posthog.__loaded) posthog.captureException(error, { digest: error.digest, eniloop_operation: 'Root error boundary' });
   }, [error]);
 
   return <html lang="en" data-theme="dark"><body style={{ margin: 0, minHeight: '100vh', background: '#111112', color: '#f5f3f0', fontFamily: 'Inter, system-ui, sans-serif', display: 'grid', placeItems: 'center' }}>

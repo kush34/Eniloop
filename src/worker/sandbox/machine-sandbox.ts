@@ -1,3 +1,4 @@
+import { limit } from '../limits.ts';
 import { randomUUID } from 'node:crypto';
 import type { Db, Sandbox } from '../runtime/shared.ts';
 
@@ -64,7 +65,7 @@ export async function createMachineSandbox(db: Db, machine: MachineTarget, { wai
   return {
     commands: {
       async run(command, options = {}) {
-        const timeoutMs = options.timeoutMs ?? 60000;
+        const timeoutMs = options.timeoutMs ?? limit('ENILOO_MACHINE_COMMAND_TIMEOUT_MS', 60000);
         const result = await exec({ type: 'run', command, cwd: options.cwd, timeoutMs }, timeoutMs + 30000);
         if (result.timedOut) throw Object.assign(new Error(`Command timed out after ${Math.round(timeoutMs / 1000)}s.`), { stdout: result.stdout ?? '', stderr: result.stderr ?? '' });
         const output = { exitCode: result.exitCode ?? 1, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };

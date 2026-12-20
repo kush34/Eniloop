@@ -7,7 +7,7 @@ import { Button, ButtonLink, EmptyState } from '../components/ui';
 /** Route-level recovery: the root layout (theme, toasts) stays mounted. */
 export default function ErrorPage({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
-    if (posthog.__loaded) posthog.captureException(error, error.digest ? { digest: error.digest } : undefined);
+    if (posthog.__loaded) posthog.captureException(error, { digest: error.digest, eniloop_operation: 'Route error boundary' });
   }, [error]);
 
   return <main style={{ display: 'grid', placeItems: 'center', minHeight: '100vh', padding: 'var(--space-6)' }}>

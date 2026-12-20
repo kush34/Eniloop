@@ -1,5 +1,6 @@
 'use client';
 
+import { defaultThreadTextMaxChars } from '../worker/limits';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ComposerField } from './composer-field';
 import { ArrowUp, Check, FolderGit2, Search } from 'lucide-react';
@@ -21,9 +22,9 @@ import { isAgentModeShortcut, nextAgentMode, type AgentMode } from '../lib/agent
 import type { RemoteMachine } from './remote-machines';
 import { ThinkingReply, ThreadPrompt } from './thread-prompt';
 
-type Props = { models: string[]; chatModels: string[]; defaultModel: string; csrf: string; repository: HomeWorkspace['repository']; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string; machines?: RemoteMachine[]; projectLoading: boolean; modelsLoading: boolean; onBusyChange: (busy: boolean) => void; onThreadCreated: (key: string, prompt: string, chatModel?: string) => void; beforeComposer?: ReactNode; children?: ReactNode };
+type Props = { threadTextMaxChars?: number; models: string[]; chatModels: string[]; defaultModel: string; csrf: string; repository: HomeWorkspace['repository']; repositories: { id: number; name: string }[]; issues: IssueSummary[]; files?: string[]; defaultIssue?: string; machines?: RemoteMachine[]; projectLoading: boolean; modelsLoading: boolean; onBusyChange: (busy: boolean) => void; onThreadCreated: (key: string, prompt: string, chatModel?: string) => void; beforeComposer?: ReactNode; children?: ReactNode };
 
-export function Composer({ models: agentModels, chatModels, defaultModel, csrf, repository, repositories, issues, files = [], defaultIssue = '', machines = [], projectLoading, modelsLoading, onBusyChange, onThreadCreated, beforeComposer, children }: Props) {
+export function Composer({ models: agentModels, chatModels, defaultModel, csrf, repository, repositories, issues, files = [], defaultIssue = '', machines = [], threadTextMaxChars = defaultThreadTextMaxChars, projectLoading, modelsLoading, onBusyChange, onThreadCreated, beforeComposer, children }: Props) {
   const { refresh, switchProject, projectSaved } = useHomeCache();
   const { refresh: refreshExecutions } = useExecutionCache();
   const request = useRef<{ prompt: string; model: string; publish: boolean; agentMode: AgentMode; key: string } | null>(null);
@@ -75,7 +76,7 @@ export function Composer({ models: agentModels, chatModels, defaultModel, csrf, 
   async function submit(prompt: string) {
     if (pending) return;
     if (remote) {
-      if (!machine?.online || !prompt.trim() || prompt.trim().startsWith('/') || prompt.length > 16000) return;
+      if (!machine?.online || !prompt.trim() || prompt.trim().startsWith('/') || prompt.length > threadTextMaxChars) return;
       const search = window.location.search;
       setPendingPrompt(prompt); setError('');
       try {
@@ -156,7 +157,7 @@ export function Composer({ models: agentModels, chatModels, defaultModel, csrf, 
   });
   const parsed = parseAgentRequest(value);
   const waitingForIssue = !remote && !chatting && !!parsed.number && projectLoading;
-  const blocked = waitingForIssue || pending || !value.trim() || (remote ? !machine?.online || value.trim().startsWith('/') || value.length > 16000 : !model || (!chatting && !parsed.number && !parsed.instructions));
+  const blocked = waitingForIssue || pending || !value.trim() || (remote ? !machine?.online || value.trim().startsWith('/') || value.length > threadTextMaxChars : !model || (!chatting && !parsed.number && !parsed.instructions));
   const modelPicker = (remote ? machine?.snapshot.models?.length : models.length) ? <ModelPicker className="home-model-picker" models={remote ? machine!.snapshot.models!.map(item => ({ id: item.id, name: item.name })) : models.map(name => ({ id: name, name: modelLabel(name), provider: name.includes('/') ? name.split('/')[0] : undefined, icon: <ProviderLogo name={name}/> }))} value={remote ? (machine?.snapshot.models?.some(item => item.id === remoteModel) ? remoteModel : machine?.snapshot.models?.[0]?.id ?? '') : model} onChange={remote ? setRemoteModel : setModel} disabled={pending}/> : <button type="button" className="composer-select-trigger" disabled>{modelsLoading && !remote ? 'Loading models…' : 'No models available'}</button>;
   return <div className={pending ? 'thread-chat' : 'home-compose'}><div className={pending ? 'thread-ask' : undefined}>
     {pending ? <div className="thread-ask-scroll" role="log"><ThreadPrompt text={pendingPrompt}/><ThinkingReply/></div> : <>

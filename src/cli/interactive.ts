@@ -5,7 +5,7 @@ import { BoxRenderable, CliRenderEvents, MarkdownRenderable, RGBA, ScrollBoxRend
 import type { ModelClient } from './model-client.ts';
 import { AgentCancelledError, runLocalAgent } from './agent.ts';
 import { contextUsageLabel, contextTokenLabel, type ContextUsage } from './context.ts';
-import { attachmentContent, readAttachment, type Attachment } from './attachments.ts';
+import { attachmentContent, attachmentMaxBytes, attachmentSizeLabel, readAttachment, type Attachment } from './attachments.ts';
 import { PromptHistory } from './prompt-history.ts';
 import { newSession, SessionStore, type SavedSession } from './sessions.ts';
 import { createPromptInput, setPromptText } from './prompt-input.ts';
@@ -400,7 +400,8 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       if (!path) { say('Use /attach <file path>.'); return; }
       try {
         const attachment = readAttachment(path);
-        if (current.attachments.reduce((sum, item) => sum + item.size, 0) + attachment.size > 512 * 1024) throw new Error('Attachments together must be at most 512 KiB.');
+        const maxAttachmentBytes = attachmentMaxBytes();
+        if (current.attachments.reduce((sum, item) => sum + item.size, 0) + attachment.size > maxAttachmentBytes) throw new Error(`Attachments together must be at most ${attachmentSizeLabel(maxAttachmentBytes)}.`);
         if (attachment.parts.some(part => part.type === 'video_url') && current.attachments.some(item => item.parts.some(part => part.type === 'video_url'))) throw new Error('Only one video can be attached per message.');
         current.attachments.push(attachment); say(`Attached ${attachment.name} to your next message.`);
       } catch (error) { say(`Could not attach file: ${error instanceof Error ? error.message : 'Unknown error'}`); }

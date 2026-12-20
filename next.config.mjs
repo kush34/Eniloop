@@ -1,4 +1,7 @@
-export default {
+import { withPostHogConfig } from '@posthog/nextjs-config';
+import { readFileSync } from 'node:fs';
+
+const nextConfig = {
   // Keep production builds from overwriting the running development server.
   distDir: process.env.NODE_ENV === 'development' ? '.next-dev' : '.next',
   // Keep recently visited dynamic pages in the browser for quick navigation.
@@ -16,3 +19,14 @@ export default {
     '/api/webhooks/tasks',
   ].map(route => [route, ['./.worker/**/*']])),
 };
+
+const posthog = JSON.parse(readFileSync(new URL('./posthog.json', import.meta.url), 'utf8'));
+const release = process.env.VERCEL_GIT_COMMIT_SHA || process.env.NEXT_PUBLIC_ENILOOP_RELEASE;
+
+export default process.env.HOG_PERSONAL_API_KEY
+  ? withPostHogConfig(nextConfig, {
+    host: posthog.host,
+    projectId: String(posthog.projectId),
+    sourcemaps: { releaseName: 'Eniloop', releaseVersion: release, deleteAfterUpload: true },
+  })
+  : nextConfig;
