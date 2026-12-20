@@ -40,6 +40,7 @@
 .ticket-row > svg { color:var(--faint); }
 
 .tickets-header { display:flex; justify-content:space-between; align-items:center; gap:16px; }
+.tickets-header-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .tickets-header h1 { margin:0; font-size:28px; font-weight:600; letter-spacing:-.03em; }
 .tickets-header p { margin:6px 0 0; color:var(--muted); }
 .tickets-primary { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:40px; padding:0 18px; border:0; border-radius:999px; background:var(--accent); color:var(--on-accent); font:inherit; font-weight:600; cursor:pointer; white-space:nowrap; }
@@ -112,14 +113,36 @@
 @media (max-width:600px) { .tickets-header { align-items:flex-start; }.ticket-panel-header,.ticket-panel-body { padding-left:20px; padding-right:20px; }.ticket-panel-footer { padding-left:20px; padding-right:20px; }.ticket-platforms { gap:4px; } }
 
 .ticket-panel-top > span { min-width:0; overflow-wrap:anywhere; }
-.ticket-assessment-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0; }
-.ticket-assessment-metrics > div { min-width:0; padding:10px 12px; border-radius:8px; background:var(--surface-3); color:var(--text); }
-.ticket-assessment-metrics dt { font-size:12px; font-weight:500; }
-.ticket-assessment-metrics dd { margin:4px 0 0; font-size:var(--text-md,15px); font-weight:700; }
-.ticket-assessment-metrics [data-human-input="none"] { background:var(--success-soft); color:var(--success-text); }
-.ticket-assessment-metrics [data-human-input="review"] { background:var(--warning-soft); }
-.ticket-assessment-metrics [data-human-input="required"] { background:var(--danger-soft); color:var(--danger-text); }
-.ticket-evidence { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--text-body); }
+.posthog-panel .ticket-panel-top .ui-btn { flex:none; }
+.posthog-panel .ticket-panel-top .ui-btn:hover { background:var(--surface-2); color:var(--text); }
+.posthog-panel .ticket-panel-meta { column-gap:12px; font-size:var(--text-sm); }
+.posthog-panel .ticket-panel-meta > a { margin-inline-start:auto; }
+.posthog-panel .ticket-panel-body { gap:var(--space-4); }
+.posthog-panel .ticket-panel-body > * { flex:none; }
+.posthog-panel .ticket-panel-body h3 { margin:0; color:var(--text); font-size:var(--text-base); letter-spacing:normal; text-transform:none; }
+.posthog-assessment { display:grid; justify-items:start; gap:var(--space-3); }
+.posthog-assessment p { margin:0; color:var(--text-body); overflow-wrap:anywhere; }
+.ticket-assessment-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-3); width:100%; margin:0; padding-top:var(--space-3); border-top:1px solid var(--border); }
+.ticket-assessment-metrics dt { color:var(--muted); font-size:var(--text-sm); }
+.ticket-assessment-metrics dd { margin:4px 0 0; color:var(--text); font-weight:600; }
+.ui-card.posthog-evidence, .ui-card.posthog-prompt { padding:0; overflow:hidden; }
+.posthog-evidence-head, .posthog-prompt summary { display:flex; align-items:center; gap:8px; min-height:40px; padding:8px 12px; color:var(--muted); }
+.posthog-evidence-body { padding:12px; border-top:1px solid var(--border); background:var(--surface-2); }
+.posthog-evidence-body .loading-indicator { padding:0; }
+.posthog-evidence-body pre + .loading-indicator { margin-top:var(--space-3); }
+.ticket-evidence { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--text-body); font:var(--text-sm)/1.65 var(--font-mono); }
+.posthog-replays { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; padding:8px 12px; border-top:1px solid var(--border); color:var(--muted); font-size:var(--text-sm); }
+.posthog-prompt summary { color:var(--text-body); cursor:pointer; }
+.posthog-prompt summary:hover { background:var(--surface-2); }
+.posthog-prompt summary::-webkit-details-marker { display:none; }
+.posthog-prompt[open] summary svg { transform:rotate(90deg); }
+.posthog-prompt pre { padding:12px; border-top:1px solid var(--border); background:var(--surface-2); }
+.posthog-panel .ticket-context { color:var(--text); font-weight:500; }
+.posthog-panel .ticket-context textarea { box-sizing:border-box; width:100%; padding:10px 12px; resize:vertical; font-weight:400; }
+.posthog-repository { display:flex; align-items:center; gap:8px; margin:0; color:var(--text-body); font-size:var(--text-sm); overflow-wrap:anywhere; }
+.posthog-repository svg { flex:none; color:var(--muted); }
+.posthog-panel .ticket-run-note { margin:4px 0 0; }
+.posthog-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:var(--space-3); }
 .ticket-panel h2, .ticket-criteria { overflow-wrap:anywhere; }
 .ticket-criteria > div > span:last-child { min-width:0; }
 @media (max-width:360px) { .ticket-run-controls { flex-wrap:wrap; }.ticket-run-controls label { flex-basis:100%; }.ticket-run-controls .tickets-primary { width:100%; } }

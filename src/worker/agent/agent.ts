@@ -109,7 +109,8 @@ export async function runAgent(
   continuation?: { deadline: number; checkpoint?: AgentCheckpoint; beforeCommand?: () => Promise<void>; getMode?: () => Promise<'auto' | 'plan' | 'supervised'>; authorizeCommand?: (callId: string, command: string) => Promise<'run' | 'skip' | 'pause'>; spawnThread?: (callId: string, task: string) => Promise<string>; spawnCliThread?: (callId: string, machineId: string, task: string) => Promise<string>; sendThread?: (callId: string, threadId: string, message: string) => Promise<void>; sendCliThread?: (callId: string, machineId: string, sessionId: string, message: string) => Promise<void>; listCliThreads?: () => Promise<unknown>; receiveMessages?: (callId: string) => Promise<{ id: string; sender: string | null; content: string }[]>; readThread?: (childId: string) => Promise<{ status: string; result: string; diff: string }>; finishThreads?: () => Promise<{ id: string; status: string; result: string; diff: string }[]> },
   environment?: string,
   onDiagnostic: (message: string) => unknown = async () => {},
-  onRecord: (message: string) => unknown = async () => {}
+  onRecord: (message: string) => unknown = async () => {},
+  afterCommand?: () => Promise<void>
 ): Promise<string> {
   const checkpoint = continuation?.checkpoint;
   model = checkpoint?.model ?? model;
@@ -338,6 +339,7 @@ export async function runAgent(
       await onDiagnostic([`Sandbox command ${status} · ${action || 'Unnamed action'}`, diagnosticExcerpt(failure), diagnosticExcerpt(stderr), diagnosticExcerpt(stdout)].filter(Boolean).join('\n'));
     }
     await onProgress(typeof exitCode === 'number' ? `Sandbox command exited with code ${exitCode}.` : 'Sandbox command failed to finish.');
+    if (typeof exitCode === 'number') await afterCommand?.();
     return output.length > outputLimit ? `${output.slice(0, outputLimit)}\n[Output truncated; use a narrower command to inspect more.]` : output;
   }
 

@@ -54,6 +54,25 @@ export async function POST(request: NextRequest) {
     if (body.action === 'details' || body.action === 'classify') {
       const issue = page.issues.find(item => item.id === body.issueId);
       if (!issue || (body.action === 'classify' && issue.status !== 'active')) return new NextResponse('The PostHog error is no longer available for this action. Refresh the list.', { status: 409 });
+      if (body.action === 'details' && body.stream === true) {
+        const encoder = new TextEncoder();
+        let cancelled = false;
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            function send(evidence: string, complete: boolean) {
+              if (!cancelled) controller.enqueue(encoder.encode(`${JSON.stringify({ evidence, complete })}\n`));
+            }
+            void fetchPostHogEvidence(connection, issue.id, fetch, preview => send(preview, false)).then(evidence => {
+              send(evidence, true);
+              if (!cancelled) controller.close();
+            }).catch(error => {
+              if (!cancelled) controller.error(error);
+            });
+          },
+          cancel() { cancelled = true; },
+        });
+        return new NextResponse(stream, { headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' } });
+      }
       const evidence = await fetchPostHogEvidence(connection, issue.id);
       const enrichedIssue = { ...issue, evidence };
       if (body.action === 'details') return NextResponse.json({ issue: enrichedIssue });

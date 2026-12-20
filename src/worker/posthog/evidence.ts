@@ -168,7 +168,7 @@ function formatOccurrence(row: unknown[], resolved: Map<string, Record<string, u
 }
 
 /** Fetch only selected diagnostics for one issue. Raw properties and replay contents stay in PostHog. */
-export async function fetchPostHogEvidence(config: PostHogConfig, issueId: string, fetcher: typeof fetch = fetch): Promise<string> {
+export async function fetchPostHogEvidence(config: PostHogConfig, issueId: string, fetcher: typeof fetch = fetch, onPreview?: (evidence: string) => void): Promise<string> {
   if (!uuid.test(issueId)) return 'No exception sample is available for this issue.';
   const base = postHogProjectUrl(config);
   const post = (path: string, body: unknown) => fetcher(new URL(path, base), {
@@ -194,6 +194,10 @@ export async function fetchPostHogEvidence(config: PostHogConfig, issueId: strin
     const result = object(await response.json()).results;
     if (!Array.isArray(result)) return 'PostHog did not return exception details. See the linked PostHog issue.';
     const rows = selectOccurrences(result.slice(0, 15).filter(Array.isArray));
+    if (onPreview && rows.length) {
+      const preview = rows.map(row => formatOccurrence(row, new Map(), new Map(), []).slice(0, 3000)).filter(Boolean).join('\n\n');
+      if (preview) onPreview(preview);
+    }
     const activities = Promise.all(rows.map(row => precedingActivity(row, query)));
     const rawIds = rows.flatMap(row => records(row[1], 3).flatMap(exception => frames(exception)
       .map(frame => frame.raw_id).filter(id => typeof id === 'string' && /^[\w/-]{1,200}$/.test(id))));

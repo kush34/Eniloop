@@ -9,6 +9,7 @@ import { ExecutionLink, useExecutionCache } from './execution-cache';
 import { useHomeCache } from './thread-navigation';
 import { NotificationSettings } from './completion-notifications';
 import { setDeveloperMode, useDeveloperMode } from './developer-mode';
+import { setAttemptStepOrder, useAttemptStepOrder } from './attempt-step-order';
 import { setPullRequestPreference, usePullRequestPreference } from './pull-request-preference';
 import { defaultHomeGradient, homeGradientColors, setHomeGradientPreference, useHomeGradientPreference } from './home-gradient-preference';
 import { SnoozeSettings, useDispositions } from './thread-preferences';
@@ -255,6 +256,7 @@ export function WorkspaceHeader({ activeTab, detail, thread }: { activeTab: stri
 export function SidebarSettings({ csrfToken }: { csrfToken?: string }) {
   const { mode, setMode, theme, setTheme } = useContext(SidebarContext);
   const developerMode = useDeveloperMode();
+  const attemptStepOrder = useAttemptStepOrder();
   const focusSetting = useSearchParams().get('focus');
   useEffect(() => {
     const selectors: Record<string, string> = {
@@ -306,6 +308,11 @@ export function SidebarSettings({ csrfToken }: { csrfToken?: string }) {
     </SettingsGroup>
     <SettingsGroup title="Agent runs">
       <SettingsRow label="Create pull requests for changes" description="Add @nopr to skip for a run." htmlFor="create-pull-request"><Toggle id="create-pull-request" label="Create pull requests for changes" checked={createPullRequest} onChange={event => setPullRequestPreference(event.target.checked)}/></SettingsRow>
+      <SettingsRow label="Attempt step order" description="Choose how steps are ordered within each execution attempt.">
+        <Segmented label="Attempt step order" value={attemptStepOrder} onChange={setAttemptStepOrder} items={[
+          { id: 'newest-first', label: 'Newest first' }, { id: 'chronological', label: 'Chronological' },
+        ]}/>
+      </SettingsRow>
     </SettingsGroup>
     <SnoozeSettings/>
     <NotificationSettings/>

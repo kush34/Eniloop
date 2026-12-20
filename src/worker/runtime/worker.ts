@@ -10,6 +10,7 @@ import { checkout, WORKSPACE } from '../sandbox/checkout.ts';
 import { AgentHandoff, runAgent, type ChatClient, type ChatRequest } from '../agent/agent.ts';
 import { checkModels } from '../agent/check-models.ts';
 import { agentMode, commandDecision } from './agent-controls.ts';
+import { workspaceChangeReporter } from './workspace-changes.ts';
 import { listCliThreads, listWebChildren, queueWebMessage, readWebChild, receiveWebMessages, sendCliThread, spawnCliChild, spawnWebThread } from './web-threads.ts';
 import { enableAutoMerge, publish } from '../github/publish.ts';
 import { runWorkflow, workspaceTree, type RunState } from '../workflows/run-workflow.ts';
@@ -328,11 +329,13 @@ async function inspect(pool: Pool, job: Job, sandboxState: WorkerState, deadline
       finishThreads: () => listWebChildren(pool, job.run_id),
       } : {}),
     } : {};
+    const reportChanges = workspaceChangeReporter(WORKSPACE, job.base_sha, (kind, message) => event(pool, job, kind, message));
+    const activeSandbox = sandbox;
     const summary = workspace?.summary ?? await runAgent(
       sie, sandbox, job.issue_snapshot, message => event(pool, job, 'agent_progress', message),
       job.issue_snapshot._eniloo_model || process.env.SIE_CODE_MODEL?.trim(), undefined, undefined, rules,
       { deadline: deadline ?? Infinity, checkpoint: workspace?.checkpoint, beforeCommand: beforeMutation, ...threadTools, ...(job.issue_snapshot._eniloo_agent_mode ? { getMode: () => agentMode(pool, job.run_id, job.issue_snapshot), authorizeCommand: (callId: string, command: string) => commandDecision(pool, job, callId, command) } : {}) },
-      environment, message => event(pool, job, 'agent_diagnostic', message), message => event(pool, job, 'agent_trace', message)
+      environment, message => event(pool, job, 'agent_diagnostic', message), message => event(pool, job, 'agent_trace', message), () => reportChanges(activeSandbox)
     );
     if (deadline && !workspace?.summary && remaining() < 120000) {
       handoff = { sandboxId: sandbox.sandboxId, summary };
