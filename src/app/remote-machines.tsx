@@ -21,6 +21,7 @@ import { PendingThread, ThinkingReply, ThreadPrompt, ThreadReply } from './threa
 import { ThreadChatLayout } from './thread-chat';
 import { SieModelBadge } from '../components/sie-model-badge';
 import { CopyRunLogs } from './copy-run-logs';
+import { CliDownloads } from './cli-downloads';
 import { agentModes, isAgentModeShortcut, nextAgentMode, type AgentMode } from '../lib/agent-mode';
 import styles from './remote-machines.module.css';
 
@@ -181,6 +182,7 @@ export function RemoteMachines({ csrf, data }: { csrf?: string; data: ReturnType
         </section>
       </div>
     </section>
+    <CliDownloads/>
   </section>;
 }
 
