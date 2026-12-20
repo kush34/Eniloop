@@ -23,7 +23,7 @@ export function createWorkflowTemplate(id: string): Workflow | undefined {
     return {
       name: template.name, description: template.description, retries: 2, minutes: 30,
       nodes: [
-        { id: 'error', type: 'trigger', name: 'PostHog error', config: 'posthog:issue', x: 44, y: 88 },
+        { id: 'error', type: 'trigger', name: 'New PostHog issue', config: 'posthog:created', x: 44, y: 88 },
         { id: 'classify', type: 'classify', name: 'Classify error', config: 'max_complexity=2\nauto_merge=true', x: 274, y: 88 },
         { id: 'create-issue', type: 'github-issue', name: 'Create GitHub issue', config: '', x: 504, y: 88 },
         { id: 'implement', type: 'agent', name: 'Implement', config: template.instruction, x: 734, y: 88 },

@@ -1,7 +1,9 @@
 import pg from 'pg';
 import type { Repository } from './github.ts';
 import { decryptCredential, encryptCredential } from './connections.ts';
-import type { PostHogConfig } from '../worker/posthog/issues.ts';
+import { fetchPostHogEvidence } from '../worker/posthog/evidence.ts';
+import { postHogInvestigationPrompt } from '../worker/posthog/evidence-text.ts';
+import type { PostHogConfig, PostHogIssue } from '../worker/posthog/issues.ts';
 
 export type PostHogBinding = Pick<PostHogConfig, 'host' | 'projectId'> & { repositoryId: number | null };
 
@@ -11,6 +13,17 @@ export function postHogScope(binding: PostHogBinding) {
 
 export function postHogRepository(binding: PostHogBinding, available: Repository[]) {
   return available.find(repo => repo.id === binding.repositoryId);
+}
+
+export async function snapshotPostHogIssue(connection: PostHogConfig, found: PostHogIssue, repository: string, directPrompt?: string) {
+  const { host, projectId } = connection;
+  const url = `${host}/project/${projectId}/error_tracking/${encodeURIComponent(found.id)}`;
+  // Direct tasks carry the exact evidence the requester saw in the assessment.
+  const evidence = directPrompt === undefined ? await fetchPostHogEvidence(connection, found.id) : undefined;
+  return {
+    number: null, title: found.name.slice(0, 240), body: directPrompt ?? postHogInvestigationPrompt({ ...found, url, evidence }, repository), html_url: url, state: 'open',
+    _eniloo_posthog_issue: { id: found.id, name: found.name, description: found.description, url, host, projectId, ...(evidence && { evidence }), ...(found.firstSeen ? { firstSeen: found.firstSeen } : {}) }
+  };
 }
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });

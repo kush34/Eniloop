@@ -110,9 +110,26 @@ For readable production stack traces, set `HOG_PERSONAL_API_KEY` on the app buil
 
 ### PostHog crash workflow
 
-In Loops, choose the **PostHog crash to fix** template. It starts from a PostHog error, classifies it with the SIE model, creates a GitHub issue for simple errors, runs the agent, verifies the change, and opens a draft pull request. A repository maintainer must save a workflow with a configured trigger or GitHub issue labels, and the GitHub App installation needs **Issues write** permission to create issues (selected labels must already exist in the repository). Running the saved workflow uses the requester’s verified GitHub access.
+In Loops, choose the **PostHog crash to fix** template. It defaults to **When PostHog creates an issue**. If you already saved a copy with **From a selected PostHog error**, change its trigger and save a new version. A repository maintainer must save the workflow for the same repository linked to the PostHog project in Connectors. Automatic runs use the GitHub App installation, which needs **Issues write** permission to create issues. Selected labels must already exist in the repository.
 
-Open **Run workflow** on the saved workflow and choose an active PostHog error. The run pins the error text from PostHog at that moment. The classifier step is configurable: `max_complexity` (1–5) sets how simple an error must be, and `auto_merge=true|false` controls whether auto-merge is allowed when the classifier says no human input is needed. The model also returns a human-input verdict (`none`, `review`, or `required`). Errors above the complexity limit, unsuitable errors, or errors requiring human input fail the classifier branch and pause for review without creating a GitHub issue. Errors needing only review still create the issue and open a PR but cannot auto-merge. For a PostHog workflow, auto-merge also requires a PR step label and the existing auto-merge checks; the PR's auto-merge label is added to the new GitHub issue only when the classifier approves auto-merge. The new issue is linked in the run and PR. PostHog errors are not polled automatically: start the workflow from Loops, or use the Tickets PostHog panel's direct coding task flow.
+1. Set `POSTHOG_WEBHOOK_SECRET` on the Eniloop app to a random secret of at least 24 characters. Keep it private.
+2. In the linked PostHog project's Error Tracking settings, create an [HTTP Webhook alert](https://posthog.com/docs/error-tracking/alerts) for `$error_tracking_issue_created` only. Set the URL to `https://<eniloop-host>/api/webhooks/posthog` with method **POST**. Set **Signing secret** to the same secret and **Signature format** to **HMAC-SHA256 of the body**. See the [PostHog HTTP Webhook destination](https://posthog.com/docs/data-pipelines/destinations/webhook).
+3. Set the JSON body below. Use the workflow owner's numeric GitHub user ID for `owner`, the UUID from the saved workflow's URL for `workflow`, and the cloud region from Connectors for `host` (`https://us.posthog.com` or `https://eu.posthog.com`).
+
+   ```json
+   {
+     "owner": "GITHUB_NUMERIC_USER_ID",
+     "workflow": "WORKFLOW_UUID",
+     "host": "https://us.posthog.com",
+     "event": "{event.event}",
+     "project_id": "{project.id}",
+     "issue_id": "{event.properties.$exception_issue_id}"
+   }
+   ```
+
+Eniloop starts the latest saved workflow version once per new PostHog issue. To run it manually, open **Run workflow** and choose an active PostHog error. Both paths pin the error and available evidence at the time of the run.
+
+The classifier uses `max_complexity` (1–5) and `auto_merge=true|false`. Suitable, simple errors continue to GitHub issue creation, implementation, checks, and a draft PR. Unsuitable errors, errors above the complexity limit, or errors requiring human input pause for review before issue creation. Errors needing only review can still create an issue and draft PR. Auto-merge requires the classifier to approve it, a configured PR label, and the existing auto-merge checks.
 
 Agent steps receive the issue and up to three recent results from earlier steps on the path that ran. The **Step inputs** event shows which summaries, verification exit codes and log excerpts, or replay verdicts the agent received. These results are saved with approval checkpoints and restored on resume.
 

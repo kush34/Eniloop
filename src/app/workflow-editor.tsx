@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { ArrowUp, ArrowUpRight, LoaderCircle, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { parseClassifyPolicy, parseIssueLabels, stepLabels, stepOutputs, validateWorkflow, type ClassifyPolicy, type Port, type SavedWorkflow, type Step, type StepType, type Workflow } from '../worker/workflows/workflows.ts';
+import { isPostHogTrigger, parseClassifyPolicy, parseIssueLabels, stepLabels, stepOutputs, validateWorkflow, type ClassifyPolicy, type Port, type SavedWorkflow, type Step, type StepType, type Workflow } from '../worker/workflows/workflows.ts';
 import type { PostHogIssue } from '../worker/posthog/issues';
 import { callPostHog, type PostHogPage } from './posthog-issue-panel';
 import { ReactFlowProvider, useReactFlow, useViewport } from '@xyflow/react';
@@ -98,9 +98,9 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
   const autoMergeLabel = picked?.type === 'pr' && picked.config.startsWith('auto-merge:') ? picked.config.slice(11) : '';
   const issueLabels = picked?.type === 'github-issue' ? parseIssueLabels(picked.config) : [];
   const classifyPolicy = picked?.type === 'classify' ? parseClassifyPolicy(picked.config) : undefined;
-  const triggerKind = picked?.type === 'trigger' ? ['github:opened', 'webhook:task', 'posthog:issue'].find(kind => picked.config.startsWith(kind)) ?? '' : '';
+  const triggerKind = picked?.type === 'trigger' ? picked.config.split(':').slice(0, 2).join(':') : '';
   const dirty = draft !== baseline;
-  const posthogWorkflow = draft.nodes.some(node => node.type === 'trigger' && node.config.startsWith('posthog:issue'));
+  const posthogWorkflow = draft.nodes.some(node => node.type === 'trigger' && isPostHogTrigger(node.config));
   const savedKey = saved ? `${saved.id}:${saved.version}` : '';
   const [posthog, setPosthog] = useState<Omit<PostHogPage, 'issues' | 'hasMore'>>();
   const [posthogErrors, setPosthogErrors] = useState<(PostHogIssue & { offset: number })[]>([]);
@@ -362,7 +362,8 @@ function Editor({ initial, historical, template, csrf, repository, labels, issue
             {panel === 'step' && picked && <>
               <p>{stepHints[picked.type]}</p>
               <label>Step name<input value={picked.name} maxLength={80} readOnly={historical} onChange={event => updateStep(picked.id, { name: event.target.value })}/></label>
-              {picked.type === 'trigger' && <label>Start workflow<Dropdown value={triggerKind} disabled={historical} onChange={event => updateStep(picked.id, { config: event.target.value })}><option value="">Manually</option><option value="github:opened">When a GitHub issue is opened</option><option value="posthog:issue">From a selected PostHog error</option><option value="webhook:task">When an integration sends a task</option></Dropdown></label>}
+              {picked.type === 'trigger' && <label>Start workflow<Dropdown value={triggerKind} disabled={historical} onChange={event => updateStep(picked.id, { config: event.target.value })}><option value="">Manually</option><option value="github:opened">When a GitHub issue is opened</option><option value="posthog:created">When PostHog creates an issue</option><option value="posthog:issue">From a selected PostHog error</option><option value="webhook:task">When an integration sends a task</option></Dropdown></label>}
+              {triggerKind === 'posthog:created' && <p>Connect a PostHog issue-created webhook to this saved workflow to start runs automatically.</p>}
               {picked.type === 'classify' && classifyPolicy && <>
                 <label>Maximum complexity
                   <Dropdown value={classifyPolicy.maxComplexity} disabled={historical} onChange={event => updateClassify({ maxComplexity: Number(event.target.value) })}>

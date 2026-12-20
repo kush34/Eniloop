@@ -14,7 +14,12 @@ test('PostHog crash template is valid and connects classification, issue creatio
   assert.ok(template);
   assert.deepEqual(validateWorkflow(template), []);
   assert.deepEqual(template.nodes.map(node => node.type), ['trigger', 'classify', 'github-issue', 'agent', 'check', 'pr', 'approval']);
-  assert.ok(template.nodes.some(node => node.type === 'trigger' && node.config === 'posthog:issue'));
+  assert.ok(template.nodes.some(node => node.type === 'trigger' && node.config === 'posthog:created'));
+  const trigger = template.nodes.find(node => node.type === 'trigger')!;
+  trigger.config = 'posthog:created:321:7';
+  assert.deepEqual(validateWorkflow(template), []);
+  trigger.config = 'posthog:issue:321:7';
+  assert.deepEqual(validateWorkflow(template), []);
   assert.ok(template.nodes.some(node => node.type === 'classify' && node.config.includes('max_complexity=')));
   assert.equal(createWorkflowTemplate('unknown'), undefined);
 });
@@ -32,7 +37,7 @@ test('workflow versions stay pinned through a durable, single-use approval', { s
   const savedKey = process.env.CREDENTIAL_ENCRYPTION_KEY;
   process.env.CREDENTIAL_ENCRYPTION_KEY = 'ab'.repeat(32);
   const { saveConnection } = await import('./connections.ts');
-  const { saveWorkflow, listWorkflows, getWorkflow } = await import('./workflows.ts');
+  const { saveWorkflow, listWorkflows, getLatestWorkflow, getWorkflow } = await import('./workflows.ts');
   const { decideRun, enqueueRun, getRuns } = await import('./runs.ts');
   const { claimJob, credential, finish } = await import(workerPath);
   const { runWorkflow } = await import(runtimePath);
@@ -53,6 +58,8 @@ test('workflow versions stay pinned through a durable, single-use approval', { s
     assert.equal(second?.version, 2);
     assert.equal(await saveWorkflow(owner, definition, first), undefined);
     assert.deepEqual((await listWorkflows(owner)).map(workflow => workflow.version), [2]);
+    assert.equal((await getLatestWorkflow(owner, first.id))?.version, 2);
+    assert.equal(await getLatestWorkflow('other-owner', first.id), undefined);
     assert.equal(await getWorkflow('other-owner', first.id, 1), undefined);
     assert.equal((await getWorkflow(owner, first.id, 1))?.name, definition.name);
 
