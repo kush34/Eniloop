@@ -2,15 +2,13 @@ import { after, NextResponse, type NextRequest } from 'next/server';
 import { getConnection } from '../../../lib/connections';
 import { config, equal, feedbackPullHead, getSession, repositories, reviewFeedback, snapshotDefaultBranch, snapshotIssue } from '../../../lib/github';
 import { availableModels } from '../../../lib/models';
-import { getPostHogConnection, postHogRepository, postHogScope } from '../../../lib/posthog';
+import { getPostHogConnection, postHogRepository, postHogScope, snapshotPostHogIssue } from '../../../lib/posthog';
 import { captureServerEvent } from '../../../lib/posthog-server';
 import { enqueueRun, feedbackSource, scheduleQueuedRun, workflowRunSources } from '../../../lib/runs';
 import { getWorkflow, workflowId, workflowVersion } from '../../../lib/workflows';
-import { fetchPostHogEvidence } from '../../../worker/posthog/evidence.ts';
-import { postHogInvestigationPrompt } from '../../../worker/posthog/evidence-text.ts';
 import { fetchPostHogIssues } from '../../../worker/posthog/issues.ts';
 import type { IssueSnapshot } from '../../../worker/runtime/shared.ts';
-import { validateWorkflow } from '../../../worker/workflows/workflows.ts';
+import { isPostHogTrigger, validateWorkflow } from '../../../worker/workflows/workflows.ts';
 
 export const maxDuration = 300;
 
@@ -82,10 +80,10 @@ export async function POST(request: NextRequest) {
     if (sourceRequested && (!workflow || typeof sourceRun !== 'string' || !/^[1-9]\d{0,17}$/.test(sourceRun) ||
         typeof notes !== 'string' || notes.length > 2000 || (sharedFeedback && !notes.trim()) || validateWorkflow(workflow).length)) return fail('connection', 'Invalid source execution or feedback.', 400);
     if (sourceRequested && !source) return fail('connection', 'The source execution is unavailable.', 404);
-    const posthogTrigger = workflow?.nodes.find(node => node.type === 'trigger' && node.config.startsWith('posthog:issue'));
+    const posthogTrigger = workflow?.nodes.find(node => node.type === 'trigger' && isPostHogTrigger(node.config));
     if (posthogTrigger) {
       if (!posthogRequested || sourceRequested || directTask) return fail('connection', 'Choose a PostHog error to run this workflow.', 400);
-      if (posthogTrigger.config !== `posthog:issue:${repo.id}:${repo.installation}`) return fail('connection', 'This workflow is bound to another repository.', 409);
+      if (![`posthog:issue:${repo.id}:${repo.installation}`, `posthog:created:${repo.id}:${repo.installation}`].includes(posthogTrigger.config)) return fail('connection', 'This workflow is bound to another repository.', 409);
     } else if (posthogRequested && !directTask) {
       return fail('connection', 'This workflow does not start from a PostHog error.', 400);
     }
@@ -96,14 +94,8 @@ export async function POST(request: NextRequest) {
       catch { return fail('connection', 'Unable to read PostHog errors. Check the connection and try again.', 502); }
       const found = page.issues.find(item => item.id === posthogValue && item.status === 'active');
       if (!found) return fail('connection', 'The active PostHog error is no longer on this page. Refresh and try again.', 409);
-      const url = `${connection.host}/project/${connection.projectId}/error_tracking/${encodeURIComponent(found.id)}`;
-      // Direct tasks carry the exact evidence the requester saw in the assessment.
-      const evidence = directTask ? undefined : await fetchPostHogEvidence(connection, found.id);
       posthogSelection = {
-        issue: {
-          number: null, title: found.name.slice(0, 240), body: directTask ? prompt : postHogInvestigationPrompt({ ...found, url, evidence }, repo.name), html_url: url, state: 'open',
-          _eniloo_posthog_issue: { id: found.id, name: found.name, description: found.description, url, host: connection.host, projectId: connection.projectId, ...(evidence && { evidence }), ...(found.firstSeen ? { firstSeen: found.firstSeen } : {}) }
-        },
+        issue: await snapshotPostHogIssue(connection, found, repo.name, directTask ? prompt : undefined),
         sha: await snapshotDefaultBranch(repo, session.token)
       };
     }

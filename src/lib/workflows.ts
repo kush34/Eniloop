@@ -20,6 +20,11 @@ export async function getWorkflow(owner: string, id: string, version: number) {
   return result.rows[0] && fromRow(result.rows[0]);
 }
 
+export async function getLatestWorkflow(owner: string, id: string) {
+  const result = await pool.query<Row>(`SELECT ${fields} FROM workflow_versions WHERE owner=$1 AND id=$2 ORDER BY version DESC LIMIT 1`, [owner, id]);
+  return result.rows[0] && fromRow(result.rows[0]);
+}
+
 export async function saveWorkflow(owner: string, definition: Workflow, previous?: { id: string; version: number }) {
   const result = await pool.query<Row>(`INSERT INTO workflow_versions (owner, id, version, definition)
     SELECT $1, $2::uuid, $3::int+1, $4::jsonb

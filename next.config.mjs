@@ -17,6 +17,7 @@ const nextConfig = {
     '/api/runs/retry',
     '/api/webhooks/github',
     '/api/webhooks/tasks',
+    '/api/webhooks/posthog',
   ].map(route => [route, ['./.worker/**/*']])),
 };
 

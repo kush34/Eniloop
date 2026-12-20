@@ -25,6 +25,10 @@ export type Workflow = {
 };
 export type SavedWorkflow = Workflow & { id: string; version: number };
 
+export function isPostHogTrigger(config: string) {
+  return /^posthog:(issue|created)(:|$)/.test(config);
+}
+
 export type ReplayResult = { commit: string; exitCode: number; excerpt: string };
 export type ClassifyPolicy = { maxComplexity: number; autoMerge: boolean };
 export type ClassifyResult = {
@@ -104,7 +108,7 @@ export function validateWorkflow(workflow: unknown): string[] {
     }
     const step: Step = { id: node.id, type: node.type, name: node.name, config: node.config, x: node.x, y: node.y };
     byId.set(step.id, step);
-    if (step.type === 'trigger' && step.config && !/^(github:opened|webhook:task|posthog:issue)(:\d+:\d+)?$/.test(step.config)) errors.add(`“${step.name}” has an invalid trigger.`);
+    if (step.type === 'trigger' && step.config && !/^(github:opened|webhook:task|posthog:(issue|created))(:\d+:\d+)?$/.test(step.config)) errors.add(`“${step.name}” has an invalid trigger.`);
     if (step.type === 'pr' && step.config && !/^auto-merge:[^\r\n]{1,80}$/u.test(step.config)) errors.add(`“${step.name}” has an invalid auto-merge label.`);
     if (step.type === 'classify') {
       try { parseClassifyPolicy(step.config); } catch (error) { errors.add(`“${step.name}”: ${error instanceof Error ? error.message : 'Invalid classification policy.'}`); }
@@ -132,7 +136,7 @@ export function validateWorkflow(workflow: unknown): string[] {
       errors.add('Connect valid steps using one connection per output. A draft pull request ends its branch.');
     } else outputs.set(key, target);
   }
-  if (trigger && triggers.length === 1 && !trigger.config.startsWith('posthog:issue') &&
+  if (trigger && triggers.length === 1 && !isPostHogTrigger(trigger.config) &&
       [...byId.values()].some(step => step.type === 'classify' || step.type === 'github-issue')) {
     errors.add('Classification and GitHub issue steps need a PostHog error trigger.');
   }

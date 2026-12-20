@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { fetchPostHogEvidence } from '../posthog/evidence.ts';
-import { fetchPostHogIssues } from '../posthog/issues.ts';
+import { fetchPostHogIssue, fetchPostHogIssues } from '../posthog/issues.ts';
 import { classifyDecision, classifyIssue } from '../posthog/classifier.ts';
 import { createPostHogIssue } from '../posthog/github-issue.ts';
 import type { ChatClient } from '../agent/agent.ts';
@@ -22,6 +22,19 @@ test('imports a bounded page of PostHog issues using bearer authentication', asy
   await assert.rejects(fetchPostHogIssues({ ...config, host: 'http://example.test' }, fetcher), /cloud origin/);
   await assert.rejects(fetchPostHogIssues(config, async () => new Response('', { status: 401 })), /401/);
   await assert.rejects(fetchPostHogIssues(config, async () => Response.json({ results: [{}] })), /Unexpected PostHog issue/);
+});
+
+test('loads the exact issue from the connected project for a webhook', async () => {
+  const id = 'd5e6219b-af08-45d6-b8b0-7dd71d0650e0';
+  const found = { ...issue, id };
+  assert.deepEqual(await fetchPostHogIssue(config, id, async (url, init) => {
+    assert.equal(String(url), `https://us.posthog.com/api/projects/123/error_tracking/issues/${id}/`);
+    assert.deepEqual(init?.headers, { Authorization: 'Bearer secret' });
+    assert.equal(init?.redirect, 'error');
+    return Response.json(found);
+  }), found);
+  assert.equal(await fetchPostHogIssue(config, id, async () => new Response(null, { status: 404 })), undefined);
+  await assert.rejects(fetchPostHogIssue(config, id, async () => Response.json(issue)), /Unexpected PostHog issue ID/);
 });
 
 test('classifies issue data and rejects incomplete or malformed model output', async () => {
