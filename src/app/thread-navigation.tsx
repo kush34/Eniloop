@@ -7,6 +7,7 @@ import type { Cached, CacheRead } from '../lib/view-cache';
 import { WorkspaceLink } from './workspace-navigation';
 
 export const homeHref = '/?tab=home';
+export const newThreadHref = `${homeHref}&new=1`;
 const detailLimit = 24;
 type Selection = Pick<HomeWorkspace, 'scope' | 'repository'>;
 
@@ -126,5 +127,5 @@ export function useHomeCache() {
 export function NewThreadLink({ children, ...props }: {
   children: ReactNode; className?: string; 'aria-label'?: string; title?: string;
 }) {
-  return <WorkspaceLink {...props} href={homeHref}>{children}</WorkspaceLink>;
+  return <WorkspaceLink {...props} href={newThreadHref}>{children}</WorkspaceLink>;
 }

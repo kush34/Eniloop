@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent
 import { Search, Plus, ChevronLeft, ChevronRight, X, Play, ExternalLink, RefreshCw } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useExecutionCache } from './execution-cache';
-import { homeHref, useHomeCache } from './thread-navigation';
+import { newThreadHref, useHomeCache } from './thread-navigation';
 import { navigateWorkspace } from './workspace-navigation';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -208,7 +208,7 @@ export function Tickets({ repository, repositories, csrf, issues, failedReposito
   async function runWithoutTicket() {
     if (!selectedTicket || runBusy) return;
     setRunBusy(true); setRunError('');
-    try { await switchRepository(selectedTicket.source); navigateWorkspace(homeHref); }
+    try { await switchRepository(selectedTicket.source); navigateWorkspace(newThreadHref); }
     catch (failure) { setRunError(failure instanceof Error ? failure.message : 'Unable to switch repositories.'); setRunBusy(false); }
   }
   async function startRun() {

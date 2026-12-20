@@ -825,7 +825,7 @@ button:disabled { opacity: .65; cursor: progress; }
     .home-layout { grid-template-columns: 240px minmax(0, 1fr); }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 700px) {
     .home-content { height: auto; }
     .home-layout { display: block; }
     .home-sidebar { padding: 10px 8px; border-right: 0; border-bottom: 1px solid var(--border); }

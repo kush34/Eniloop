@@ -372,13 +372,11 @@ header .crumb-current { color: var(--text); }
 /* Home: thread list */
 .home-thread-header { min-width: 0; min-height: 44px; height: auto; padding: 6px 16px; border-bottom: 0; background: var(--bg); }
 .home-thread-header .sidebar-toggle { flex: none; }
+.home-mobile-back, .home-mobile-title { display: none; }
 .home-thread-crumbs { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .home-thread-crumbs :is(.crumb-root, .crumb-current) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-thread-crumbs .crumb-root { flex: 0 0 auto; max-width: 33%; }
 .home-thread-crumbs .crumb-current { margin: 0; font-size: var(--text-base); font-weight: 600; }
-@media (max-width: 800px) {
-  .home-thread-header { position: sticky; top: 0; z-index: 10; }
-}
 .home-sidebar { background: var(--bg); border-right: 1px solid var(--border); }
 .thread-search { height: 36px; background: none; border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--muted); }
 .thread-search:focus-within { border-color: var(--border-focus); }
@@ -677,10 +675,6 @@ button[data-slot="streaming-response-button"]:hover { background: var(--surface-
 
 /* Keep the composer outside the scrolling transcript. */
 .thread-ask > .home-prompt { flex: none; padding: var(--space-3) 0 0; background: var(--bg, var(--background)); }
-@media (max-width: 800px) {
-  .thread-chat { height: calc(100dvh - 56px - 48px); }
-}
-
 /* Keep the workspace usable on narrow touch screens. */
 @media (max-width: 700px) {
   aside#main-sidebar { display: none; }
@@ -701,9 +695,29 @@ button[data-slot="streaming-response-button"]:hover { background: var(--surface-
   .mobile-menu nav a { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 12px; border-radius: var(--radius); color: var(--muted); }
   .mobile-menu nav a[aria-current] { background: var(--surface-3); color: var(--text); }
   .ui-page { padding: 20px 16px; }
-  .home-main { padding: 24px 16px; }
-  .thread-chat { height: calc(100dvh - 56px - 48px - 65px - env(safe-area-inset-bottom, 0px)); }
+  .home-content { height: 100dvh; }
+  .home-content:has(.home-layout[data-mobile-pane="detail"]) { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .home-layout { display: flex; flex-direction: column; }
+  .home-content header .sidebar-toggle,
+  .home-layout[data-mobile-pane="threads"] :is(.home-thread-crumbs, .home-main),
+  .home-layout[data-mobile-pane="detail"] > :is(.home-sidebar, .mobile-nav),
+  .home-layout[data-mobile-pane="status"] > .home-sidebar[aria-hidden] { display: none; }
+  .home-thread-header { flex: none; min-height: 56px; border-bottom: 1px solid var(--border); }
+  .home-mobile-title { display: block; margin: 0; color: var(--text); font-size: 20px; font-weight: 600; }
+  .home-mobile-back { display: grid; place-items: center; flex: none; width: 44px; height: 44px; margin-inline-start: -8px; color: var(--text); border-radius: var(--radius); }
+  .home-mobile-back:hover { background: var(--surface-2); }
+  .home-sidebar { flex: 1; padding: 12px 16px 0; border: 0; }
+  .home-sidebar .side-runs { max-height: none; overscroll-behavior: contain; }
+  .home-sidebar .thread-tools { gap: 8px; }
+  .home-sidebar .thread-search, .home-sidebar .thread-projects { height: 44px; }
+  .home-sidebar .thread-search input[type="search"] { font-size: 16px; }
+  .home-main { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+  .home-layout[data-mobile-pane="status"] > .home-main { order: -1; }
+  .home-compose { min-height: 0; justify-content: start; padding: 16px 0; text-align: start; }
   .home-compose h1 { font-size: 24px; }
+  .home-compose .home-project { align-self: start; }
+  .home-main .composer-field > .issue-card { max-width: calc(100% - 32px); }
+  .home-main .thread-ask { margin-top: 12px; }
   .thread-header, .thread-actions { flex-wrap: wrap; }
   .thread-actions { gap: 8px 14px; }
   .thread-actions a { min-height: 44px; display: inline-flex; align-items: center; }

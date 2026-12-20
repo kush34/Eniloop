@@ -4,9 +4,10 @@ import { appShortcut } from '../lib/app-shortcuts';
 import { GlobalSearch } from './global-search';
 import { ProjectChooser } from './project-chooser';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { ArrowLeft } from 'lucide-react';
 import { BrandLogo, Button, Kbd, Segmented, SettingsGroup, SettingsRow, Toggle } from '../components/ui';
 import { ExecutionLink, useExecutionCache } from './execution-cache';
-import { useHomeCache } from './thread-navigation';
+import { homeHref, newThreadHref, useHomeCache } from './thread-navigation';
 import { useSwitchProject } from './use-switch-project';
 import { toast } from 'sonner';
 import { NotificationSettings } from './completion-notifications';
@@ -36,13 +37,13 @@ function useSidebarValue<T>(live: T, server: T) {
 }
 
 /** A workspace tab link that is highlighted as soon as it is clicked, while the server renders the new page. */
-function TabLink({ name, activeTab, children, onSelect }: { name: string; activeTab: string; children: ReactNode; onSelect?: () => void }) {
+function TabLink({ name, activeTab, children, onSelect, mobile = false }: { name: string; activeTab: string; children: ReactNode; onSelect?: () => void; mobile?: boolean }) {
   const { pendingTab, setPendingTab } = useContext(SidebarContext);
   const router = useRouter();
   const { lastHref } = useHomeCache();
   const { lastHref: lastExecution } = useExecutionCache();
   const baseHref = `/?tab=${name.toLowerCase()}`;
-  const href = useSidebarValue(name === 'Home' ? lastHref : name === 'Executions' ? lastExecution : baseHref, baseHref);
+  const href = useSidebarValue(name === 'Home' && !mobile ? lastHref : name === 'Executions' ? lastExecution : baseHref, baseHref);
   const current = (pendingTab ?? activeTab) === name;
   function click(event: MouseEvent) {
     if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0) onSelect?.();
@@ -173,7 +174,7 @@ function Navigation({ activeTab }: { activeTab: string }) {
   const extraActive = groups[1].includes(activeTab);
   return <>
     <nav className="mobile-nav" aria-label="Workspace">
-      {groups[0].map(name => <TabLink key={name} name={name} activeTab={activeTab}><Icon name={name}/><span>{name}</span></TabLink>)}
+      {groups[0].map(name => <TabLink key={name} name={name} activeTab={activeTab} mobile><Icon name={name}/><span>{name}</span></TabLink>)}
       <button type="button" className="mobile-menu-button" aria-label="Open more navigation" aria-haspopup="dialog" aria-controls="mobile-menu" data-active={extraActive || undefined} onClick={() => dialog.current?.showModal()}><svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>More</span></button>
     </nav>
     <dialog ref={dialog} id="mobile-menu" className="mobile-menu" aria-labelledby="mobile-menu-title" onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
@@ -202,8 +203,8 @@ export function Sidebar({ activeTab: serverTab, user, attention = [], scope = ''
   useEffect(() => () => window.clearInterval(shortcutTimer.current), []);
   useEffect(() => {
     const openNewThread = () => {
-      if (isWorkspaceTab(activeTab.toLowerCase())) navigateWorkspace('/?tab=home');
-      else router.push('/?tab=home');
+      if (isWorkspaceTab(activeTab.toLowerCase())) navigateWorkspace(newThreadHref);
+      else router.push(newThreadHref);
     };
     const onKey = (event: KeyboardEvent) => {
       const action = appShortcut(event);
@@ -232,7 +233,7 @@ export function Sidebar({ activeTab: serverTab, user, attention = [], scope = ''
       }
       const deliver = () => {
         const composer = document.querySelector<HTMLElement>('.home-prompt');
-        if (!composer) return false;
+        if (!composer?.getClientRects().length) return false;
         composer.dispatchEvent(new CustomEvent('eniloop-shortcut', { detail: action }));
         return true;
       };
@@ -265,10 +266,12 @@ export function Sidebar({ activeTab: serverTab, user, attention = [], scope = ''
     </div>
   </aside>;
 }
-export function WorkspaceHeader({ activeTab, detail, thread }: { activeTab: string; detail?: string; thread?: { project: string; title: string } }) {
+export function WorkspaceHeader({ activeTab, detail, thread, mobileHome }: { activeTab: string; detail?: string; thread?: { project: string; title: string }; mobileHome?: 'list' | 'back' }) {
   const { mode, setMode } = useContext(SidebarContext);
   return <><header className={thread ? 'home-thread-header' : undefined}>
     {mode !== 'full' && <button type="button" className="sidebar-toggle" onClick={() => setMode('full')} aria-label="Open sidebar" title="Open sidebar" aria-controls="main-sidebar"><Icon name="Toggle"/></button>}
+    {mobileHome === 'back' && <WorkspaceLink href={homeHref} className="home-mobile-back" aria-label="Back to threads"><ArrowLeft size={20} aria-hidden="true"/></WorkspaceLink>}
+    {mobileHome === 'list' && <h1 className="home-mobile-title">Threads</h1>}
     {thread ? <nav className="home-thread-crumbs" aria-label="Breadcrumb">
       <WorkspaceLink href="/?tab=home" className="crumb-root" title={thread.project}>{thread.project}</WorkspaceLink>
       <span className="crumb" aria-hidden="true">/</span>
