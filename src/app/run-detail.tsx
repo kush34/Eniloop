@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Activity, ArrowLeft, BookOpen, Box, Check, ChevronDown, Clock3, Columns2, Cpu, Ellipsis,
-  FileDiff, Filter, Folder, GitBranch, GitPullRequest, Hash, List, MessageSquare, Pencil,
+  FileDiff, FileText, Filter, Folder, GitBranch, GitPullRequest, Hash, List, MessageSquare, Pencil,
   RotateCcw, Rows2, ShieldCheck, ShieldQuestion, Square, Terminal, Upload, Workflow, X, type LucideIcon,
 } from 'lucide-react';
 import Markdown from 'react-markdown';
@@ -11,11 +11,13 @@ import { isPullRequestUrl, liveSeconds, runWorking, threadState } from '../lib/t
 import type { ExecutionRun as Run } from '../lib/execution-data';
 import { formatRunLogs, visibleRunEvents } from '../lib/run-logs';
 import { useDeveloperMode } from './developer-mode';
+import { useAttemptStepOrder } from './attempt-step-order';
 import { SieModelBadge } from '../components/sie-model-badge';
 import { modelLabel } from '../lib/model-options';
 import { parseUnifiedDiff, sideBySideLines, type DiffFile, type DiffLine } from '../lib/unified-diff';
 import { CopyRunLogs } from './copy-run-logs';
 import type { PullRequestView } from '../lib/github';
+import { readWorkspaceChanges, workspaceChangesKind, type WorkspaceChanges } from '../worker/runtime/workspace-changes';
 type RunEvent = Run['events'][number];
 type Step = { key: string; kind: string; title: string; tone: 'ok' | 'error' | 'pr' | 'wait'; at: Date; seconds: number | null; events: RunEvent[] };
 
@@ -33,7 +35,7 @@ const legacyProgressKinds: Record<string, string> = {
   'Updating the pull request branch.': 'publish',
   'Publishing a branch and opening a pull request.': 'publish',
 };
-const hidden = new Set(['step_id', 'steer_ready', 'handoff']);
+const hidden = new Set(['step_id', 'steer_ready', 'handoff', workspaceChangesKind]);
 export const modelName = (model: string) => model.split('/').pop()?.replace(/[-_]/g, ' ') ?? model;
 const time = (date: Date) => new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const duration = (seconds: number) => seconds >= 60 ? `${Math.floor(seconds / 60)}m ${String(Math.round(seconds % 60)).padStart(2, '0')}s` : `${Math.round(seconds)}s`;
@@ -312,6 +314,62 @@ function PullRequestAside({ pullRequest, url }: { pullRequest: PullRequestView; 
   </>;
 }
 
+function RunRequest({ prompt }: { prompt: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const promptId = useId();
+  const lines = prompt.split(/\r\n?|\n/, 5);
+  const canExpand = lines.length > 4 || prompt.length > 280;
+  const preview = canExpand ? `${lines.slice(0, 4).join('\n').slice(0, 280).trimEnd()}…` : prompt;
+  const fullPrompt = canExpand && expanded;
+
+  return <div className="run-request">
+    <MessageSquare size={17} aria-hidden="true"/>
+    <div className="run-request-body">
+      <div className="run-request-header">
+        <span>You asked</span>
+        {canExpand && <Button size="sm" variant="ghost" aria-expanded={fullPrompt} aria-controls={promptId} onClick={() => setExpanded(!expanded)}>
+          {fullPrompt ? 'Show less' : 'Read more'}
+        </Button>}
+      </div>
+      <div id={promptId} className={fullPrompt ? 'run-request-expanded' : undefined} tabIndex={fullPrompt ? 0 : undefined} role={fullPrompt ? 'region' : undefined} aria-label={fullPrompt ? 'Full prompt' : undefined}>
+        <p>{fullPrompt ? prompt : preview}</p>
+      </div>
+    </div>
+  </div>;
+}
+
+const fileChangeLabels = { added: 'Added', modified: 'Modified', deleted: 'Deleted' } as const;
+const fileChangeTones: Record<keyof typeof fileChangeLabels, Tone> = { added: 'success', modified: 'neutral', deleted: 'danger' };
+
+function LiveChanges({ changes, status, files, partial }: { changes?: WorkspaceChanges; status: string; files: DiffFile[]; partial: boolean }) {
+  const [selectedPath, setSelectedPath] = useState<string>();
+  const preview = files.find(file => file.name === selectedPath) ?? files[0];
+  const count = Math.max(changes?.count ?? 0, files.length);
+  return <section className="run-preview run-workspace-changes" aria-labelledby="run-workspace-heading">
+    <div className="run-preview-head">
+      <FileDiff size={16} aria-hidden="true"/>
+      <h2 id="run-workspace-heading">{status === 'awaiting_approval' ? 'Workspace changes' : 'Live changes'}</h2>
+      <div className="run-workspace-count" aria-live="polite">{(changes || preview) && `${count} ${count === 1 ? 'file' : 'files'} changed`}</div>
+    </div>
+    {changes && count > 0 ? <ul className="run-workspace-files" aria-label="Changed files" tabIndex={0}>
+      {changes.files.map(({ path, status: fileStatus }) => {
+        const label = <><FileText size={15} aria-hidden="true"/><span className="run-workspace-path" title={path}>{path}</span>
+          <StatusPill tone={fileChangeTones[fileStatus]}>{fileChangeLabels[fileStatus]}</StatusPill></>;
+        return <li key={path}>{files.some(file => file.name === path)
+          ? <button type="button" aria-pressed={preview?.name === path} onClick={() => setSelectedPath(path)}>{label}</button>
+          : label}</li>;
+      })}
+      {count > changes.files.length && <li className="run-workspace-more">{count - changes.files.length} more changed files</li>}
+    </ul> : !preview && <p className="run-workspace-empty">{status === 'queued' ? 'Changes will appear here when the agent starts editing.' : 'No file changes reported yet.'}</p>}
+    {preview && <div className="run-workspace-diff">
+      <div className="run-workspace-diff-head"><code title={preview.name}>{preview.name}</code><span>{partial ? 'Partial diff preview' : 'Diff preview'}</span></div>
+      <div className="run-diff" tabIndex={0} role="region" aria-label={`Diff preview for ${preview.name}`}>
+        {preview.binary || preview.hunks.length ? <DiffBody key={preview.name} file={preview}/> : <p className="run-diff-binary">No text lines in this preview.</p>}
+      </div>
+    </div>}
+  </section>;
+}
+
 export function RunDetail({ run, extras, actions, details, pullRequest, onRefresh, refreshing, refreshFailed }: {
   run: Run; extras?: ReactNode; actions?: ReactNode; details?: { label: string; value: ReactNode }[];
   pullRequest?: PullRequestView | null;
@@ -328,10 +386,11 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
     else target?.scrollIntoView({ block: 'nearest' });
   }, [showDiff]);
   const developerMode = useDeveloperMode();
+  const newestStepsFirst = useAttemptStepOrder() === 'newest-first';
   const seenRunEvents = useRef(new Set(run.events.map(event => event.id)));
   const arrivingEvents = new Set(run.events.filter(event => !seenRunEvents.current.has(event.id)).map(event => event.id));
   useEffect(() => { for (const event of run.events) seenRunEvents.current.add(event.id); }, [run.events]);
-  const visibleEvents = visibleRunEvents(run.events, developerMode);
+  const visibleEvents = visibleRunEvents(run.events, developerMode).filter(event => event.kind !== workspaceChangesKind);
   const state = threadState(run);
   const live = ['queued', 'inspecting', 'awaiting_approval'].includes(run.status);
   const last = run.events.at(-1);
@@ -340,14 +399,22 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const now = useNow(runWorking(run.status));
   const steps = groupSteps(visibleEvents, finished);
   const latestStep = steps.at(-1);
-  const attempts = [...new Set(steps.map(step => step.events[0].attempt))].map(number => {
+  const attemptNumbers = [...new Set(steps.map(step => step.events[0].attempt))].sort((a, b) => b - a);
+  const attempts = attemptNumbers.map(number => {
     const own = steps.filter(step => step.events[0].attempt === number);
     return { attempt: number, steps: own, stop: own.find(step => step.kind === 'stopped'), opened: own.some(step => step.kind === 'pull_request') };
   });
   const latestKey = latestStep?.key;
-  const [selection, setSelection] = useState<{ openKey: string | null }>();
-  const [collapsedState, setCollapsedState] = useState<{ runId: Run['id']; attempts: number[] }>({ runId: run.id, attempts: [] });
-  const collapsedAttempts = collapsedState.runId === run.id ? collapsedState.attempts : [];
+  const attempt = run.events.reduce((max, event) => Math.max(max, event.attempt), 1);
+  const attemptKey = `${run.id}:${attempt}`;
+  const [stepSelection, setSelection] = useState<{ attemptKey: string; openKey: string | null }>();
+  const selection = stepSelection?.attemptKey === attemptKey ? stepSelection : undefined;
+  const [attemptOverrides, setAttemptOverrides] = useState<{ attemptKey: string; expanded: Partial<Record<number, boolean>> }>();
+  const expandedAttempts = attemptOverrides?.attemptKey === attemptKey ? attemptOverrides.expanded : undefined;
+  const isExpanded = (number: number) => expandedAttempts?.[number] ?? number === attempt;
+  function setAttemptExpanded(number: number, expanded: boolean) {
+    setAttemptOverrides({ attemptKey, expanded: { ...expandedAttempts, [number]: expanded } });
+  }
   const openKey = selection ? selection.openKey : live ? latestKey : null;
   const pr = run.events.findLast(event => event.kind === 'pull_request' && isPullRequestUrl(event.message));
   const diff = run.events.findLast(event => event.kind === 'diff');
@@ -356,13 +423,20 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const checks = pullRequest?.checks ?? [];
   const passed = checks.filter(check => check.status === 'passed').length;
   const added = diffs.reduce((sum, file) => sum + file.added, 0), removed = diffs.reduce((sum, file) => sum + file.removed, 0);
-  const attempt = run.events.reduce((max, event) => Math.max(max, event.attempt), 1);
+  const attemptChanges = live && run.status !== 'queued' ? run.events.filter(event => event.attempt === attempt && (event.kind === workspaceChangesKind || event.kind === 'diff')) : [];
+  const snapshot = attemptChanges.findLast(event => event.kind === workspaceChangesKind)?.message;
+  const workspaceChanges = useMemo(() => snapshot ? readWorkspaceChanges(snapshot) : undefined, [snapshot]);
+  const workspacePatch = workspaceChanges?.patch;
+  const previewFiles = useMemo(() => workspacePatch ? parseUnifiedDiff(workspacePatch) : [], [workspacePatch]);
+  const useFinalDiff = !!diff && attemptChanges.at(-1) === diff;
+  const liveFiles = useFinalDiff ? diffs : previewFiles;
   const logs = formatRunLogs(visibleEvents);
   const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : live ? duration(liveSeconds(run, now)) : '—';
   const usedModel = run.events.some(event => event.kind === 'agent' || /waiting for sie|asking sie for a final report|generating an implementation plan with sie|running the sie coding agent/i.test(event.message));
   const repository = details?.find(item => item.label === 'Repository')?.value;
   const issue = details?.find(item => item.label === 'Issue')?.value;
   const workflow = details?.find(item => item.label === 'Workflow')?.value;
+  const prompt = run.prompt || run.issue_body;
   const branch = pullRequest?.head && pullRequest.base && `${pullRequest.base} ← ${pullRequest.head}`;
   const status = pullRequest?.mergeStatus === 'merged' ? 'PR merged'
     : pullRequest?.state === 'closed' ? 'PR closed, not merged' : state.label;
@@ -401,30 +475,30 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
       </div>
       <div className="run-head-actions"><CopyRunLogs logs={logs} disabled={!visibleEvents.length}/><Button className="run-icon-btn" onClick={onRefresh} disabled={refreshing} aria-label={refreshing ? 'Refreshing timeline' : 'Refresh timeline'} title={refreshing ? 'Refreshing…' : 'Refresh'}><svg className={refreshing ? 'run-spin' : undefined} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></Button><details className="run-log-menu" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }} onKeyDown={event => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}><summary className="ui-btn ui-btn-secondary ui-btn-md run-icon-btn" aria-label="Log options" title="Log options"><Ellipsis size={16} aria-hidden="true"/></summary><div className="run-log-menu-items"><button type="button" onClick={event => { openRawLogs(false); event.currentTarget.closest('details')!.open = false; }}>View raw logs ({run.events.length} events) ↗</button><button type="button" onClick={event => { openRawLogs(true); event.currentTarget.closest('details')!.open = false; }}>Download logs ↓</button></div></details>{actions}{pr && <a className="ui-btn ui-btn-primary ui-btn-md run-view-pr" href={pr.message} target="_blank" rel="noreferrer">Open PR #{pr.message.split('/').pop()} ↗</a>}</div>
     </div>
-    {(run.prompt || run.issue_body) && <div className="run-request">
-      <MessageSquare size={17}/><div><span>You asked</span><p>{run.prompt || run.issue_body}</p></div>
-    </div>}
+    {prompt && <RunRequest prompt={prompt}/>}
     <dl className="run-stats">
-      <div><FileDiff size={17}/><div><dt>Changes</dt><dd><b className="run-add">+{added}</b> <b className="run-del">−{removed}</b></dd><small>{diffs.length} file{diffs.length === 1 ? '' : 's'}</small></div></div>
+      <div><FileDiff size={17}/><div><dt>Changes</dt>{live
+        ? <><dd>{workspaceChanges?.count ?? '—'}</dd><small>{workspaceChanges?.count === 1 ? 'File changed' : 'Files changed'}</small></>
+        : <><dd><b className="run-add">+{added}</b> <b className="run-del">−{removed}</b></dd><small>{diffs.length} file{diffs.length === 1 ? '' : 's'}</small></>}</div></div>
       <div><ShieldCheck size={17}/><div><dt>Checks</dt><dd>{checks.length ? `${passed} / ${checks.length}` : '—'}</dd><small>{!checks.length ? 'No checks reported' : passed === checks.length ? 'All passed' : 'Passed'}</small></div></div>
       <div><Clock3 size={17}/><div><dt>Duration</dt><dd>{took}</dd><small>{steps.length} steps{attempt > 1 && `, ${attempt - 1} ${attempt === 2 ? 'retry' : 'retries'}`}</small></div></div>
     </dl>
     {extras}
-    <div className="run-overview">
-      <section className="run-preview" aria-label="Changes preview">
+    <div className={`run-overview${live ? ' run-overview-live' : ''}`}>
+      {!live && <section className="run-preview" aria-label="Changes preview">
         <div className="run-preview-head">
           <FileDiff size={16}/><h2>Changes</h2>
           {diffs[0] && <><span title={diffs[0].name}>{diffs[0].name}</span>
             <button ref={diffTrigger} type="button" onClick={() => setShowDiff(true)}>View {diffs.length} file{diffs.length === 1 ? '' : 's'} →</button></>}
         </div>
         {diffs[0] ? <div className="run-diff"><DiffBody file={diffs[0]}/></div> : <p className="run-step-note">No changes available yet.</p>}
-      </section>
+      </section>}
       <div className="run-activity">
       <section className="run-timeline" aria-label="Timeline">
         <div className="run-timeline-head">
           <h2><Activity size={16}/> What the agent did</h2>
           <div className="run-timeline-actions">
-            {latestKey && (live || selection) && (openKey !== latestKey || collapsedAttempts.includes(latestStep.events[0].attempt)) && <button type="button" className="run-latest-logs" onClick={() => { setSelection({ openKey: latestKey }); setCollapsedState({ runId: run.id, attempts: collapsedAttempts.filter(number => number !== latestStep.events[0].attempt) }); }}>See latest logs ↓</button>}
+            {latestKey && (live || selection) && (openKey !== latestKey || !isExpanded(latestStep.events[0].attempt)) && <button type="button" className="run-latest-logs" onClick={() => { setSelection({ attemptKey, openKey: latestKey }); setAttemptExpanded(latestStep.events[0].attempt, true); }}>See latest logs</button>}
             <span className="run-live">{live ? 'Updates automatically' : `${steps.length} steps`}</span>
           </div>
         </div>
@@ -432,15 +506,16 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
         {steps.length ? <div className="run-attempts">{attempts.map(group => {
           const stopped = group.stop !== undefined && group.attempt < attempt;
           const span = group.steps.length ? (group.stop?.at ?? finished ?? new Date(group.steps.at(-1)!.at)).getTime() - group.steps[0].at.getTime() : 0;
-          const expanded = !collapsedAttempts.includes(group.attempt);
+          const displayedSteps = newestStepsFirst ? [...group.steps].reverse() : group.steps;
+          const expanded = isExpanded(group.attempt);
           const attemptId = `run-${run.id}-attempt-${group.attempt}`;
           return <div key={group.attempt} className={`run-attempt${stopped ? ' run-attempt-stopped' : ''}`}>
-            <button type="button" className="run-attempt-head" aria-expanded={expanded} aria-controls={attemptId} onClick={() => setCollapsedState({ runId: run.id, attempts: expanded ? [...collapsedAttempts, group.attempt] : collapsedAttempts.filter(number => number !== group.attempt) })}>
+            <button type="button" className="run-attempt-head" aria-expanded={expanded} aria-controls={attemptId} onClick={() => setAttemptExpanded(group.attempt, !expanded)}>
               <span>Attempt {group.attempt}</span>
               {stopped ? <span className="run-attempt-warn">Stopped after {duration(span / 1000)}</span> : group.opened ? <span className="run-attempt-ok">Opened PR in {duration(span / 1000)}</span> : null}
               <svg className="run-attempt-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
             </button>
-            <ol id={attemptId} hidden={!expanded}>{group.steps.map(step => {
+            <ol id={attemptId} hidden={!expanded} reversed={newestStepsFirst}>{displayedSteps.map(step => {
               const expanded = !stopped && openKey === step.key;
               const active = run.status === 'inspecting' && step === latestStep && (progressKinds.has(step.kind) || step.kind === 'step');
               const panelId = `run-${run.id}-step-${step.key}`;
@@ -457,13 +532,13 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
               }
               return <li key={step.key}>
                 <button type="button" className="run-step-toggle" aria-expanded={expanded} aria-controls={panelId}
-                  onClick={() => setSelection(!expanded && live && step.key === latestKey ? undefined : { openKey: expanded ? null : step.key })}>
+                  onClick={() => setSelection(!expanded && live && step.key === latestKey ? undefined : { attemptKey, openKey: expanded ? null : step.key })}>
                   {marker}
                   <span className="run-step-title" title={step.title}>{step.title}{active && <span className="sr-only"> in progress</span>}</span>
                   {elapsed}
                   <svg className="run-step-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
                 </button>
-                <div className="run-step-body" id={panelId} hidden={!expanded}>{expanded && <StepLogs step={step} latest={step.key === latestKey} arriving={arrivingEvents} onFollowingChange={following => setSelection(current => following ? (live && current?.openKey === step.key ? undefined : current) : (current?.openKey === step.key ? current : { openKey: step.key }))}/>}</div>
+                <div className="run-step-body" id={panelId} hidden={!expanded}>{expanded && <StepLogs step={step} latest={step.key === latestKey} arriving={arrivingEvents} onFollowingChange={following => setSelection(current => following ? (live && current?.openKey === step.key ? undefined : current) : (current?.openKey === step.key ? current : { attemptKey, openKey: step.key }))}/>}</div>
               </li>;
             })}</ol>
           </div>;
@@ -472,6 +547,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
       </section>
       {pullRequest && <PullRequestAside pullRequest={pullRequest} url={pr?.message}/>}
       </div>
+      {live && <LiveChanges key={attemptKey} changes={workspaceChanges} files={liveFiles} status={run.status} partial={!useFinalDiff && !!workspaceChanges?.partial}/>}
     </div>
     </div>
   </Page>;

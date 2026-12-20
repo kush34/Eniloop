@@ -10,6 +10,7 @@ import { loadRules, rulesPrompt } from '../feedback/rules.ts';
 import { autoMergeIssueMatches, enableAutoMerge, publish } from '../github/publish.ts';
 import { executeWorkflow, outputExcerpt, replayRegression } from './workflow-runner.ts';
 import { collectPatch, dig, errorField, errorMessage, type CommandSandbox, type Job, type Pool, type Sandbox } from '../runtime/shared.ts';
+import { workspaceChangeReporter } from '../runtime/workspace-changes.ts';
 import { parseClassifyPolicy, parseIssueLabels, validateWorkflow } from './workflows.ts';
 import { classifyDecision, classifyIssue } from '../posthog/classifier.ts';
 import { createPostHogIssue } from '../posthog/github-issue.ts';
@@ -49,6 +50,7 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
     if (!result.rowCount) throw new Error('Job lease lost.');
   };
   const event = workflowLogger(log, assertActive, () => state.lost);
+  const reportChanges = workspaceChangeReporter(WORKSPACE, job.base_sha, event);
 
   // A workflow can name one of the owner's machines. It is resolved from its stable device id on every attempt.
   const machine: MachineTarget | undefined = workflow.machine ? await findMachine(pool, job.requester, workflow.machine) : undefined;
@@ -204,7 +206,7 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
         if (upstream.length) {
           await event('handoff', `Inputs for ${step.name} · ${upstream.length} earlier results\n\n${JSON.stringify(upstream, null, 2)}`);
         }
-        const summary = await runAgent(client, sandbox, issue, message => event('agent_progress', message), model, step, upstream, rules, undefined, environment, message => event('agent_diagnostic', message), message => event('agent_trace', message));
+        const summary = await runAgent(client, sandbox, issue, message => event('agent_progress', message), model, step, upstream, rules, undefined, environment, message => event('agent_diagnostic', message), message => event('agent_trace', message), () => reportChanges(sandbox));
         await event('agent', summary);
         if (issue._eniloo_feedback) await captureProposal(sandbox, pool, job, event);
         return summary;

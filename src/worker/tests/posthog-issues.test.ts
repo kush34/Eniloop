@@ -125,6 +125,8 @@ test('prioritizes useful distinct occurrences and exposes only verified private 
   const issueId = '48d0450a-eeee-4e90-a0cf-49c692f90bad';
   const sessionId = '29a1d427-eeee-4e90-a0cf-49c692f90bad';
   const deniedSession = '40a1d427-eeee-4e90-a0cf-49c692f90bad';
+  let preview = '';
+  let previewBeforeActivity = false;
   const row = [
     '2026-12-17T01:00:00Z', [{ type: 'Error', stacktrace: { frames: [{ source: 'src/components/prompt-box.tsx', line: 204 }] } }],
     '/', null, 'web', null, null, 'Firefox', 'Linux', null, '/', '144', null, sessionId,
@@ -138,6 +140,7 @@ test('prioritizes useful distinct occurrences and exposes only verified private 
     if (String(input).endsWith('/query/')) {
       const sql = JSON.parse(String(init?.body)).query.query;
       if (sql.includes('LIMIT 15')) return Response.json({ results: [...Array(10).fill(synthetic), row] });
+      previewBeforeActivity = preview.length > 0;
       assert.match(sql, /INTERVAL 2 MINUTE/);
       return Response.json({ results: [
         ['$autocapture', 'click', '/', 3],
@@ -149,7 +152,10 @@ test('prioritizes useful distinct occurrences and exposes only verified private 
     if (String(input).endsWith('/' + deniedSession + '/')) return new Response(null, { status: 403 });
     assert.equal(String(input), `https://us.posthog.com/api/projects/123/session_recordings/${sessionId}/`);
     return Response.json({ person: { name: 'private name' }, start_url: 'private URL' });
-  });
+  }, value => { preview = value; });
+  assert.ok(previewBeforeActivity);
+  assert.match(preview, /src\/components\/prompt-box\.tsx:204/);
+  assert.doesNotMatch(preview, /Recent session activity|PostHog replay/);
   assert.ok(evidence.startsWith('Observed: 2026-12-17T01:00:00.000Z'));
   assert.equal(evidence.match(/Synthetic stack/g)?.length, 1);
   assert.match(evidence, /Client: Firefox 144 \/ Linux/);
