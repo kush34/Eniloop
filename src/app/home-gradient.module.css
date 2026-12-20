@@ -38,26 +38,20 @@ body:not(:has(:global(.home-layout[data-home-gradient]))) > .backdrop[data-scope
 .slide,
 .cover {
   position: absolute;
-  inset: 0;
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: cover;
+  top: 50%;
+  left: 50%;
+  width: max(100%, calc(100dvh * 16 / 9));
+  height: max(100%, calc(100vw * 9 / 16));
+  translate: -50% -50%;
 }
 
 @media (max-width: 700px) {
-  .slide,
-  .cover {
-    background-position: 68% center;
-  }
+  .slide, .cover { left: 68%; translate: -68% -50%; }
 }
 
 .slide {
   display: none;
   opacity: 0;
-}
-
-.cover {
-  background-image: url('/brand/home-gradients/01.png');
 }
 
 @media (prefers-reduced-motion: no-preference) {

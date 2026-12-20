@@ -17,7 +17,7 @@ import { RetryRun } from './retry-run';
 import { ThreadPanel } from './thread-panel';
 import { RemoteNewThread, RemoteThread, useRemoteMachines } from './remote-machines';
 import { mergeThreads, remoteThreadId, currentConnection, remoteThreads } from '../lib/remote-threads';
-import { homeHref, NewThreadLink, useHomeCache } from './thread-navigation';
+import { homeHref, newThreadHref, NewThreadLink, useHomeCache } from './thread-navigation';
 import { WorkflowProgress } from './workflow-progress';
 import { ThreadSteer } from './thread-steer';
 import { ThreadChat } from './thread-chat';
@@ -39,11 +39,13 @@ const startErrors: Record<string, string> = {
 const eventLabels: Record<string, string> = { progress: 'Progress', plan: 'Plan', step: 'Workflow step', classify: 'Classified PostHog error', 'github-issue': 'Created GitHub issue', handoff: 'Step inputs', check: 'Verification', replay: 'Replay verdict', rules: 'Approved rules applied', approval: 'Approval requested', approved: 'Approved', rejected: 'Rejected', agent: 'Agent', agent_diagnostic: 'Sandbox command failed', diff: 'Changes', pull_request: 'Pull request', error: 'Error', stopped: 'Stopped' };
 const activeStatuses = ['queued', 'inspecting', 'awaiting_approval'];
 
-function Layout({ panel, children, thread, showGradient = false }: { panel: ReactNode; children: ReactNode; thread?: { project: string; title: string }; showGradient?: boolean }) {
+type MobileHomePane = 'threads' | 'detail' | 'status';
+
+function Layout({ panel, children, thread, showGradient = false, mobilePane = 'status' }: { panel: ReactNode; children: ReactNode; thread?: { project: string; title: string }; showGradient?: boolean; mobilePane?: MobileHomePane }) {
   return <>
     {!thread && <WorkspaceHeader activeTab="Home"/>}
-    <div className={`home-layout${thread ? ' home-layout-thread' : ''}`} data-home-gradient={showGradient || undefined}>
-      {thread && <WorkspaceHeader activeTab="Home" thread={thread}/>}
+    <div className={`home-layout${thread ? ' home-layout-thread' : ''}`} data-home-gradient={showGradient || undefined} data-mobile-pane={mobilePane}>
+      {thread && <WorkspaceHeader activeTab="Home" thread={thread} mobileHome={mobilePane === 'threads' ? 'list' : 'back'}/>}
       {panel}
       <div className="home-main">{children}</div>
     </div>
@@ -154,6 +156,8 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
   const remoteSession = remoteMachine?.snapshot.sessions?.find(session => session.id === remoteSessionId);
   const remoteView = remoteThread && csrfToken ? <RemoteThread threadTextMaxChars={threadTextMaxChars} key={`${remoteMachineId}:${remoteSessionId}`} machine={remoteMachine} awake={devices.some(device => device.id === remoteMachine?.device_id && device.online)} sessionId={remoteSessionId!} csrf={csrfToken} loaded={machinesLoaded} threads={allThreads} previewPrompt={previewPrompt}/> : null;
   const showGradient = !key && !remoteThread;
+  const composing = params.get('new') === '1' || params.has('issue') || params.has('error');
+  const mobilePane = key || remoteThread || composing ? 'detail' : 'threads';
   const detail = key ? cache.details.get(key)?.data : undefined;
   const summary = list?.threads.find(thread => thread.id === key);
   const threadTitle = detail?.kind === 'chat' ? detail.chat.title : detail?.kind === 'run' ? detail.run.title : summary?.title;
@@ -174,9 +178,9 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
   useEffect(() => { latest.current = cache; }, [cache]);
   useEffect(() => {
     const href = remoteThread ? `${homeHref}&machine=${encodeURIComponent(remoteMachineId!)}&session=${encodeURIComponent(remoteSessionId!)}` : chatId ? `${homeHref}&chat=${encodeURIComponent(chatId)}`
-      : runId && validId.test(runId) ? `${homeHref}&run=${encodeURIComponent(runId)}` : homeHref;
+      : runId && validId.test(runId) ? `${homeHref}&run=${encodeURIComponent(runId)}` : composing ? newThreadHref : homeHref;
     setLastHref(href);
-  }, [chatId, runId, remoteThread, remoteMachineId, remoteSessionId, setLastHref]);
+  }, [chatId, runId, remoteThread, remoteMachineId, remoteSessionId, composing, setLastHref]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -236,7 +240,7 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
   const failed = result.key === key && result.error;
   const retry = <button className="secondary" type="button" onClick={refresh}>Retry</button>;
   if (!workspace) {
-    if (remoteView) return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "Web threads are unavailable."}/>} thread={breadcrumb}>{remoteView}</Layout>;
+    if (remoteView) return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "Web threads are unavailable."}/>} thread={breadcrumb} mobilePane="detail">{remoteView}</Layout>;
     if (failed) return <Layout panel={<ThreadPanel threads={machineThreads} activeId={remoteActiveId} message={machineThreads.length ? undefined : "Threads are unavailable."}/>}><Intro><p className="notice" role="alert">Unable to load your workspace. Check the server setup and your GitHub access, then try again.</p>{retry}</Intro></Layout>;
     if (status === 'signed-out') return <Layout showGradient={showGradient} panel={<ThreadPanel threads={[]} message="Sign in to see your threads."/>}><Intro><p>Sign in to chat with a model or start a coding run.</p><p><a className="button" href="/api/auth/login">Sign in with GitHub ↗</a></p></Intro></Layout>;
     return <HomeSkeleton showGradient={showGradient}/>;
@@ -288,5 +292,5 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
       {!workspace.repository && machines.length > 0 && <RemoteNewThread threadTextMaxChars={threadTextMaxChars} machines={machines} csrf={workspace.csrf} onThreadCreated={rememberPrompt}/>}
     </Composer>;
   };
-  return <Layout showGradient={showGradient} panel={panel} thread={breadcrumb}>{renderContent()}</Layout>;
+  return <Layout showGradient={showGradient} panel={panel} thread={breadcrumb} mobilePane={mobilePane}>{renderContent()}</Layout>;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bell, CircleDot, Code2, GitBranch, Home, Laptop, Layers, MessageSquare, Palette, Plug, Search, Settings, ShieldCheck, Ticket, X, type LucideIcon } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useSwitchProject } from './use-switch-project';
@@ -12,6 +12,8 @@ import { globalSearchDestinations } from '../lib/global-search';
 import { navigateWorkspace } from './workspace-navigation';
 import { LoadingIndicator } from '../components/loading-indicator';
 import './global-search.css';
+
+const listId = 'global-search-list';
 
 const icons: Record<string, LucideIcon> = {
   Home, Executions: CircleDot, Tickets: Ticket, Settings, Theme: Palette, Sidebar: Layers,
@@ -30,7 +32,6 @@ export function GlobalSearch({ open, onClose }: { open: boolean; onClose: () => 
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
-  const listId = useId();
   const router = useRouter();
   const switchProject = useSwitchProject();
   const [response, setResponse] = useState<{ query: string; data?: GlobalSearchResponse; error?: string } | null>(null);
@@ -79,7 +80,7 @@ export function GlobalSearch({ open, onClose }: { open: boolean; onClose: () => 
   const matches = currentResponse?.data?.results ?? [];
   const results = [...pages.map(item => ({ ...item, icon: icons[item.label] ?? Search, section: 'Pages and settings' })), ...matches.map(item => ({ ...item, icon: item.kind === 'thread' ? MessageSquare : item.kind === 'execution' ? CircleDot : Ticket, section: item.kind === 'thread' ? 'Threads' : item.kind === 'execution' ? 'Executions' : 'Tickets' }))];
   const selectedIndex = Math.min(active, Math.max(0, results.length - 1));
-  useEffect(() => { dialog.current?.querySelector<HTMLElement>(`[id="${listId}-${selectedIndex}"]`)?.scrollIntoView({ block: 'nearest' }); }, [selectedIndex, listId]);
+  useEffect(() => { dialog.current?.querySelector<HTMLElement>(`[id="${listId}-${selectedIndex}"]`)?.scrollIntoView({ block: 'nearest' }); }, [selectedIndex]);
   async function go(item: (typeof results)[number]) {
     if (switching) return;
     const match = 'kind' in item ? item as GlobalSearchResult : null;
