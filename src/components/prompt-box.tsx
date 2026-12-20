@@ -1,5 +1,7 @@
 'use client'
 
+import { posthog } from 'posthog-js'
+
 import {
     AnimatePresence,
     animate,
@@ -201,7 +203,15 @@ function PromptBox({
         if (!field) {
             return
         }
-        const observer = new ResizeObserver(() => setFieldWidth(field.offsetWidth))
+        let lastWidth = field.offsetWidth
+        const observer = new ResizeObserver(() => {
+            const width = field.offsetWidth
+            if (width !== lastWidth) {
+                if (posthog.__loaded) posthog.addExceptionStep('Prompt composer width changed', { width_px: width })
+                lastWidth = width
+            }
+            setFieldWidth(width)
+        })
         observer.observe(field)
         return () => observer.disconnect()
     }, [])

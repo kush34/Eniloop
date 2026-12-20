@@ -1,3 +1,4 @@
+import { postHogInvestigationPrompt } from './evidence-text.ts';
 import { dig, type HttpFetch, type IssueSnapshot } from '../runtime/shared.ts';
 import type { ClassifyResult } from '../workflows/workflows.ts';
 
@@ -19,7 +20,7 @@ export async function createPostHogIssue(
   const classificationText = classification
     ? `\n\nClassification: ${classification.verdict} · complexity ${classification.complexity}/5 · human input: ${classification.humanInput}\nReason: ${classification.reason}${classification.missing.length ? `\nMissing: ${classification.missing.join(', ')}` : ''}`
     : '';
-  const body = `${issue.description.trim() || 'No description was provided by PostHog.'}\n\nPostHog error: ${issue.url}\nPostHog error ID: ${issue.id}${classificationText}`.slice(0, 65000);
+  const body = `${postHogInvestigationPrompt(issue, repository)}\n\nPostHog error ID: ${issue.id}${classificationText}`.slice(0, 65000);
   const response = await request(`https://api.github.com/repos/${repository}/issues`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'EniLoo-worker', 'Content-Type': 'application/json' },

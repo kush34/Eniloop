@@ -1,3 +1,4 @@
+import { limit, threadTextLimit } from '../../../worker/limits.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { NextResponse, type NextRequest } from 'next/server';
@@ -25,7 +26,7 @@ export async function GET(request: NextRequest) {
       FROM remote_machines WHERE owner=$1 ORDER BY seen_at DESC LIMIT 100`, [user]);
     const devices = await pool.query(`SELECT id, name, seen_at, seen_at > now() - interval '90 seconds' AS online, seen_at < now() - interval '30 days' AS shelved
       FROM machine_presence WHERE owner=$1 ORDER BY seen_at DESC LIMIT 100`, [user]);
-    return reply({ machines: rows.rows, devices: devices.rows });
+    return reply({ machines: rows.rows, devices: devices.rows, threadTextMaxChars: threadTextLimit() });
   } catch { return reply({ error: 'Unable to load remote machines.' }, 500); }
 }
 
@@ -72,7 +73,7 @@ export async function POST(request: NextRequest) {
             const entries = Array.isArray(session.entries) ? session.entries : [];
             const answer = [...entries].reverse().find(entry => entry && entry.kind === 'message' && entry.role === 'assistant' && typeof entry.text === 'string');
             const status = session.busy ? 'running' : session.activity === 'Cancelled' ? 'stopped' : session.activity === 'Error' ? 'failed' : session.activity === 'Done' ? 'completed' : 'queued';
-            const text = typeof answer?.text === 'string' ? answer.text.slice(0, 12000) : status === 'failed' ? 'Remote child failed; inspect its session for details.' : '';
+            const text = typeof answer?.text === 'string' ? answer.text.slice(0, limit('ENILOO_CHILD_RESULT_MAX_CHARS', 12000)) : status === 'failed' ? 'Remote child failed; inspect its session for details.' : '';
             await client.query("UPDATE web_cli_delegations SET status=$4,result=$5 WHERE machine_id=$1 AND session_id=$2 AND parent_run_id=$3 AND status IN ('queued','running')", [body.id, session.id, session.parentId.slice(4), status, text]);
           }
           const rows = await client.query(`SELECT d.session_id,d.parent_run_id::text AS parent_id,r.status,COALESCE(c.mode,'auto') AS mode,r.issue_snapshot->>'_eniloo_repository_id' AS repository_id
@@ -145,8 +146,8 @@ export async function POST(request: NextRequest) {
       const command = body.command as Record<string, unknown>;
       if (command.type === 'new' && ((command.model !== undefined && (typeof command.model !== 'string' || !command.model.trim() || command.model.length > 300)) || (command.project !== undefined && (typeof command.project !== 'string' || !command.project || command.project.length > 4096 || command.project.includes('\0'))))) return reply({ error: 'Invalid command.' }, 400);
       if (command.type === 'message' && ((command.ceiling !== undefined && !['auto', 'supervised'].includes(String(command.ceiling))) || (command.messageId !== undefined && (typeof command.messageId !== 'string' || !/^[a-f0-9]{64}$/.test(command.messageId))))) return reply({ error: 'Invalid command.' }, 400);
-      if (command.type === 'new' && ((command.session !== undefined && (typeof command.session !== 'string' || !/^[a-f0-9]{8}$/.test(command.session))) || (command.text !== undefined && (typeof command.session !== 'string' || typeof command.text !== 'string' || !command.text.trim() || command.text.trim().startsWith('/') || command.text.length > 16000)))) return reply({ error: 'Invalid command.' }, 400);
-      if (!['new', 'input', 'message', 'cancel', 'mode', 'model', 'update'].includes(String(command.type)) || (command.type === 'update' && Object.keys(command).length !== 1) || (!['new', 'update'].includes(String(command.type)) && (typeof command.session !== 'string' || !/^[a-f0-9]{8}$/.test(command.session))) || (['input', 'message'].includes(String(command.type)) && (typeof command.text !== 'string' || !command.text.trim() || command.text.length > 16000 || command.text.trim().startsWith('/'))) || (['input', 'cancel'].includes(String(command.type)) && (typeof command.expected !== 'string' || !uuid.test(command.expected))) || (command.type === 'model' && (typeof command.model !== 'string' || !command.model.trim() || command.model.length > 300)) || (command.type === 'mode' && !['supervised', 'plan', 'auto'].includes(String(command.mode)))) return reply({ error: 'Invalid command.' }, 400);
+      if (command.type === 'new' && ((command.session !== undefined && (typeof command.session !== 'string' || !/^[a-f0-9]{8}$/.test(command.session))) || (command.text !== undefined && (typeof command.session !== 'string' || typeof command.text !== 'string' || !command.text.trim() || command.text.trim().startsWith('/') || command.text.length > threadTextLimit())))) return reply({ error: 'Invalid command.' }, 400);
+      if (!['new', 'input', 'message', 'cancel', 'mode', 'model', 'update'].includes(String(command.type)) || (command.type === 'update' && Object.keys(command).length !== 1) || (!['new', 'update'].includes(String(command.type)) && (typeof command.session !== 'string' || !/^[a-f0-9]{8}$/.test(command.session))) || (['input', 'message'].includes(String(command.type)) && (typeof command.text !== 'string' || !command.text.trim() || command.text.length > threadTextLimit() || command.text.trim().startsWith('/'))) || (['input', 'cancel'].includes(String(command.type)) && (typeof command.expected !== 'string' || !uuid.test(command.expected))) || (command.type === 'model' && (typeof command.model !== 'string' || !command.model.trim() || command.model.length > 300)) || (command.type === 'mode' && !['supervised', 'plan', 'auto'].includes(String(command.mode)))) return reply({ error: 'Invalid command.' }, 400);
       const result = await pool.query(`INSERT INTO remote_commands (machine_id, payload)
         SELECT id, $3 FROM remote_machines WHERE id=$1 AND owner=$2 AND seen_at > now() - interval '20 seconds' RETURNING id::text`, [body.id, user, JSON.stringify(command)]);
       if (!result.rowCount) return reply({ error: 'Machine is offline or unavailable.' }, 404);

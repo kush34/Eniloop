@@ -15,7 +15,7 @@ const idle: CommandSandbox & FileSandbox = {
   files: { write: async () => { throw new Error('No files expected.'); }, read: async () => { throw new Error('No files expected.'); } }
 };
 const stop = (content: string): ChatReply => ({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content } }] });
-const shell = (args: string, finishReason: 'tool_calls' | 'length' = 'tool_calls'): ChatReply => ({ choices: [{ finish_reason: finishReason, message: { role: 'assistant', content: null, tool_calls: [{ id: '1', type: 'function', function: { name: 'shell', arguments: args } }] } }] });
+const shell = (args: string, finishReason: 'tool_calls' | 'length' = 'tool_calls', id = '1'): ChatReply => ({ choices: [{ finish_reason: finishReason, message: { role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name: 'shell', arguments: args } }] } }] });
 const text = (message: ChatMessage | undefined): string => typeof message?.content === 'string' ? message.content : '';
 
 test('web thread wait hands off and resumes with the child result', async () => {
@@ -114,22 +114,20 @@ test('agent accepts a task without an issue', async () => {
   assert.equal(await runAgent(client, idle, { title: 'Add tests', body: 'Add five backend tests' }), 'Done');
 });
 
-test('agent asks for a final report without tools once the turn budget is spent', async () => {
-  const requests: ChatRequest[] = [];
+test('agent keeps its shell tool available past the former turn cap', async () => {
+  let turns = 0;
+  let commands = 0;
   const client = { chatCompletions: async (request: ChatRequest) => {
-    requests.push(request);
-    return request.tools ? shell('{"command":"true","description":"Check"}') : stop('Final report');
+    assert.ok(request.tools?.some(tool => tool.function?.name === 'shell'));
+    if (++turns > 61) return stop('Final report');
+    return shell('{"command":"true","description":"Check"}', 'tool_calls', `check-${turns}`);
   } };
-  const sandbox: CommandSandbox = { commands: { run: async () => ({ exitCode: 0, stdout: '' }) } };
-  const notices: string[] = [];
-  assert.equal(await runAgent(client, sandbox, {}, message => notices.push(message)), 'Final report');
-  assert.equal(requests.length, 61);
-  assert.ok(requests.slice(0, 60).every(request => request.tools));
-  const last = requests[60];
-  assert.equal(last.tools, undefined);
-  assert.equal(last.parallel_tool_calls, undefined);
-  assert.match(text(last.messages.at(-1)), /Turn budget reached/);
-  assert.ok(notices.includes('Turn limit reached · asking SIE for a final report (turn 61)'));
+  const sandbox: CommandSandbox = { commands: { run: async () => {
+    commands++;
+    return { exitCode: 0, stdout: '' };
+  } } };
+  assert.equal(await runAgent(client, sandbox, {}), 'Final report');
+  assert.equal(commands, 61);
 });
 
 test('agent tells the model to stop after a passing check and not to hide failures', async () => {

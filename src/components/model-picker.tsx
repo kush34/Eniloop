@@ -1,5 +1,7 @@
 'use client'
 
+import { posthog } from 'posthog-js'
+
 import { Check, ChevronsUpDown, Search } from 'lucide-react'
 import { featuredModels } from '../lib/model-options'
 import {
@@ -163,6 +165,7 @@ function ModelPicker({
         setQuery('')
         setShowAll(false)
         setActive(Math.max(0, featuredModels(models.map(model => model.id)).indexOf(selected.id)))
+        if (posthog.__loaded) posthog.addExceptionStep('Model picker opened')
         setPhase('open')
     }
 
@@ -324,6 +327,7 @@ function ModelPicker({
         const observer = new ResizeObserver(() => {
             const height = content.offsetHeight
             if (height !== heightRef.current) {
+                if (posthog.__loaded) posthog.addExceptionStep('Model picker content resized', { height_px: height })
                 heightRef.current = height
                 animate(surface, { height }, reduced ? INSTANT : SLIDE)
             }

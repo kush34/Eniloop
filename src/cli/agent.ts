@@ -1,3 +1,4 @@
+import { threadTextLimit } from '../worker/limits.ts';
 import { spawn } from 'node:child_process';
 import { hostname, platform, arch } from 'node:os';
 import { readFile, stat } from 'node:fs/promises';
@@ -148,7 +149,8 @@ export async function runLocalAgent({ sendThread, sendWebThread, spawnThread, wa
           output = await abortable(sendWebThread(call.id, args.thread_id, args.message, args.repository_id), signal);
         } else if (call.function.name === 'spawn_thread') {
           if (!spawnThread) throw new Error('Thread spawning is unavailable.');
-          if (typeof args.task !== 'string' || !args.task.trim() || args.task.length > 16000) throw new Error('A task of at most 16000 characters is required.');
+          const maxTaskChars = threadTextLimit();
+          if (typeof args.task !== 'string' || !args.task.trim() || args.task.length > maxTaskChars) throw new Error(`A task of at most ${maxTaskChars} characters is required.`);
           output = await abortable(spawnThread(args.task), signal);
         } else if (call.function.name === 'wait_thread') {
           if (!waitThread) throw new Error('Waiting for threads is unavailable.');

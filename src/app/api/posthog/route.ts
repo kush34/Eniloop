@@ -4,6 +4,7 @@ import { config, equal, getSession, repositories } from '../../../lib/github';
 import { bindPostHogRepository, deletePostHogConnection, getPostHogConnection, postHogRepository, postHogScope, savePostHogConnection } from '../../../lib/posthog';
 import { captureServerEvent } from '../../../lib/posthog-server';
 import { fetchPostHogIssues } from '../../../worker/posthog/issues.ts';
+import { fetchPostHogEvidence } from '../../../worker/posthog/evidence.ts';
 import { classifyIssue } from '../../../worker/posthog/classifier.ts';
 
 export const maxDuration = 300;
@@ -44,19 +45,22 @@ export async function POST(request: NextRequest) {
     const repo = postHogRepository(connection, await repositories(session.token));
     if (!repo) return new NextResponse('The repository linked to PostHog is no longer accessible. Check Connectors.', { status: 403 });
     const scope = postHogScope(connection);
-    if ((body.action === 'classify' || body.offset !== 0) && body.scope !== scope) return new NextResponse('The PostHog connection changed. Reload the error list.', { status: 409 });
+    if ((body.action !== 'list' || body.offset !== 0) && body.scope !== scope) return new NextResponse('The PostHog connection changed. Reload the error list.', { status: 409 });
     if (body.repositoryId !== undefined && body.repositoryId !== repo.id) return new NextResponse(`This PostHog project is linked to ${repo.name}. Choose that repository for the workflow.`, { status: 409 });
     const offset = body.offset;
     if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset > 100000 || offset % 50 !== 0) return new NextResponse('Invalid page.', { status: 400 });
     const page = await fetchPostHogIssues(connection, fetch, offset);
     if (body.action === 'list') return NextResponse.json({ ...page, scope, repository: repo.name, repositoryId: repo.id, host: connection.host, projectId: connection.projectId });
-    if (body.action === 'classify') {
-      const issue = page.issues.find(item => item.id === body.issueId && item.status === 'active');
-      if (!issue) return new NextResponse('The active issue is no longer on this page. Refresh the list.', { status: 409 });
+    if (body.action === 'details' || body.action === 'classify') {
+      const issue = page.issues.find(item => item.id === body.issueId);
+      if (!issue || (body.action === 'classify' && issue.status !== 'active')) return new NextResponse('The PostHog error is no longer available for this action. Refresh the list.', { status: 409 });
+      const evidence = await fetchPostHogEvidence(connection, issue.id);
+      const enrichedIssue = { ...issue, evidence };
+      if (body.action === 'details') return NextResponse.json({ issue: enrichedIssue });
       if (!process.env.SIE_BASE_URL || !process.env.SIE_CODE_MODEL?.trim()) return new NextResponse('Configure the SIE model before assessing issues.', { status: 503 });
       const client = new SIEClient(process.env.SIE_BASE_URL, { apiKey: process.env.SIE_API_KEY, timeoutMs: 120000, waitForCapacity: false });
-      const assessment = await classifyIssue(issue, repo.name, client, process.env.SIE_CODE_MODEL.trim());
-      return NextResponse.json({ issue, assessment, repository: repo.name });
+      const assessment = await classifyIssue(enrichedIssue, repo.name, client, process.env.SIE_CODE_MODEL.trim());
+      return NextResponse.json({ issue: enrichedIssue, assessment, repository: repo.name });
     }
     return new NextResponse('Invalid action.', { status: 400 });
   } catch {

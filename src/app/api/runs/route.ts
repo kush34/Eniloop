@@ -6,6 +6,8 @@ import { getPostHogConnection, postHogRepository, postHogScope } from '../../../
 import { captureServerEvent } from '../../../lib/posthog-server';
 import { enqueueRun, feedbackSource, scheduleQueuedRun, workflowRunSources } from '../../../lib/runs';
 import { getWorkflow, workflowId, workflowVersion } from '../../../lib/workflows';
+import { fetchPostHogEvidence } from '../../../worker/posthog/evidence.ts';
+import { postHogInvestigationPrompt } from '../../../worker/posthog/evidence-text.ts';
 import { fetchPostHogIssues } from '../../../worker/posthog/issues.ts';
 import type { IssueSnapshot } from '../../../worker/runtime/shared.ts';
 import { validateWorkflow } from '../../../worker/workflows/workflows.ts';
@@ -95,16 +97,18 @@ export async function POST(request: NextRequest) {
       const found = page.issues.find(item => item.id === posthogValue && item.status === 'active');
       if (!found) return fail('connection', 'The active PostHog error is no longer on this page. Refresh and try again.', 409);
       const url = `${connection.host}/project/${connection.projectId}/error_tracking/${encodeURIComponent(found.id)}`;
+      // Direct tasks carry the exact evidence the requester saw in the assessment.
+      const evidence = directTask ? undefined : await fetchPostHogEvidence(connection, found.id);
       posthogSelection = {
         issue: {
-          number: null, title: found.name.slice(0, 240), body: found.description, html_url: url, state: 'open',
-          _eniloo_posthog_issue: { id: found.id, name: found.name, description: found.description, url, host: connection.host, projectId: connection.projectId, ...(found.firstSeen ? { firstSeen: found.firstSeen } : {}) }
+          number: null, title: found.name.slice(0, 240), body: directTask ? prompt : postHogInvestigationPrompt({ ...found, url, evidence }, repo.name), html_url: url, state: 'open',
+          _eniloo_posthog_issue: { id: found.id, name: found.name, description: found.description, url, host: connection.host, projectId: connection.projectId, ...(evidence && { evidence }), ...(found.firstSeen ? { firstSeen: found.firstSeen } : {}) }
         },
         sha: await snapshotDefaultBranch(repo, session.token)
       };
     }
     const { issue, sha: issueSha } = directTask
-      ? { issue: { ...posthogSelection?.issue, number: null, title: prompt.replace(/\s+/g, ' ').slice(0, 120), body: prompt, _eniloo_direct_task: true, _eniloo_publish_task: publishTask }, sha: posthogSelection?.sha ?? await snapshotDefaultBranch(repo, session.token) }
+      ? { issue: { ...posthogSelection?.issue, number: null, title: posthogSelection?.issue.title ?? prompt.replace(/\s+/g, ' ').slice(0, 120), body: prompt, _eniloo_direct_task: true, _eniloo_publish_task: publishTask }, sha: posthogSelection?.sha ?? await snapshotDefaultBranch(repo, session.token) }
       : posthogSelection ?? await snapshotIssue(repo, source?.number ?? Number(issueValue), session.token, !!source);
     const sha = source?.pull_request ? await feedbackPullHead(repo, source.pull_request, session.token) : issueSha;
     let feedback: { run: string; notes: string; source_url: string; commit: string; author: string; submitted_by: string; review?: Awaited<ReturnType<typeof reviewFeedback>> } | undefined;

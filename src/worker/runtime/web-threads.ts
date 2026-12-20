@@ -1,3 +1,4 @@
+import { limit, threadTextLimit } from '../limits.ts';
 import { createHash } from 'node:crypto';
 import type { Job, Pool } from './shared.ts';
 import { agentMode, type AgentMode } from './agent-controls.ts';
@@ -7,7 +8,7 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 
 /** Fence each call to the parent lease and serialize the three-child budget. */
 export async function spawnWebThread(pool: Pool, parent: Parent, callId: string, task: string): Promise<string> {
-  if (!callId || callId.length > 200 || !task.trim() || task.length > 16000) throw new Error('Invalid thread task.');
+  if (!callId || callId.length > limit('ENILOO_CALL_ID_MAX_CHARS', 200) || !task.trim() || task.length > threadTextLimit()) throw new Error('Invalid thread task.');
   const hash = digest(task);
   const client = await pool.connect();
   try {
@@ -46,7 +47,7 @@ export async function spawnWebThread(pool: Pool, parent: Parent, callId: string,
 
 /** Queue a supervised child on a connected machine, fenced by the parent job lease. */
 export async function spawnCliChild(pool: Pool, parent: Parent, callId: string, machineId: string, task: string): Promise<string> {
-  if (!callId || callId.length > 200 || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(machineId) || !task.trim() || task.length > 16000 || task.trim().startsWith('/')) throw new Error('Invalid remote child task.');
+  if (!callId || callId.length > limit('ENILOO_CALL_ID_MAX_CHARS', 200) || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(machineId) || !task.trim() || task.length > threadTextLimit() || task.trim().startsWith('/')) throw new Error('Invalid remote child task.');
   const hash = digest(JSON.stringify({ machineId, task }));
   const client = await pool.connect();
   try {
@@ -90,7 +91,8 @@ export async function readWebChild(pool: Pool, parentId: string | number, childI
     (SELECT message FROM run_events WHERE run_id=r.id AND kind='diff' ORDER BY id DESC LIMIT 1) AS diff
     FROM web_thread_delegations d JOIN runs r ON r.id=d.child_run_id WHERE d.parent_run_id=$1 AND d.child_run_id=$2`, [parentId, childId]);
   if (!result.rowCount) throw new Error('Thread is not a child of this run.');
-  return { status: result.rows[0].status, result: (result.rows[0].result ?? '').slice(0, 12000), diff: (result.rows[0].diff ?? '').slice(0, 12000) };
+  const resultLimit = limit('ENILOO_CHILD_RESULT_MAX_CHARS', 12000);
+  return { status: result.rows[0].status, result: (result.rows[0].result ?? '').slice(0, resultLimit), diff: (result.rows[0].diff ?? '').slice(0, resultLimit) };
 }
 
 export async function listWebChildren(pool: Pool, parentId: string | number) {
@@ -109,7 +111,7 @@ export async function listWebChildren(pool: Pool, parentId: string | number) {
 
 /** The recipient lock bounds its queue and makes retried request keys idempotent. */
 export async function queueWebMessage(pool: Pool, recipient: string, owner: string, content: string, requestKey: string, sender?: Parent, ceiling?: AgentMode): Promise<void> {
-  if (!/^[1-9]\d{0,17}$/.test(recipient) || !content.trim() || content.length > 16000 || content.trim().startsWith('/') || !/^[a-f0-9]{64}$/.test(requestKey)) throw new Error('Invalid thread message.');
+  if (!/^[1-9]\d{0,17}$/.test(recipient) || !content.trim() || content.length > threadTextLimit() || content.trim().startsWith('/') || !/^[a-f0-9]{64}$/.test(requestKey)) throw new Error('Invalid thread message.');
   const senderMode = sender ? await agentMode(pool, sender.run_id, sender.issue_snapshot) : ceiling;
   if (senderMode === 'plan') throw new Error('Thread messaging is unavailable in plan mode.');
   const client = await pool.connect();
@@ -153,7 +155,7 @@ export async function receiveWebMessages(pool: Pool, job: Parent, callId: string
 
 /** Send to one of the requester's connected CLI machines without exposing machine credentials. */
 export async function sendCliThread(pool: Pool, sender: Parent, callId: string, machineId: string, sessionId: string, content: string) {
-  if (!callId || callId.length > 200 || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(machineId) || !/^[a-f0-9]{8}$/.test(sessionId) || !content.trim() || content.length > 16000 || content.trim().startsWith('/')) throw new Error('Invalid CLI thread message.');
+  if (!callId || callId.length > limit('ENILOO_CALL_ID_MAX_CHARS', 200) || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(machineId) || !/^[a-f0-9]{8}$/.test(sessionId) || !content.trim() || content.length > threadTextLimit() || content.trim().startsWith('/')) throw new Error('Invalid CLI thread message.');
   const ceiling = await agentMode(pool, sender.run_id, sender.issue_snapshot);
   if (ceiling === 'plan') throw new Error('Thread messaging is unavailable in plan mode.');
   const requestKey = digest(`web-to-cli:${sender.run_id}:${callId}`);
