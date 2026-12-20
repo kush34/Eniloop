@@ -1,10 +1,10 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import dagre from '@dagrejs/dagre';
 import {
   Background, Controls, Handle, MarkerType, Position, ReactFlow,
-  type Connection, type Edge, type Node, type NodeProps, type OnNodesChange
+  type Connection, type Edge, type Node, type NodeProps, type OnNodesChange, type XYPosition
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import { stepLabels, stepOutputs, type Step, type StepType, type Workflow } from '../worker/workflows/workflows.ts';
@@ -79,31 +79,39 @@ type Props = {
   selected?: string;
   historical: boolean;
   onSelect: (id: string) => void;
-  onPositions: (positions: Map<string, { x: number; y: number }>) => void;
+  onPositions: (positions: Map<string, XYPosition>) => void;
   onConnect: (edge: StepEdge) => void;
   executionStates?: Record<string, NodeState>;
 };
 
 export function WorkflowCanvas({ workflow, selected, historical, onSelect, onPositions, onConnect, executionStates }: Props) {
-  const nodes = useMemo<StepNode[]>(() => workflow.nodes.map(step => ({
+  const [dragPositions, setDragPositions] = useState(() => new Map<string, XYPosition>());
+  const workflowNodes = useMemo<StepNode[]>(() => workflow.nodes.map(step => ({
     id: step.id, type: 'step', position: { x: step.x, y: step.y }, data: { ...step, executionState: executionStates?.[step.id] },
     width: nodeWidth, height: executionStates ? 112 : nodeHeight, selected: step.id === selected,
     ariaLabel: `${step.name || 'Untitled step'}, ${stepLabels[step.type]}${executionStates ? `, ${executionStates[step.id]}` : ''}`
   })), [workflow.nodes, selected, executionStates]);
+  const nodes = useMemo(() => dragPositions.size ? workflowNodes.map(node => {
+    const position = dragPositions.get(node.id);
+    return position ? { ...node, position, dragging: true } : node;
+  }) : workflowNodes, [workflowNodes, dragPositions]);
   const edges = useMemo<Edge[]>(() => workflow.edges.map(edge => ({
     id: `${edge.from}:${edge.port}`, source: edge.from, target: edge.to,
-    sourceHandle: edge.port, targetHandle: 'input', type: 'smoothstep',
+    sourceHandle: edge.port, targetHandle: 'input', type: historical ? 'smoothstep' : 'default',
     label: edge.port === 'next' ? undefined : edge.port,
     labelStyle: { fill: 'var(--foreground)', fontSize: 11 }, labelBgStyle: { fill: 'var(--background)' },
     style: { stroke: portColors[edge.port], strokeWidth: 1.5, strokeDasharray: edge.port === 'fail' ? '5 3' : undefined },
     markerEnd: { type: MarkerType.ArrowClosed, color: portColors[edge.port] }
-  })), [workflow.edges]);
+  })), [workflow.edges, historical]);
 
   const updateNodes: OnNodesChange<StepNode> = changes => {
-    const positions = new Map<string, { x: number; y: number }>();
+    const dragging = new Map<string, XYPosition>();
+    const positions = new Map<string, XYPosition>();
     for (const change of changes) {
       if (change.type === 'select' && change.selected) onSelect(change.id);
-      if (!historical && change.type === 'position' && change.position) {
+      if (historical || change.type !== 'position' || !change.position) continue;
+      if (change.dragging) dragging.set(change.id, change.position);
+      else {
         positions.set(change.id, {
           x: Math.round(change.position.x),
           y: Math.round(change.position.y)
@@ -111,12 +119,18 @@ export function WorkflowCanvas({ workflow, selected, historical, onSelect, onPos
       }
     }
     if (positions.size) onPositions(positions);
+    if (dragging.size || positions.size) setDragPositions(current => {
+      if (!current.size && !dragging.size) return current;
+      const next = new Map([...current, ...dragging]);
+      for (const id of positions.keys()) next.delete(id);
+      return next;
+    });
   };
 
   return <div className="workflow-viewport" role="region" aria-label="Workflow canvas">
     <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes}
       onNodesChange={updateNodes} onNodeClick={(_, node) => onSelect(node.id)}
-      nodesDraggable={!historical} nodesConnectable={!historical} edgesFocusable={false}
+      nodesDraggable={!historical} nodesConnectable={!historical} edgesFocusable={false} selectNodesOnDrag={false}
       nodesFocusable={!executionStates} elementsSelectable={!executionStates} zoomOnScroll={!executionStates}
       deleteKeyCode={null} multiSelectionKeyCode={null} minZoom={0.025} maxZoom={1.3}
       fitView fitViewOptions={{ maxZoom: 1 }} proOptions={{ hideAttribution: true }}
