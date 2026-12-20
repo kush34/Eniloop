@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { posthog } from 'posthog-js';
 import { PromptBox, type PromptBoxProps } from '../components/prompt-box';
 import { ProviderLogo } from '../components/ui';
 import { ModelPicker } from '../components/model-picker';
@@ -104,11 +105,15 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
     const controller = new AbortController();
     abort.current = controller;
     let text = '';
+    let readingReply = false;
     try {
       if (modelSave.current.pending && !await modelSave.current.pending) throw new Error('Unable to change model.');
+      if (posthog.__loaded) posthog.addExceptionStep('Chat reply requested');
       const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ csrf, question }), signal: controller.signal });
       if (!response.ok || !response.body) throw new Error(response.status === 500 || !response.body ? 'Unable to answer right now. Please try again.' : await response.text());
       setHandoffs(current => current.map(handoff => handoff.at <= messages.length && handoff.to === selectedModel ? { ...handoff, applied: true } : handoff));
+      if (posthog.__loaded) posthog.addExceptionStep('Chat reply stream opened', { http_status: response.status });
+      readingReply = true;
       const reader = response.body.getReader(), decoder = new TextDecoder();
       for (;;) {
         const { done, value: chunk } = await reader.read();
@@ -117,10 +122,19 @@ export function ThreadChat({ endpoint, csrf, initial, title, opening, suggestion
         update({ content: text });
       }
       text += decoder.decode();
+      readingReply = false;
       update({ content: text, status: 'done' });
       if (text && notification) notifyThreadReply(notification.title, notification.href, notification.id);
       onChanged(text ? { exchange: [{ id: userId, role: 'user', content: question }, { id: replyId, role: 'assistant', content: text }], previousCount: messages.length } : undefined);
     } catch (failure) {
+      if (readingReply && !controller.signal.aborted && posthog.__loaded) {
+        posthog.captureException(failure, {
+          eniloop_operation: text ? 'Read chat reply after partial output' : 'Read chat reply before first output',
+          eniloop_route: endpoint.startsWith('/api/runs/') ? '/api/runs/[id]/chat' : '/api/chats/[id]/messages',
+          eniloop_release: process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA ?? process.env.NEXT_PUBLIC_ENILOOP_RELEASE,
+          $request_method: 'POST',
+        });
+      }
       if (controller.signal.aborted && text) { update({ status: 'stopped' }); onChanged(); }
       else {
         // Nothing arrived: take the question back so it can be sent again.

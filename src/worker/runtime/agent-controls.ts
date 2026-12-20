@@ -1,3 +1,4 @@
+import { limit } from '../limits.ts';
 import type { Db, IssueSnapshot, Pool } from './shared.ts';
 
 export type AgentMode = 'auto' | 'plan' | 'supervised';
@@ -18,7 +19,7 @@ export async function agentMode(pool: Pool, runId: number | string, issue?: Issu
 
 /** Fence decisions to the current job lease and the exact command being approved. */
 export async function commandDecision(pool: Pool, job: Lease, callId: string, command: string): Promise<'run' | 'skip' | 'pause'> {
-  if (!callId || callId.length > 200 || !command.trim() || command.length > 16000) throw new Error('Sandbox command is too long or invalid.');
+  if (!callId || callId.length > limit('ENILOO_CALL_ID_MAX_CHARS', 200) || !command.trim()) throw new Error('Sandbox command or call ID is invalid.');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

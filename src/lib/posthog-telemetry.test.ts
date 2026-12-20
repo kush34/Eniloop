@@ -5,14 +5,17 @@ import { forwardTelemetry } from './posthog-telemetry.ts';
 test('forwards a redacted exception without a person profile or query string', async () => {
   let captured: { error: unknown; options: Record<string, unknown> } | undefined;
   const client = { captureExceptionImmediate: async (error: unknown, options?: Record<string, unknown>) => { captured = { error, options: options ?? {} }; } };
-  await forwardTelemetry({ kind: 'server-error', message: 'Bearer secret-token', stack: 'at https://example.test/path?token=secret', route: '/home?token=secret', userAgent: 'private agent' }, client);
+  await forwardTelemetry({ kind: 'server-error', message: 'Bearer secret-token', stack: 'at https://example.test/path?token=secret', route: '/home?token=secret', userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:144.0) Gecko/20100101 Firefox/144.0 private-tail' }, client);
   assert.equal((captured!.error as Error).message, 'Bearer [redacted]');
   assert.doesNotMatch((captured!.error as Error).stack!, /secret/);
   assert.deepEqual(captured!.options.options, { process_person_profile: false });
   const properties = captured!.options.properties as Record<string, unknown>;
   assert.equal(properties.eniloop_route, '/home');
   assert.equal(properties.eniloop_kind, 'server-error');
-  assert.equal('userAgent' in properties, false);
+  assert.equal(properties.eniloop_browser, 'Firefox');
+  assert.equal(properties.eniloop_browser_version, '144.0');
+  assert.equal(properties.eniloop_os, 'Linux');
+  assert.doesNotMatch(JSON.stringify(properties), /private-tail/);
 });
 
 test('uses the PostHog SDK to submit an exception event', async () => {

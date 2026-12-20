@@ -1,3 +1,4 @@
+import { threadTextLimit } from '../worker/limits.ts';
 import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { dispositionRequest, remoteRequest, webThreadsRequest, type RemoteMachine } from './remote.ts';
@@ -24,7 +25,8 @@ const tools = [
 type Request = (body?: unknown) => Promise<Record<string, unknown>>;
 function required(args: Record<string, unknown>, key: string) {
   const value = args[key];
-  if (typeof value !== 'string' || !value.trim() || value.length > 16000) throw new Error(`${key} is required and must be at most 16000 characters.`);
+  const maxChars = threadTextLimit();
+  if (typeof value !== 'string' || !value.trim() || value.length > maxChars) throw new Error(`${key} is required and must be at most ${maxChars} characters.`);
   return value;
 }
 function dispositionFor(args: Record<string, unknown>, version?: string): ThreadDisposition {

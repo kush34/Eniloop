@@ -1,3 +1,4 @@
+import { threadTextLimit } from '../../../../worker/limits.ts';
 import { after, NextResponse, type NextRequest } from 'next/server';
 import pg from 'pg';
 import { getConnection } from '../../../../lib/connections';
@@ -74,7 +75,7 @@ export async function POST(request: NextRequest) {
       const task = typeof body.task === 'string' ? body.task.trim() : '';
       const mode = body.mode ?? 'supervised';
       const model = body.model ?? process.env.SIE_CODE_MODEL?.trim();
-      if (!task || task.length > 16000 || !['supervised', 'plan', 'auto'].includes(String(mode)) || typeof body.request_key !== 'string' || !/^[a-f0-9]{64}$/.test(body.request_key)) return reply({ error: 'Invalid run request.' }, 400);
+      if (!task || task.length > threadTextLimit() || !['supervised', 'plan', 'auto'].includes(String(mode)) || typeof body.request_key !== 'string' || !/^[a-f0-9]{64}$/.test(body.request_key)) return reply({ error: 'Invalid run request.' }, 400);
       if (!process.env.SIE_BASE_URL?.trim() || typeof model !== 'string' || !(await availableModels()).includes(model)) return reply({ error: 'Selected model is unavailable.' }, 400);
       const sha = await snapshotDefaultBranch(repository, token);
       const snapshot = { number: null, title: task.replace(/\s+/g, ' ').slice(0, 120), body: task, _eniloo_direct_task: true, _eniloo_no_pr: true, _eniloo_prompt: task, _eniloo_agent_mode: String(mode) };
@@ -99,7 +100,7 @@ export async function POST(request: NextRequest) {
     }
     if (body.action === 'message') {
       const question = typeof body.message === 'string' ? body.message.trim() : '';
-      if (!question || question.length > 16000) return reply({ error: 'Invalid message.' }, 400);
+      if (!question || question.length > threadTextLimit()) return reply({ error: 'Invalid message.' }, 400);
       const detail = await threadDetail(user, repository, numericId, chat);
       if (!detail) return reply({ error: 'Thread not found.' }, 404);
       const conversation = chat ? { chat: numericId } : { run: numericId };

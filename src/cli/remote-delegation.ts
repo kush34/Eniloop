@@ -1,3 +1,4 @@
+import { threadTextLimit } from '../worker/limits.ts';
 import type { Mode } from './modes.ts';
 import type { RemoteCommand } from './remote-commands.ts';
 import type { RemoteParent } from './remote.ts';
@@ -16,7 +17,7 @@ export function validRemoteDelegation(command: RemoteCommand, state: RemoteParen
   return command.type === 'delegate' && typeof command.session === 'string' && /^[a-f0-9]{8}$/.test(command.session)
     && typeof command.parentRunId === 'string' && /^[1-9]\d{0,17}$/.test(command.parentRunId)
     && state?.session_id === command.session && remoteParentActive(`web:${command.parentRunId}`, state)
-    && typeof command.text === 'string' && !!command.text.trim() && command.text.length <= 16000 && !command.text.trim().startsWith('/');
+    && typeof command.text === 'string' && !!command.text.trim() && command.text.length <= threadTextLimit() && !command.text.trim().startsWith('/');
 }
 
 export function updateRemoteParents(sessions: { id: string; parentId?: string; busy: boolean; controller?: AbortController }[], parents: RemoteParent[]) {

@@ -60,7 +60,7 @@ export interface IssueSnapshot {
   _eniloo_referenced_issues?: { number: number; title: string; body: string }[];
   _eniloo_review?: { path: string; line?: number; hunk?: string };
   _eniloo_github_requester?: { id: number; login: string };
-  _eniloo_posthog_issue?: { id: string; name: string; description: string; url: string; host?: string; projectId?: string; firstSeen?: string };
+  _eniloo_posthog_issue?: { id: string; name: string; description: string; url: string; host?: string; projectId?: string; firstSeen?: string; evidence?: string };
   _eniloo_created_issue?: { number: number; url: string };
 }
 

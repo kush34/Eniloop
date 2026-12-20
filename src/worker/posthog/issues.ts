@@ -1,12 +1,16 @@
-export type PostHogIssue = { id: string; name: string; description: string; status: string; firstSeen?: string };
+export type PostHogIssue = { id: string; name: string; description: string; status: string; firstSeen?: string; evidence?: string };
 export type PostHogConfig = { host: string; projectId: string; apiKey: string };
 
-/** Read one bounded page of issues. Do not follow remote pagination URLs with credentials. */
-export async function fetchPostHogIssues(config: PostHogConfig, fetcher: typeof fetch = fetch, offset = 0): Promise<{ issues: PostHogIssue[]; hasMore: boolean }> {
+export function postHogProjectUrl(config: PostHogConfig): URL {
   const host = new URL(config.host);
   if (!['https://us.posthog.com', 'https://eu.posthog.com'].includes(host.origin) || host.username || host.password || host.pathname !== '/' || host.search || host.hash) throw new Error('PostHog host must be the US or EU cloud origin.');
   if (!/^[1-9]\d*$/.test(config.projectId) || !config.apiKey.trim()) throw new Error('PostHog project ID and API key are required.');
-  const url = new URL(`/api/projects/${config.projectId}/error_tracking/issues/`, host);
+  return new URL(`/api/projects/${config.projectId}/`, host);
+}
+
+/** Read one bounded page of issues. Do not follow remote pagination URLs with credentials. */
+export async function fetchPostHogIssues(config: PostHogConfig, fetcher: typeof fetch = fetch, offset = 0): Promise<{ issues: PostHogIssue[]; hasMore: boolean }> {
+  const url = new URL('error_tracking/issues/', postHogProjectUrl(config));
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) throw new Error('Invalid PostHog offset.');
   url.searchParams.set('limit', '50');
   url.searchParams.set('offset', String(offset));

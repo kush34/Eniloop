@@ -1,3 +1,4 @@
+import { limit } from '../worker/limits.ts';
 import type { ChatCompletionRequest, ChatMessage } from '@superlinked/sie-sdk';
 
 export type ContextSummary = { through: number; summary: string };
@@ -16,9 +17,6 @@ export function contextTokenLabel(tokens?: number, limit?: number) {
 type Client = { chatCompletions(request: ChatCompletionRequest): Promise<{ choices?: { message?: ChatMessage; finish_reason?: string | null }[] }> };
 // Conservative byte budget for text (at most one token per UTF-8 byte for common tokenizers),
 // with room for output and tool definitions. Media is limited separately by the app request cap.
-const textBudget = 24 * 1024;
-const requestBudget = 850 * 1024;
-const summaryLimit = 8192;
 
 function textSize(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value).replace(/data:(?:image|video)\/[\w.+-]+;base64,[A-Za-z0-9+/=]+/g, '[media]'));
@@ -35,6 +33,9 @@ export async function compactContext(options: {
   onCompacting?: () => void; onCompacted?: () => void; onUsage?: (usage: ContextUsage) => void;
 }): Promise<{ messages: ChatMessage[]; context?: ContextSummary }> {
   const { client, model, prefix, conversation, signal, abortable, onCompacting, onCompacted, onUsage } = options;
+  const textBudget = limit('ENILOO_CLI_CONTEXT_TEXT_MAX_BYTES', 24 * 1024);
+  const requestBudget = limit('ENILOO_CLI_CONTEXT_REQUEST_MAX_BYTES', 850 * 1024);
+  const summaryLimit = limit('ENILOO_CLI_CONTEXT_SUMMARY_MAX_BYTES', 8192);
   let context = options.context && Number.isSafeInteger(options.context.through) && options.context.through > 0 && options.context.through <= conversation.length && typeof options.context.summary === 'string' && options.context.summary.length <= summaryLimit ? { ...options.context } : undefined;
   const messages = () => [...prefix, ...(context ? [summaryMessage(context.summary)] : []), ...conversation.slice(context?.through ?? 0)];
   const fits = (value: unknown) => textSize(value) <= textBudget && requestSize(value) <= requestBudget;

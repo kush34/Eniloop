@@ -135,9 +135,15 @@ export async function runWorkflow(pool: Pool, job: Job, state: RunState, token: 
         const client = new SIEClient(process.env.SIE_BASE_URL, {
           apiKey: process.env.SIE_API_KEY, timeoutMs: Math.min(120000, remaining()), waitForCapacity: false
         });
-        const assessment = await classifyIssue({ id: posthog.id, name: posthog.name, description: posthog.description, status: 'active' }, job.repository, client, selectedModel);
-        const outcome = classifyDecision(assessment, parseClassifyPolicy(step.config));
-        await event('classify', `Verdict: ${outcome.verdict} · complexity ${outcome.complexity}/5 · human input: ${outcome.humanInput}\n${outcome.reason}${outcome.missing.length ? `\nMissing: ${outcome.missing.join(', ')}` : ''}\n${outcome.pass ? (outcome.autoMerge ? 'Simple enough: create an issue and let the agent fix it; auto-merge is allowed if verification passes.' : 'Simple enough for the agent, but a person should review the pull request before merge.') : 'Needs human input before the agent starts.'}`);
+        const assessment = await classifyIssue({ ...posthog, status: 'active' }, job.repository, client, selectedModel);
+        const policy = parseClassifyPolicy(step.config);
+        const outcome = classifyDecision(assessment, policy);
+        const decision = outcome.pass
+          ? outcome.autoMerge ? 'The agent can start. Auto-merge requires passing verification.' : 'The agent can start. Any pull request will remain a draft.'
+          : outcome.verdict === 'suitable' && outcome.humanInput !== 'required'
+            ? `The workflow complexity limit is ${policy.maxComplexity}/5. Start from Tickets to investigate this issue directly.`
+            : 'The assessment did not recommend an automated fix.';
+        await event('classify', `Verdict: ${outcome.verdict} · complexity ${outcome.complexity}/5 · human input: ${outcome.humanInput}\n${outcome.reason}${outcome.missing.length ? `\nOpen questions: ${outcome.missing.join(', ')}` : ''}\n${decision}`);
         return outcome;
       },
       async createIssue(step, _upstream, classification) {

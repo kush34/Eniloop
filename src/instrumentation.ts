@@ -9,4 +9,11 @@ export async function register() {
 }
 
 // Captures server render, route handler and server action errors through PostHog error tracking.
-export const onRequestError = createOnRequestError({ projectToken: posthogProjectToken(), host: posthogHost() });
+export const onRequestError = createOnRequestError({
+  projectToken: posthogProjectToken(),
+  host: posthogHost(),
+  beforeCapture: ({ context }) => ({
+    eniloop_operation: context.renderSource ?? context.routeType ?? 'Next.js request',
+    eniloop_release: process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.NEXT_PUBLIC_ENILOOP_RELEASE,
+  }),
+});

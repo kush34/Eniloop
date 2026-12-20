@@ -1,6 +1,6 @@
 'use client';
 
-import { Component, type ReactNode } from 'react';
+import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { posthog } from 'posthog-js';
 import { Button, EmptyState } from './ui';
 
@@ -19,8 +19,17 @@ export class ErrorBoundary extends Component<Props, State> {
     return props.resetKey === state.resetKey ? null : { error: undefined, resetKey: props.resetKey };
   }
 
-  componentDidCatch(error: Error & { digest?: string }) {
-    if (posthog.__loaded) posthog.captureException(error, error.digest ? { digest: error.digest } : undefined);
+  componentDidCatch(error: Error & { digest?: string }, info: ErrorInfo) {
+    if (!posthog.__loaded) return;
+    const components = (info.componentStack ?? '').split('\n').flatMap(line => {
+      const match = /^\s*(?:at )?([A-Z][A-Za-z0-9_$]{0,39})(?:\s|@|$)/.exec(line);
+      return match?.[1] ? [match[1]] : [];
+    }).slice(0, 4).join(' / ').slice(0, 100);
+    posthog.captureException(error, {
+      digest: error.digest,
+      eniloop_operation: 'Screen error boundary',
+      eniloop_react_components: components || undefined,
+    });
   }
 
   render() {

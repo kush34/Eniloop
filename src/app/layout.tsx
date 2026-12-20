@@ -20,6 +20,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
   const clientOptions = {
     api_host: '/ingest',
     ui_host: posthogUiHost(),
+    capture_exceptions: true,
     // Keep PostHog extensions out of the body while React hydrates the theme script.
     external_scripts_inject_target: 'head' as const,
   };

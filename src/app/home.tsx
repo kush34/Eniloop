@@ -135,7 +135,7 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
   const params = useSearchParams();
   const remoteMachineId = params.get('machine'), remoteSessionId = params.get('session');
   const remoteThread = !!(remoteMachineId && remoteSessionId);
-  const { machines, devices, loaded: machinesLoaded } = remoteData;
+  const { machines, devices, loaded: machinesLoaded, threadTextMaxChars } = remoteData;
   const machineThreads = remoteThreads(machines);
   const remoteMachine = remoteThread ? currentConnection(machines, remoteMachineId!, remoteSessionId!) : undefined;
   const remoteActiveId = remoteThread ? remoteThreadId(remoteMachine?.id ?? remoteMachineId!, remoteSessionId!) : undefined;
@@ -152,7 +152,7 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
   const created = createdThread?.key === (remoteActiveId ?? key) && (remoteThread || createdThread?.scope === workspace?.scope) ? createdThread : undefined;
   const previewPrompt = created?.prompt;
   const remoteSession = remoteMachine?.snapshot.sessions?.find(session => session.id === remoteSessionId);
-  const remoteView = remoteThread && csrfToken ? <RemoteThread key={`${remoteMachineId}:${remoteSessionId}`} machine={remoteMachine} awake={devices.some(device => device.id === remoteMachine?.device_id && device.online)} sessionId={remoteSessionId!} csrf={csrfToken} loaded={machinesLoaded} threads={allThreads} previewPrompt={previewPrompt}/> : null;
+  const remoteView = remoteThread && csrfToken ? <RemoteThread threadTextMaxChars={threadTextMaxChars} key={`${remoteMachineId}:${remoteSessionId}`} machine={remoteMachine} awake={devices.some(device => device.id === remoteMachine?.device_id && device.online)} sessionId={remoteSessionId!} csrf={csrfToken} loaded={machinesLoaded} threads={allThreads} previewPrompt={previewPrompt}/> : null;
   const showGradient = !key && !remoteThread;
   const detail = key ? cache.details.get(key)?.data : undefined;
   const summary = list?.threads.find(thread => thread.id === key);
@@ -276,7 +276,7 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
       return previewPrompt ? <PendingThread prompt={previewPrompt}/> : <div className="thread-chat"><LoadingIndicator label="Loading thread"/></div>;
     }
     const error = params.get('error');
-    return <Composer key={workspace.csrf} models={projectData.models ?? []} chatModels={projectData.chatModels ?? []} defaultModel={workspace.defaultModel} csrf={workspace.csrf} repository={workspace.repository}
+    return <Composer threadTextMaxChars={threadTextMaxChars} key={workspace.csrf} models={projectData.models ?? []} chatModels={projectData.chatModels ?? []} defaultModel={workspace.defaultModel} csrf={workspace.csrf} repository={workspace.repository}
       repositories={workspace.repositories} issues={(options?.issues ?? []).map(item => ({ ...item, runs: counts[item.number] ?? 0 }))}
       files={options?.files} defaultIssue={workspace.repository ? params.get('issue') ?? undefined : undefined} machines={machines}
       projectLoading={!!workspace.repository && !options && !projectData.failed} modelsLoading={!projectData.models && !projectData.modelFailed}
@@ -285,7 +285,7 @@ export function HomeView({ csrfToken, remoteData }: { csrfToken?: string; remote
       {(projectData.failed || options?.issueError || options?.fileError || projectData.modelFailed) &&
         <p className="notice" role="status">Some composer options couldn’t be loaded. {retry}</p>}
       {!workspace.repository && <p>Connect a repository in <Link href="/?tab=connectors">Connectors</Link> to start a cloud run.</p>}
-      {!workspace.repository && machines.length > 0 && <RemoteNewThread machines={machines} csrf={workspace.csrf} onThreadCreated={rememberPrompt}/>}
+      {!workspace.repository && machines.length > 0 && <RemoteNewThread threadTextMaxChars={threadTextMaxChars} machines={machines} csrf={workspace.csrf} onThreadCreated={rememberPrompt}/>}
     </Composer>;
   };
   return <Layout showGradient={showGradient} panel={panel} thread={breadcrumb}>{renderContent()}</Layout>;
