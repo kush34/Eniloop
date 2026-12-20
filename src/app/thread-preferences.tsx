@@ -17,6 +17,9 @@ let poll: ReturnType<typeof setInterval> | undefined;
 let refresh: Promise<void> | undefined;
 let revision = 0;
 let writes: Promise<void> = Promise.resolve();
+type DispositionUpdate = { key: string; disposition: Disposition };
+const settlementUndoDuration = 5000;
+let settlementUndo: { expires: number; updates: DispositionUpdate[]; toastId: ReturnType<typeof toast>; timer: number } | undefined;
 const pendingWrites = new Map<symbol, Record<string, Disposition>>();
 const displayedDispositions = () => Object.assign({}, shared, ...pendingWrites.values());
 const changed = () => window.dispatchEvent(new Event('thread-preferences'));
@@ -25,7 +28,7 @@ async function refreshShared() {
   const started = revision;
   refresh = (async () => {
     const response = await fetch('/api/thread-dispositions', { cache: 'no-store' });
-    if (response.status === 401) { csrfToken = undefined; shared = {}; changed(); return; }
+    if (response.status === 401) { csrfToken = undefined; clearSettlementUndo(); shared = {}; changed(); return; }
     if (!response.ok) throw new Error('Shared thread preferences are unavailable.');
     let data = await response.json() as { dispositions: Record<string, Disposition>; csrf?: string; owner: string };
     // Import only entries belonging to this account, without overwriting newer shared state.
@@ -53,7 +56,7 @@ async function refreshShared() {
   })().finally(() => { refresh = undefined; });
   return refresh;
 }
-function updateShared(updates: { key: string; disposition: Disposition }[]) {
+function updateShared(updates: DispositionUpdate[]) {
   const operation = Symbol();
   pendingWrites.set(operation, Object.fromEntries(updates.map(({ key, disposition }) => [key, disposition])));
   changed();
@@ -72,6 +75,20 @@ function updateShared(updates: { key: string; disposition: Disposition }[]) {
   });
   writes = write.catch(() => {});
   return write;
+}
+function clearSettlementUndo() {
+  const undo = settlementUndo;
+  if (!undo) return;
+  settlementUndo = undefined;
+  window.clearTimeout(undo.timer);
+  toast.dismiss(undo.toastId);
+}
+export function undoThreadSettlement() {
+  const undo = settlementUndo;
+  clearSettlementUndo();
+  if (!undo || performance.now() >= undo.expires) return false;
+  void updateShared(undo.updates).catch(() => toast.error('Unable to undo thread settlement.'));
+  return true;
 }
 function read<T>(key: string, fallback: T): T { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; } }
 function save(key: string, value: unknown) { localStorage.setItem(key, JSON.stringify(value)); window.dispatchEvent(new Event('thread-preferences')); }
@@ -113,9 +130,26 @@ export function ThreadActions({ id, legacyId, naturallySettled, version, settleC
   const [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   function update(value: Disposition) {
-    const updates = value.settled === true ? settleChildren.map(child => ({ key: child.id, disposition: { settled: true, version: child.version } })) : [];
+    const updates: DispositionUpdate[] = value.settled === true ? settleChildren.map(child => ({ key: child.id, disposition: { settled: true, version: child.version } })) : [];
+    updates.push({ key: id, disposition: { ...value, version } });
+    if (value.settled === true) {
+      clearSettlementUndo();
+      const expires = performance.now() + settlementUndoDuration;
+      const toastId = toast('Thread settled', {
+        duration: settlementUndoDuration,
+        action: { label: 'Undo (Ctrl+Z)', onClick: () => {
+          if (settlementUndo?.toastId === toastId) undoThreadSettlement();
+        } },
+      });
+      settlementUndo = {
+        expires,
+        updates: updates.map(({ key }) => ({ key, disposition: key === id ? saved ?? {} : values[key] ?? {} })),
+        toastId,
+        timer: window.setTimeout(clearSettlementUndo, settlementUndoDuration),
+      };
+    } else if (settlementUndo?.updates.some(update => update.key === id)) clearSettlementUndo();
     setError('');
-    void updateShared([...updates, { key: id, disposition: { ...value, version } }])
+    void updateShared(updates)
       .catch(() => toast.error('Unable to save shared thread state.'));
   }
   function snooze(until: number) { if (!Number.isFinite(until) || until <= Date.now()) { setError('Choose a future date and time.'); return; } update({ until }); dialog.current?.close(); }

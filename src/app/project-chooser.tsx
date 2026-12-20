@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { FolderGit2, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { useHomeCache } from './thread-navigation';
 import { useSwitchProject } from './use-switch-project';
 import { navigateWorkspace } from './workspace-navigation';
@@ -44,13 +45,13 @@ export function ProjectChooser({ open, onClose }: { open: boolean; onClose: () =
   useEffect(() => { dialog.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }); }, [selected]);
   async function choose(id: number) {
     if (!workspace || busy) return;
-    if (id !== workspace.repository?.id) {
-      setBusy(true); setStatus('Switching project…');
-      try { await switchProject(id, workspace.csrf); }
-      catch { setBusy(false); setStatus('Unable to switch projects. Try again.'); return; }
-      setBusy(false);
-    }
     onClose();
+    if (id !== workspace.repository?.id) {
+      setBusy(true);
+      try { await switchProject(id, workspace.csrf); }
+      catch { toast.error('Unable to switch projects. Try again.'); return; }
+      finally { setBusy(false); }
+    }
     navigateWorkspace('/?tab=home');
   }
   return <dialog ref={dialog} className="project-chooser" aria-labelledby="project-chooser-title" onClose={onClose} onClick={event => { if (event.target === dialog.current) onClose(); }}>
@@ -61,6 +62,6 @@ export function ProjectChooser({ open, onClose }: { open: boolean; onClose: () =
       else if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void choose(projects[selected].id); }
     }}/>
     <div id="project-chooser-list" role="listbox" aria-label="Projects" className="project-chooser-list">{projects.map((project, index) => <button id={`project-option-${index}`} role="option" aria-selected={index === selected} tabIndex={-1} type="button" key={project.id} disabled={busy} onMouseMove={() => setActive(index)} onClick={() => void choose(project.id)}><FolderGit2 size={18}/><span>{project.name}</span>{project.id === workspace?.repository?.id && <small>Current</small>}</button>)}</div>
-    {status && <p role="status">{status}</p>}{!status && !projects.length && <p role="status">No matching projects.</p>}
+    {busy ? <p role="status">Switching project…</p> : status ? <p role="status">{status}</p> : !projects.length && <p role="status">No matching projects.</p>}
   </dialog>;
 }

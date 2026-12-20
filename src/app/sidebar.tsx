@@ -7,12 +7,14 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { BrandLogo, Button, Kbd, Segmented, SettingsGroup, SettingsRow, Toggle } from '../components/ui';
 import { ExecutionLink, useExecutionCache } from './execution-cache';
 import { useHomeCache } from './thread-navigation';
+import { useSwitchProject } from './use-switch-project';
+import { toast } from 'sonner';
 import { NotificationSettings } from './completion-notifications';
 import { setDeveloperMode, useDeveloperMode } from './developer-mode';
 import { setAttemptStepOrder, useAttemptStepOrder } from './attempt-step-order';
 import { setPullRequestPreference, usePullRequestPreference } from './pull-request-preference';
 import { defaultHomeGradient, homeGradientColors, setHomeGradientPreference, useHomeGradientPreference } from './home-gradient-preference';
-import { SnoozeSettings, useDispositions } from './thread-preferences';
+import { SnoozeSettings, undoThreadSettlement, useDispositions } from './thread-preferences';
 import { isWorkspaceTab } from '../lib/workspace-tabs';
 import { navigateWorkspace, WorkspaceLink } from './workspace-navigation';
 import type { HomeResponse } from '../lib/home-data';
@@ -188,6 +190,7 @@ export function Sidebar({ activeTab: serverTab, user, attention = [], scope = ''
   const activeTab = serverTab ?? tabs.find(name => name.toLowerCase() === params.get('tab')) ?? 'Home';
   const { setMode } = useContext(SidebarContext);
   const { cache } = useHomeCache();
+  const switchProject = useSwitchProject();
   const { values, now } = useDispositions();
   const cachedAttention = activeTab === 'Home' && cache.workspace?.scope.startsWith(`${scope}:`) ? cache.list?.data.attention : undefined;
   const liveAttention = useSidebarValue(cachedAttention ?? attention, attention);
@@ -198,14 +201,35 @@ export function Sidebar({ activeTab: serverTab, user, attention = [], scope = ''
   const shortcutTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearInterval(shortcutTimer.current), []);
   useEffect(() => {
+    const openNewThread = () => {
+      if (isWorkspaceTab(activeTab.toLowerCase())) navigateWorkspace('/?tab=home');
+      else router.push('/?tab=home');
+    };
     const onKey = (event: KeyboardEvent) => {
       const action = appShortcut(event);
       if (!action || document.querySelector('dialog[open]')) return;
+      if (action === 'undo-settlement') {
+        const target = event.target;
+        if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return;
+        if (undoThreadSettlement()) event.preventDefault();
+        return;
+      }
       event.preventDefault();
       window.clearInterval(shortcutTimer.current);
       if (action === 'search') { search(); return; }
       if (action === 'new-project') { setProjectOpen(true); return; }
-      if (action === 'new-thread') { if (isWorkspaceTab(activeTab.toLowerCase())) navigateWorkspace('/?tab=home'); else router.push('/?tab=home'); return; }
+      if (action === 'new-thread') {
+        const chat = activeTab === 'Home' ? params.get('chat') : null;
+        const threadKey = chat ? `chat-${chat}` : activeTab === 'Home' ? params.get('run') : null;
+        const detail = threadKey ? cache.details.get(threadKey)?.data : undefined;
+        const project = detail?.kind === 'run' ? detail.repository
+          : cache.list?.data.threads.find(thread => thread.id === threadKey)?.project;
+        const workspace = cache.workspace;
+        if (workspace && project && project.id !== workspace.repository?.id) {
+          void switchProject(project.id, workspace.csrf).then(openNewThread, () => toast.error('Unable to switch projects. Try again.'));
+        } else openNewThread();
+        return;
+      }
       const deliver = () => {
         const composer = document.querySelector<HTMLElement>('.home-prompt');
         if (!composer) return false;
@@ -213,13 +237,12 @@ export function Sidebar({ activeTab: serverTab, user, attention = [], scope = ''
         return true;
       };
       if (deliver()) return;
-      if (isWorkspaceTab(activeTab.toLowerCase())) navigateWorkspace('/?tab=home');
-      else router.push('/?tab=home');
+      openNewThread();
       let attempts = 0;
       shortcutTimer.current = window.setInterval(() => { if (deliver() || ++attempts >= 50) window.clearInterval(shortcutTimer.current); }, 100);
     };
-    window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('keydown', onKey); };
+    window.addEventListener('keydown', onKey, true);
+    return () => { window.removeEventListener('keydown', onKey, true); };
   });
   return <aside id="main-sidebar">
     <ProjectChooser open={projectOpen} onClose={() => setProjectOpen(false)}/>
@@ -305,6 +328,19 @@ export function SidebarSettings({ csrfToken }: { csrfToken?: string }) {
           onChange={event => setHomeGradientPreference({ intensity: event.target.valueAsNumber })}/>
         <span aria-hidden="true">{homeGradient.intensity}%</span>
       </SettingsRow>
+    </SettingsGroup>
+    <SettingsGroup title="Keyboard shortcuts">
+      <SettingsRow label="Search Eniloop"><Kbd>Ctrl+K</Kbd></SettingsRow>
+      <SettingsRow label="New thread in the current project" description={<>Also <Kbd>Ctrl+Shift+N</Kbd> or <Kbd>Ctrl+Alt+Shift+N</Kbd>.</>}>
+        <Kbd>Ctrl+Shift+O</Kbd>
+      </SettingsRow>
+      <SettingsRow label="Choose a project for a new thread" description={<>Also <Kbd>Ctrl+N</Kbd> or <Kbd>Ctrl+Alt+N</Kbd>.</>}>
+        <Kbd>Ctrl+O</Kbd>
+      </SettingsRow>
+      <SettingsRow label="Undo settling a thread" description="Available for five seconds after settling."><Kbd>Ctrl+Z</Kbd></SettingsRow>
+      <SettingsRow label="Open a numbered thread" description="Hold Ctrl in the thread list to show the numbers."><Kbd>Ctrl+1–9</Kbd></SettingsRow>
+      <SettingsRow label="Open the model picker"><Kbd>Ctrl+Shift+M</Kbd></SettingsRow>
+      <SettingsRow label="Cycle sidebar views"><Kbd>Ctrl+B</Kbd></SettingsRow>
     </SettingsGroup>
     <SettingsGroup title="Agent runs">
       <SettingsRow label="Create pull requests for changes" description="Add @nopr to skip for a run." htmlFor="create-pull-request"><Toggle id="create-pull-request" label="Create pull requests for changes" checked={createPullRequest} onChange={event => setPullRequestPreference(event.target.checked)}/></SettingsRow>
