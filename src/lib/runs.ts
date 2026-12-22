@@ -1,6 +1,7 @@
 import pg from 'pg';
 import type { Repository } from './github';
 import type { IssueSnapshot } from '../worker/runtime/shared.ts';
+import type { EventsCursor } from './run-events.ts';
 import { isPullRequestUrl, repositoryKeys, rowRepository } from './threads.ts';
 import type { SavedWorkflow } from '../worker/workflows/workflows.ts';
 import { chooseReplayCommits, isReplayOutOfDate, loadCommitInputs, type ReplayResult } from '../worker/feedback/replay.ts';
@@ -131,16 +132,18 @@ export async function getThreadRuns(userId: string, repositories: Repository | R
   }));
 }
 
-export async function getThreadRun(userId: string, repository: Repository, id: string) {
-  const rows = await readRuns(userId, repository.name, undefined, { id, repositoryId: repository.id });
+export async function getThreadRun(userId: string, repository: Repository, id: string, cursor?: EventsCursor) {
+  const rows = await readRuns(userId, repository.name, undefined, { id, repositoryId: repository.id }, cursor);
   return rows[0];
 }
 
-export function getRuns(userId: string, repository: string, review?: { id: string; repositoryId: number }) {
-  return readRuns(userId, repository, review);
+export function getRuns(userId: string, repository: string, review?: { id: string; repositoryId: number }, cursor?: EventsCursor) {
+  return readRuns(userId, repository, review, undefined, cursor);
 }
 
-async function readRuns(userId: string, repository: string, review?: { id: string; repositoryId: number }, thread?: { id: string; repositoryId: number }) {
+async function readRuns(userId: string, repository: string, review?: { id: string; repositoryId: number }, thread?: { id: string; repositoryId: number }, cursor?: EventsCursor) {
+  // With a cursor, only later events are returned. Ids can commit out of order, so if the caller's count of
+  // earlier events is wrong, every event is returned again and events_after is null.
   const result = await pool.query(`SELECT r.id::text, r.requester, r.issue_number, r.issue_snapshot->>'title' AS title, r.issue_snapshot->>'body' AS issue_body, r.issue_snapshot->>'_eniloo_prompt' AS prompt, r.status, r.created_at,
     r.issue_snapshot->'_eniloo_workflow' AS workflow,
     r.issue_snapshot->>'_eniloo_model' AS model,
@@ -158,14 +161,18 @@ async function readRuns(userId: string, repository: string, review?: { id: strin
     CASE WHEN r.requester=$1 THEN (SELECT json_build_object('mode',c.mode,'callId',c.pending_call_id,'command',c.pending_command,'decision',c.decision) FROM agent_run_controls c WHERE c.run_id=r.id) END AS agent_control,
     CASE WHEN r.status IN ('failed','stopped') AND r.requester=$1
       THEN (SELECT EXTRACT(EPOCH FROM finished_at)::text FROM jobs WHERE run_id=r.id) END AS retry_finished_at,
+    since.id::text AS events_after,
+    (SELECT message FROM run_events WHERE run_id=r.id AND kind='pull_request' AND message ~ '^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$' ORDER BY id DESC LIMIT 1) AS pull_request_url,
     COALESCE((SELECT json_agg(json_build_object('id', e.id::text, 'attempt', e.attempt, 'kind', e.kind, 'message', e.message, 'created_at', e.created_at) ORDER BY e.id)
-      FROM run_events e WHERE e.run_id=r.id), '[]'::json) AS events
-    FROM runs r WHERE r.repository=$2 AND ($5::bigint IS NULL OR (r.id=$5 AND COALESCE(r.issue_snapshot->>'_eniloo_repository_id',$6)=$6)) AND (
+      FROM run_events e WHERE e.run_id=r.id AND (since.id IS NULL OR e.id>since.id)), '[]'::json) AS events
+    FROM runs r
+    CROSS JOIN LATERAL (SELECT CASE WHEN (SELECT count(*) FROM run_events WHERE run_id=r.id AND id<=$7::bigint)=$8::bigint THEN $7::bigint END AS id) since
+    WHERE r.repository=$2 AND ($5::bigint IS NULL OR (r.id=$5 AND COALESCE(r.issue_snapshot->>'_eniloo_repository_id',$6)=$6)) AND (
       ($3::bigint IS NULL AND ${threadAccess}) OR
       (r.id=$3 AND r.issue_snapshot->>'_eniloo_repository_id'=$4
         AND (r.issue_snapshot->'_eniloo_feedback' IS NOT NULL OR EXISTS (SELECT 1 FROM run_events WHERE run_id=r.id AND kind='approval')))
-    ) ORDER BY r.id DESC`, [userId, repository, review?.id ?? null, review ? String(review.repositoryId) : null, thread?.id ?? null, thread ? String(thread.repositoryId) : null]);
-  return result.rows as { id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; prompt: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; feedback_url: string | null; feedback_commit: string | null; feedback_author: string | null; feedback_submitted_by: string | null; feedback_excerpts: unknown; approval_step: string | null; agent_control: { mode: 'auto' | 'plan' | 'supervised'; callId: string | null; command: string | null; decision: string | null } | null; retry_finished_at: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
+    ) ORDER BY r.id DESC`, [userId, repository, review?.id ?? null, review ? String(review.repositoryId) : null, thread?.id ?? null, thread ? String(thread.repositoryId) : null, cursor?.after ?? null, cursor?.have ?? null]);
+  return result.rows as { events_after: string | null; pull_request_url: string | null; id: string; requester: string; issue_number: number | null; title: string | null; issue_body: string | null; prompt: string | null; status: string; created_at: Date; workflow: SavedWorkflow | null; model: string | null; workflow_id: string | null; workflow_name: string | null; workflow_version: string | null; feedback_run: string | null; feedback_notes: string | null; feedback_url: string | null; feedback_commit: string | null; feedback_author: string | null; feedback_submitted_by: string | null; feedback_excerpts: unknown; approval_step: string | null; agent_control: { mode: 'auto' | 'plan' | 'supervised'; callId: string | null; command: string | null; decision: string | null } | null; retry_finished_at: string | null; events: { id: string; attempt: number; kind: string; message: string; created_at: string }[] }[];
 }
 
 // Call only after verifying the viewer can access the selected GitHub repository.
