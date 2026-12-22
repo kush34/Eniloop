@@ -9,6 +9,7 @@ import { navigateWorkspace } from './workspace-navigation';
 import { Button, ProviderLogo } from '../components/ui';
 import { ModelPicker } from '../components/model-picker';
 import { startRemoteThread } from '../lib/remote-thread-start';
+import { snapshotCache } from '../lib/remote-snapshot-cache';
 import { MachinePicker } from './machine-picker';
 import { ApprovalPrompt } from './approval-prompt';
 import { remoteApprovalCommand } from '../lib/approval-choice';
@@ -45,14 +46,16 @@ export function useRemoteMachines(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     let alive = true, running = false;
+    const cache = snapshotCache<RemoteMachine['snapshot']>();
     async function refresh() {
       if (running) return;
       running = true;
       try {
-        const response = await fetch('/api/remote', { cache: 'no-store' });
+        const known = Object.entries(cache.versions()).map(item => item.join(':')).join(',');
+        const response = await fetch(`/api/remote?known=${known}`, { cache: 'no-store' });
         if (!response.ok) throw new Error('Unable to load connected machines.');
         const data = await response.json() as { machines: RemoteMachine[]; devices: PresenceDevice[]; threadTextMaxChars?: number };
-        if (alive) { setMachines(data.machines); setDevices(data.devices ?? []); setThreadTextMaxChars(data.threadTextMaxChars ?? defaultThreadTextMaxChars); setLoaded(true); setError(''); }
+        if (alive) { setMachines(cache.restore(data.machines)); setDevices(data.devices ?? []); setThreadTextMaxChars(data.threadTextMaxChars ?? defaultThreadTextMaxChars); setLoaded(true); setError(''); }
       } catch (cause) { if (alive) setError(cause instanceof Error ? cause.message : 'Connection failed.'); }
       finally { running = false; }
     }
@@ -249,7 +252,7 @@ export function RemoteThread({ machine, awake, sessionId, csrf, loaded, threads 
       if (type === 'cancel') setStopping(false);
       if (type === 'input' && optimistic) { setText(current => current || optimistic.text); setOptimistic(null); }
     }
-  }, [rejected, optimistic]);
+  }, [machine, rejected, optimistic]);
   useLayoutEffect(() => {
     const element = scroll.current;
     if (element && following.current) element.scrollTop = element.scrollHeight;
