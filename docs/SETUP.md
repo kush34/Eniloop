@@ -51,6 +51,8 @@ On Vercel, standalone coding runs register a Vercel Queues message before starti
 
 For a separate Cloud Run worker pool, build `docker/Dockerfile.worker` and deploy one instance with the same `DATABASE_URL` and `CREDENTIAL_ENCRYPTION_KEY` as the app, plus `E2B_API_KEY`, `SIE_BASE_URL`, `SIE_CODE_MODEL`, optional `SIE_API_KEY` and `SIE_MODEL`, and the GitHub App variables described below. The database and SIE server must be reachable from GCP; `localhost` refers to the worker container. Use Secret Manager for sensitive values and a dedicated service identity. The worker needs GitHub and E2B outbound access.
 
+An idle worker picks up a new coding job as soon as Postgres notifies it. For an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-job-notify.sql` (before or after deploying the worker). The worker keeps one extra connection open for `LISTEN`, which needs a direct or session-mode `DATABASE_URL`. Behind a transaction-mode pooler, or without the migration, notifications never arrive and the worker finds jobs on its 2-second check instead.
+
 ### Deploy worker changes from GitHub
 
 `.github/workflows/deploy-worker.yml` builds `docker/Dockerfile.worker` and updates the existing Cloud Run worker pool after CI succeeds on a push to `master`. A queued deployment checks the current `master` commit and deploys it only if its push CI has passed, even when an older CI run triggered the workflow. It also supports a manual GitHub Actions run on the current `master` commit; manual runs do not wait for CI. The workflow tags the image with the commit SHA and skips a deployment if `master` advances during the build. Deployments can interrupt active workers; interrupted jobs may retry after their lease expires.

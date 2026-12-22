@@ -10,6 +10,7 @@ import { checkout, WORKSPACE } from '../sandbox/checkout.ts';
 import { AgentHandoff, runAgent, type ChatClient, type ChatRequest } from '../agent/agent.ts';
 import { checkModels } from '../agent/check-models.ts';
 import { agentMode, commandDecision } from './agent-controls.ts';
+import { jobWaker } from './job-wake.ts';
 import { workspaceChangeReporter } from './workspace-changes.ts';
 import { listCliThreads, listWebChildren, queueWebMessage, readWebChild, receiveWebMessages, sendCliThread, spawnCliChild, spawnWebThread } from './web-threads.ts';
 import { enableAutoMerge, publish } from '../github/publish.ts';
@@ -510,13 +511,35 @@ export function modelGate(check: () => Promise<void>, retryMs = 30000, now: () =
   return gate;
 }
 
+type JobLoop = {
+  waker: Pick<ReturnType<typeof jobWaker>, 'wait'>;
+  stopping: () => boolean;
+  modelsReady?: () => Promise<boolean>;
+  run?: (pool: Pool, job: Job) => Promise<void>;
+  /** The longest an idle loop goes without checking, which covers missed notifications and expiring leases. */
+  idleMs?: number;
+};
+
+/** Claim and run coding jobs one at a time until told to stop. */
+export async function jobLoop(pool: Pool, { waker, stopping, modelsReady = async () => true, run = runJob, idleMs = 2000 }: JobLoop): Promise<void> {
+  while (!stopping()) {
+    if (!await modelsReady()) { await sleep(idleMs); continue; }
+    await expireJobs(pool);
+    if (stopping()) break;
+    const job = await claimJob(pool);
+    if (!job) { await waker.wait(idleMs); continue; }
+    await run(pool, job);
+  }
+}
+
 async function main(): Promise<void> {
   if (!process.env.DATABASE_URL || !process.env.CREDENTIAL_ENCRYPTION_KEY) throw new Error('DATABASE_URL and CREDENTIAL_ENCRYPTION_KEY are required.');
   const modelsReady = modelGate(() => checkModels());
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
   // Cloud Run sends SIGTERM before it stops an instance; take no new work from then on.
   let stopping = false;
-  process.once('SIGTERM', () => { stopping = true; console.log('Stopping: no more work will be claimed.'); });
+  const waker = jobWaker(process.env.DATABASE_URL);
+  process.once('SIGTERM', () => { stopping = true; void waker.close(); console.log('Stopping: no more work will be claimed.'); });
   const loops: Promise<void>[] = [];
   loops.push((async () => {
     while (!stopping) {
@@ -553,13 +576,7 @@ async function main(): Promise<void> {
       }
     }
   })());
-  while (!stopping) {
-    if (!await modelsReady()) { await sleep(2000); continue; }
-    await expireJobs(pool);
-    const job = await claimJob(pool);
-    if (!job) { await sleep(2000); continue; }
-    await runJob(pool, job);
-  }
+  await jobLoop(pool, { waker, stopping: () => stopping, modelsReady });
   await Promise.all(loops);
   await pool.end();
 }
