@@ -313,7 +313,8 @@ CREATE TABLE remote_machines (
   name text NOT NULL,
   device_id uuid,
   snapshot jsonb NOT NULL DEFAULT '{}'::jsonb,
-  seen_at timestamptz NOT NULL DEFAULT now()
+  seen_at timestamptz NOT NULL DEFAULT now(),
+  snapshot_version text GENERATED ALWAYS AS (md5(snapshot::text)) STORED
 );
 CREATE INDEX remote_machines_owner ON remote_machines (owner, seen_at);
 CREATE TABLE remote_commands (

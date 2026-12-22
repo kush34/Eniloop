@@ -32,6 +32,8 @@ For an existing database, stop the worker and apply `psql "$DATABASE_URL" -f src
 
 For an existing database, also apply `psql "$DATABASE_URL" -f src/worker/db/migrate-stop-runs.sql` before starting the app and worker. Set `SIE_CODE_MODEL` to a generation model served by your SIE server with tool calling enabled. The example model must be deployed on that server.
 
+Before deploying snapshot heartbeats on an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-snapshot-version.sql`.
+
 For workflows that run on a connected CLI machine on an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-machine-exec.sql`.
 
 Before deploying per-machine CLI access controls on an existing database, apply `psql "$DATABASE_URL" -f src/worker/db/migrate-cli-sessions.sql`. Update the CLI and run `eniloop login` once on each machine to create a revocable sign-in.

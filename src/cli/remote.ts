@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
+import { snapshotCache } from '../lib/remote-snapshot-cache.ts';
 import { machineId } from './presence.ts';
 import { cliHeaders, credentialsForRemote } from './auth.ts';
 import type { RemoteCommand } from './remote-commands.ts';
@@ -106,15 +108,35 @@ export async function startRemote(snapshot: () => unknown, handle: (command: Rem
     } catch { /* Left unacknowledged, so the next poll delivers it again. */ }
     handling = false;
   };
+  // The hash of the snapshot the server last stored, and the server's name for it.
+  let stored: { hash: string; version: string } | undefined;
+  const peers = snapshotCache<RemoteMachine['snapshot']>();
+  // While the snapshot is unchanged only its version is sent, so an idle poll stays small.
+  const exchange = async (): Promise<Record<string, unknown>> => {
+    const value = snapshot(), hash = createHash('sha256').update(JSON.stringify(value) ?? '').digest('hex');
+    const unchanged = stored?.hash === hash ? stored.version : undefined;
+    let data: Record<string, unknown>;
+    try {
+      // A stuck request must give up well inside the 20 seconds the server treats a machine as online.
+      data = await request({ action: 'poll', id, secret, ...(unchanged ? { snapshotVersion: unchanged } : { snapshot: value }), peers: peers.versions(), ack }, undefined, '/api/remote', 10000);
+    } catch (error) {
+      // A server rolled back to before heartbeats rejects a poll without a snapshot.
+      if (!unchanged || closed || !(error instanceof RemoteRequestError) || error.status !== 400) throw error;
+      stored = undefined;
+      return exchange();
+    }
+    if (data.needSnapshot && !closed) { stored = undefined; return exchange(); }
+    if (!unchanged) stored = typeof data.snapshotVersion === 'string' ? { hash, version: data.snapshotVersion } : undefined;
+    return data;
+  };
   const poll = async () => {
     if (closed || polling) return;
     polling = true;
     try {
-      // A stuck request must give up well inside the 20 seconds the server treats a machine as online.
-      const data = await request({ action: 'poll', id, secret, snapshot: snapshot(), ack }, undefined, '/api/remote', 10000);
+      const data = await exchange();
       if (closed) return;
       failed = false; failures = 0;
-      onMachines(Array.isArray(data.machines) ? data.machines as RemoteMachine[] : []);
+      onMachines(Array.isArray(data.machines) ? peers.restore(data.machines as RemoteMachine[]) : []);
       onParents(Array.isArray(data.parents) ? data.parents as RemoteParent[] : []);
       const exec = Array.isArray(data.exec) ? data.exec as ExecItem[] : [];
       if (exec.length) { lastExec = Date.now(); executor.submit(exec); }

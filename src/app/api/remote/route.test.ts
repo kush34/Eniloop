@@ -233,3 +233,113 @@ test('workflow operations are handed only to an opted-in machine and results are
   await post({ action: 'disconnect', id, secret });
   await post({ action: 'disconnect', id: other.id, secret: other.secret });
 });
+
+test('unchanged snapshots are neither sent nor stored again', async t => {
+  const originalFetch = globalThis.fetch;
+  process.env.GITHUB_CLIENT_ID = 'test-client';
+  process.env.GITHUB_CLIENT_SECRET = 'test-secret';
+  process.env.GITHUB_APP_SLUG = 'test-app';
+  process.env.BASE_URL = 'http://localhost:3000';
+  process.env.CREDENTIAL_ENCRYPTION_KEY = 'a'.repeat(64);
+  globalThis.fetch = async () => Response.json({ user: { id: 1 } });
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const { GET, POST } = await import('./route.ts');
+  const { cliSessionHash } = await import('../../../lib/cli-sessions.ts');
+  const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  const devices = [crypto.randomUUID(), crypto.randomUUID()], tokens = devices.map(() => randomBytes(32).toString('hex'));
+  t.after(async () => {
+    try {
+      await db.query("DELETE FROM runs WHERE request_key=$1", [devices[0]]);
+      await db.query('DELETE FROM remote_machines WHERE device_id=ANY($1)', [devices]);
+      await db.query('DELETE FROM machine_presence WHERE id=ANY($1)', [devices]);
+      await db.query('DELETE FROM cli_sessions WHERE device_id=ANY($1)', [devices]);
+    } finally { await db.end(); }
+  });
+  const headers = (index: number) => ({ Authorization: 'Bearer owner', 'X-Eniloop-Cli-Session': tokens[index] });
+  const post = (body: object, index?: number) => POST(new NextRequest('http://localhost:3000/api/remote', { method: 'POST', headers: index === undefined ? {} : headers(index), body: JSON.stringify(body) }));
+  const [machine, peer] = await Promise.all(devices.map(async (deviceId, index) => {
+    await db.query("INSERT INTO cli_sessions (token_hash, owner, device_id) VALUES ($1,'1',$2)", [cliSessionHash(tokens[index]), deviceId]);
+    return await (await post({ action: 'register', name: `machine ${index}`, deviceId }, index)).json() as { id: string; secret: string };
+  }));
+  const poll = async (extra: object) => (await post({ action: 'poll', ...machine, ...extra })).json();
+  // ctid and xmin move on any update; the TOAST chunk ids only move when the snapshot is rewritten.
+  const row = async () => (await db.query<{ seen_at: Date; chunk: number; snapshot: { sessions?: { liveText?: string }[] } }>('SELECT seen_at, pg_column_toast_chunk_id(snapshot) AS chunk, snapshot FROM remote_machines WHERE id=$1', [machine.id])).rows[0];
+  const age = () => db.query("UPDATE remote_machines SET seen_at=now()-interval '10 seconds' WHERE id=$1", [machine.id]);
+  const big = (liveText: string) => ({ sessions: [{ id: 'abcdef12', liveText: liveText + randomBytes(20000).toString('hex') }] });
+
+  // Unknown version: nothing is touched, so the machine does not look online with a stale snapshot.
+  await age();
+  const before = await row();
+  assert.deepEqual(await poll({ snapshotVersion: 'f'.repeat(32) }), { needSnapshot: true });
+  assert.deepEqual(await row(), before);
+
+  // Changed: stored, and named for the next heartbeat.
+  const snapshot = big('one');
+  const { snapshotVersion } = await poll({ snapshot });
+  assert.match(snapshotVersion, /^[a-f0-9]{32}$/);
+  const stored = await row();
+  assert.ok(stored.chunk);
+
+  // Unchanged: only seen_at moves, for a heartbeat and for an old CLI repeating the whole snapshot.
+  for (const extra of [{ snapshotVersion }, { snapshot }]) {
+    await age();
+    const aged = (await row()).seen_at;
+    assert.equal((await poll(extra)).snapshotVersion, snapshotVersion);
+    const after = await row();
+    assert.ok(after.seen_at > aged);
+    assert.equal(after.chunk, stored.chunk);
+  }
+  const changed = await poll({ snapshot: big('two') });
+  assert.notEqual(changed.snapshotVersion, snapshotVersion);
+  assert.notEqual((await row()).chunk, stored.chunk);
+  assert.equal((await poll({ snapshotVersion })).needSnapshot, true);
+
+  // Old CLI: full peers in the original shape. New CLI: a held peer is named but not repeated.
+  const peerSnapshot = { sessions: [{ id: 'abcdef34' }] };
+  const peerVersion = (await (await post({ action: 'poll', ...peer, snapshot: peerSnapshot })).json()).snapshotVersion;
+  const mine = (await row()).snapshot;
+  assert.deepEqual((await poll({ snapshot: mine })).machines, [{ id: peer.id, name: 'machine 1', snapshot: peerSnapshot, online: true }]);
+  assert.deepEqual((await poll({ snapshot: mine, peers: {} })).machines, [{ id: peer.id, name: 'machine 1', snapshot: peerSnapshot, online: true, snapshotVersion: peerVersion }]);
+  assert.deepEqual((await poll({ snapshot: mine, peers: { [peer.id]: peerVersion } })).machines, [{ id: peer.id, name: 'machine 1', online: true, snapshotVersion: peerVersion }]);
+  assert.equal('snapshot' in (await poll({ snapshot: mine, peers: { [peer.id]: snapshotVersion } })).machines[0], true);
+
+  // The browser does the same.
+  const get = async (query: string) => GET(new NextRequest(`http://localhost:3000/api/remote${query}`, { headers: headers(0) }));
+  const find = async (query: string) => (await (await get(query)).json()).machines.find((item: { id: string }) => item.id === peer.id);
+  const plain = await find('');
+  assert.deepEqual([plain.snapshot, plain.snapshotVersion], [peerSnapshot, undefined]);
+  assert.equal((await find('?known=')).snapshotVersion, peerVersion);
+  const held = await find(`?known=${peer.id}:${peerVersion}`);
+  assert.deepEqual(['snapshot' in held, held.snapshotVersion, held.online], [false, peerVersion, true]);
+
+  // Invalid new fields are rejected.
+  for (const extra of [{ snapshotVersion: 'x' }, { snapshotVersion: 1 }, {}]) assert.equal((await post({ action: 'poll', ...machine, ...extra })).status, 400);
+  for (const peers of [[], 'x', { nope: peerVersion }, { [peer.id]: 'x' }]) assert.equal((await post({ action: 'poll', ...machine, snapshot: mine, peers })).status, 400);
+  assert.equal((await get('?known=nope')).status, 400);
+  assert.equal((await post({ action: 'poll', id: machine.id, secret: '0'.repeat(64), snapshotVersion })).status, 404);
+
+  // A delegation created after the last full snapshot is still updated by a heartbeat.
+  const run = await db.query<{ id: string }>("INSERT INTO runs (request_key,requester,repository,issue_snapshot,base_sha,status) VALUES ($1,'1','owner/repo','{}',$2,'inspecting') RETURNING id::text", [devices[0], 'a'.repeat(40)]);
+  const parentId = run.rows[0].id;
+  const child = { sessions: [{ id: 'other000' }, { id: 'fedcba98', parentId: `web:${parentId}`, busy: false, activity: 'Done', entries: [{ kind: 'message', role: 'assistant', text: 'Finished' }] }] };
+  const childVersion = (await poll({ snapshot: child })).snapshotVersion;
+  await db.query("INSERT INTO web_cli_delegations (parent_run_id,call_id,machine_id,session_id,task_hash) VALUES ($1,'late',$2,'fedcba98','hash')", [parentId, machine.id]);
+  const beat = await poll({ snapshotVersion: childVersion });
+  assert.equal(beat.parents.length, 0);
+  assert.deepEqual((await db.query('SELECT status,result FROM web_cli_delegations WHERE parent_run_id=$1', [parentId])).rows, [{ status: 'completed', result: 'Finished' }]);
+
+  // Workflow work follows the stored opt-in.
+  await db.query("INSERT INTO machine_exec (machine_id, box, op) VALUES ($1,$2,'{}')", [machine.id, crypto.randomUUID()]);
+  assert.equal((await poll({ snapshotVersion: childVersion })).exec.length, 0);
+  const optedIn = (await poll({ snapshot: { workflows: true } }));
+  assert.equal(optedIn.exec.length, 1);
+  await db.query("INSERT INTO machine_exec (machine_id, box, op) VALUES ($1,$2,'{}')", [machine.id, crypto.randomUUID()]);
+  assert.equal((await poll({ snapshotVersion: optedIn.snapshotVersion })).exec.length, 1);
+
+  // Reconnect: disconnect clears the snapshot, so the old version is no longer accepted.
+  await post({ action: 'disconnect', ...machine });
+  assert.deepEqual(await poll({ snapshotVersion: optedIn.snapshotVersion }), { needSnapshot: true });
+  assert.deepEqual((await row()).snapshot, {});
+  assert.ok((await poll({ snapshot: { workflows: true } })).snapshotVersion);
+  assert.deepEqual((await row()).snapshot, { workflows: true });
+});
