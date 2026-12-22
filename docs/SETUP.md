@@ -145,6 +145,8 @@ On Home, Agent mode starts a coding run from a task description, optionally incl
 
 Apply `psql "$DATABASE_URL" -f src/worker/db/migrate-direct-chat.sql` after the thread-message migration on existing databases. Signed-in users can chat without connecting a repository.
 
+For faster run lists on an existing database, apply `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f src/worker/db/migrate-run-indexes.sql` (with Docker: `docker compose -f docker/docker-compose.yml exec -T db psql -v ON_ERROR_STOP=1 -U eniloo -d eniloo < src/worker/db/migrate-run-indexes.sql`). The app and worker can keep running: the indexes are built with `CONCURRENTLY`, so do not use `psql -1` or another transaction wrapper. A concurrent build waits for transactions that are already open. If it fails or is interrupted, it leaves an invalid index that rerunning the file skips. Find it with `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;`, run `DROP INDEX CONCURRENTLY <name>;`, then apply the file again.
+
 ### PostHog error tracking
 
 Apply `psql "$DATABASE_URL" -f src/worker/db/migrate-posthog.sql` to existing databases. In Connectors, select the PostHog US or EU cloud region and enter the project ID and a personal or service-account API key with `error_tracking:read` and `query:read` access, and choose the GitHub repository that owns the project. For a previously connected project, use **Choose repository** to keep the existing key and enable error runs. Eniloop verifies the connection and stores the key encrypted using `CREDENTIAL_ENCRYPTION_KEY`. Disconnect removes the saved key, and **Edit connection** saves a new key and repository binding. Self-hosted PostHog is not supported.

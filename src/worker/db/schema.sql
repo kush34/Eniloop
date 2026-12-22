@@ -11,6 +11,9 @@ CREATE TABLE runs (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+-- Partial so the thread list's source-run lookup, which has no status filter, does not use it.
+CREATE INDEX runs_requester_status ON runs (requester, status) WHERE status IN ('queued', 'inspecting', 'awaiting_approval', 'failed');
+CREATE INDEX runs_repository ON runs (repository, id DESC);
 CREATE TABLE agent_run_controls (
   run_id bigint PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
   mode text NOT NULL CHECK (mode IN ('auto', 'plan', 'supervised')),
