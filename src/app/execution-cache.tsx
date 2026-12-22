@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react';
 import { Notice } from '../components/ui';
 import { executionsHref, type ExecutionDetail, type ExecutionIssues, type ExecutionResponse, type ExecutionSummary, type ExecutionWorkspace } from '../lib/execution-data';
-import type { Cached, CacheRead } from '../lib/view-cache';
+import { isOlderRead, type Cached, type CacheRead } from '../lib/view-cache';
 import { useHomeCache } from './thread-navigation';
 import { navigateWorkspace, WorkspaceLink } from './workspace-navigation';
 
@@ -25,7 +25,8 @@ function merge(cache: Cache, data: ExecutionResponse, id: string | null, read: C
   const previous = cache.workspace?.scope === data.workspace.scope && cache.workspace.csrf === data.workspace.csrf ? cache : emptyCache();
   const details = new Map(previous.details);
   let list = data.list ? { ...read, data: data.list } : previous.list;
-  if (id !== null && data.detail !== undefined) {
+  // A response to an older request must not replace a newer one, which may hold more events.
+  if (id !== null && data.detail !== undefined && !isOlderRead(read, previous.details.get(id))) {
     details.delete(id);
     details.set(id, { ...read, data: data.detail });
     if (details.size > detailLimit) details.delete(details.keys().next().value!);

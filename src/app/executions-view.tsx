@@ -11,6 +11,7 @@ import { threadState } from '../lib/threads';
 import { executionsHref, type ExecutionDetail, type ExecutionIssues, type ExecutionResponse, type ExecutionSummary, type ExecutionWorkspace } from '../lib/execution-data';
 import { workflowId } from '../lib/workflow-identifiers';
 import { isFresh, pollInterval } from '../lib/view-cache';
+import { appendEvents, eventsCursor } from '../lib/run-events';
 import { RunFeedback } from './run-feedback';
 import { StopRun } from './stop-run';
 import { RetryRun } from './retry-run';
@@ -172,11 +173,18 @@ export function ExecutionsView() {
       if (runId) request.set('run', runId);
       if (repositoryId) request.set('repo', repositoryId);
       if (needsIssues) request.set('issues', '1');
+      const held = runId ? current.details.get(runId)?.data?.run.events : undefined;
+      const cursor = eventsCursor(held);
+      if (cursor) {
+        request.set('after', cursor.after);
+        request.set('have', String(cursor.have));
+      }
       try {
         const response = await fetch(`/api/executions?${request}`, { cache: 'no-store', signal: controller.signal });
         if (!response.ok) throw new Error('Unable to load executions.');
         const data: ExecutionResponse = await response.json();
         if (controller.signal.aborted) return;
+        if (data.status === 'ready' && data.detail?.eventsAfter && held) data.detail.run.events = appendEvents(held, data.detail.run.events);
         store(data, runId, read);
         setFailedId(undefined);
       } catch {
