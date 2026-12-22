@@ -49,6 +49,11 @@ function useNow(active: boolean) {
   }, [active]);
   return now;
 }
+// Owns the tick, so a working run re-renders only its duration text each second.
+function LiveDuration({ run }: { run: Run }) {
+  const now = useNow(runWorking(run.status));
+  return duration(liveSeconds(run, now));
+}
 const statusTone = (tone: string): Tone => tone === 'success' ? 'success' : tone === 'danger' ? 'danger' : 'neutral';
 
 /** Consecutive progress notes in the same phase and attempt form a single step. */
@@ -396,7 +401,6 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const last = run.events.at(-1);
   const created = new Date(run.created_at);
   const finished = live || !last ? undefined : new Date(last.created_at);
-  const now = useNow(runWorking(run.status));
   const steps = groupSteps(visibleEvents, finished);
   const latestStep = steps.at(-1);
   const attemptNumbers = [...new Set(steps.map(step => step.events[0].attempt))].sort((a, b) => b - a);
@@ -431,7 +435,7 @@ export function RunDetail({ run, extras, actions, details, pullRequest, onRefres
   const useFinalDiff = !!diff && attemptChanges.at(-1) === diff;
   const liveFiles = useFinalDiff ? diffs : previewFiles;
   const logs = formatRunLogs(visibleEvents);
-  const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : live ? duration(liveSeconds(run, now)) : '—';
+  const took = finished ? duration((finished.getTime() - created.getTime()) / 1000) : live ? <LiveDuration run={run}/> : '—';
   const usedModel = run.events.some(event => event.kind === 'agent' || /waiting for sie|asking sie for a final report|generating an implementation plan with sie|running the sie coding agent/i.test(event.message));
   const repository = details?.find(item => item.label === 'Repository')?.value;
   const issue = details?.find(item => item.label === 'Issue')?.value;
