@@ -7,3 +7,5 @@ node_modules/
 .vercel
 /.worker/
 packages/cli/dist/
+packages/desktop/out/
+packages/desktop/dist/

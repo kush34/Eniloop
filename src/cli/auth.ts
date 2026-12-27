@@ -38,14 +38,16 @@ async function save(credentials: Credentials) {
     await rename(temporary, path);
   } finally { await rm(temporary, { force: true }); }
 }
-export async function login(clientId: string | undefined, origin: string, deviceId: string) {
+export async function login(clientId: string | undefined, origin: string, deviceId: string, onDeviceCode?: (code: { verificationUri: string; userCode: string; expiresAt: number }) => void) {
   if (!clientId?.trim()) throw new Error('Run eniloop login <app-url> with the address of your Eniloop web app.');
   clientId = clientId.trim();
   const device = await post('login/device/code', { client_id: clientId });
   if (typeof device.device_code !== 'string' || typeof device.user_code !== 'string' || typeof device.verification_uri !== 'string' || typeof device.expires_in !== 'number' || typeof device.interval !== 'number') throw new Error('Unable to start GitHub device authorization. Enable device flow in the GitHub App settings.');
   if (device.verification_uri !== 'https://github.com/login/device') throw new Error('GitHub returned an unexpected verification URL.');
+  const expiresAt = Date.now() + device.expires_in * 1000;
+  onDeviceCode?.({ verificationUri: device.verification_uri, userCode: device.user_code, expiresAt });
   process.stderr.write(`Open ${device.verification_uri} and enter code ${device.user_code}\n`);
-  const deadline = Date.now() + device.expires_in * 1000;
+  const deadline = expiresAt;
   let interval = Math.max(1, device.interval) * 1000;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, interval));

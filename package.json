@@ -9,6 +9,8 @@
     "cli:dev": "node scripts/cli-dev.mjs",
     "build:cli": "rm -rf packages/cli/dist && bun build src/cli/index.ts --target=node --packages=external --outfile=packages/cli/dist/index.js && bun build src/cli/interactive-entry.ts --target=bun --packages=external --outfile=packages/cli/dist/interactive-entry.js",
     "dev": "node scripts/start.mjs dev",
+    "desktop:dev": "npm --prefix packages/desktop run dev",
+    "desktop:build": "npm --prefix packages/desktop run build",
     "prebuild": "node scripts/package-worker-git.mjs --if-vercel",
     "build": "next build",
     "start": "node scripts/start.mjs start",
