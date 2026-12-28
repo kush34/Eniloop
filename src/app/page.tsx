@@ -11,16 +11,23 @@ import { ConnectorsView } from './connectors-view';
 import { TicketsView } from './tickets-view';
 import { Page, PageHeader } from '../components/ui';
 import { LoadingIndicator } from '../components/loading-indicator';
+import { LandingPage } from './landing';
 export const dynamic = 'force-dynamic';
+export const metadata = {
+  title: 'Eniloop — Fix it once. Make it a rule.',
+  description: 'Turn GitHub issues into draft pull requests, then turn review feedback into replay-tested rules your coding agent follows on future runs.',
+};
 const tabs = ['Home', 'Loops', 'Executions', 'Tickets', 'Rules', 'Verification', 'Connectors', 'Machines', 'Settings'];
 export default async function Home({ searchParams }: { searchParams: Promise<{ tab?: string; workflow?: string; version?: string; repo?: string; refresh?: string; category?: string; template?: string }> }) {
   const { tab, workflow, version, repo, refresh, category, template } = await searchParams;
   const cookieStore = await cookies();
+  const session = await getSession(cookieStore.get('eniloo')?.value).catch(() => null);
+  if (!session?.token || !session.userId) return <LandingPage/>;
   const savedMode = cookieStore.get('eniloo-sidebar')?.value;
   const initialMode = savedMode === 'collapsed' || savedMode === 'hidden' || savedMode === 'hover' ? savedMode : 'full';
   const activeTab = tabs.find(name => name.toLowerCase() === tab) ?? 'Home';
   if (isWorkspaceTab(activeTab.toLowerCase())) {
-    const csrfToken = (await getSession(cookieStore.get('eniloo')?.value).catch(() => null))?.csrf;
+    const csrfToken = session.csrf;
     return <SidebarProvider initialMode={initialMode}>
       <Suspense fallback={<Sidebar/>}><AppSidebar/></Suspense>
       <WorkspaceView csrfToken={csrfToken}
