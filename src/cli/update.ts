@@ -13,8 +13,13 @@ export const shellEnv: NodeJS.ProcessEnv = process.env.ENILOOP_SHELL_ENV ? JSON.
 delete process.env.ENILOOP_SHELL_ENV;
 
 // Published builds live in dist/ next to package.json; a source checkout runs the .ts files.
-const published = !import.meta.url.endsWith('.ts');
-export const cliVersion: string | undefined = published ? (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version : undefined;
+// Bundled hosts (the desktop app) have no package.json next to the bundle, so version detection is best-effort.
+const published = (() => {
+  try { return !import.meta.url.endsWith('.ts'); } catch { return false; }
+})();
+export const cliVersion: string | undefined = published ? (() => {
+  try { return (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version; } catch { return undefined; }
+})() : undefined;
 
 const windows = process.platform === 'win32';
 const npmCommand = windows ? 'npm.cmd' : 'npm';

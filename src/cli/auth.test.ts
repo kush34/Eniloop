@@ -28,7 +28,10 @@ test('device login stores a private credential, verifies the account, and remove
     throw new Error(`Unexpected URL ${url}`);
   };
   try {
-    await login('client-id', origin, deviceId);
+    let code: { verificationUri: string; userCode: string; expiresAt: number } | undefined;
+    await login('client-id', origin, deviceId, info => { code = info; });
+    assert.equal(code?.userCode, 'TEST-CODE');
+    assert.equal(code?.verificationUri, 'https://github.com/login/device');
     const path = join(dir, 'eniloop', 'auth.json');
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     assert.equal(JSON.parse(await readFile(path, 'utf8')).id, 123);
