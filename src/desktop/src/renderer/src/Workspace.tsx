@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, FolderOpen, LogOut, Plus, X } from 'lucide-react';
+import { ChevronDown, FolderOpen, LogOut, Plus, ShieldCheck, X } from 'lucide-react';
 import type { Mode, PromptView, SessionView, Snapshot } from '../../shared/types';
+import { BrandLogo } from './BrandLogo';
 import { Composer } from './Composer';
 import { Transcript } from './Transcript';
 import type { Run } from './ipc';
-import logo from './assets/logo.svg';
 
 const MODES: Mode[] = ['supervised', 'auto', 'plan'];
 const MODE_LABELS: Record<Mode, string> = { supervised: 'Supervised', auto: 'Auto', plan: 'Plan' };
@@ -44,12 +44,13 @@ export function Workspace({ snapshot, session, run, actionError, clearError }: {
     return () => window.removeEventListener('keydown', onKey);
   }, [run, clearError]);
 
+  const empty = session.entries.length === 0 && !session.busy && !session.liveText;
   return (
-    <div className="workspace">
+    <div className={`workspace ${empty ? 'is-empty' : ''}`}>
       <aside className="sidebar">
         <div className="brand">
-          <img src={logo} alt="" width={26} height={26} />
-          <span>Eniloop</span>
+          <BrandLogo height={12} />
+          <span>EniLoop</span>
         </div>
         <button
           className="folder"
@@ -83,8 +84,13 @@ export function Workspace({ snapshot, session, run, actionError, clearError }: {
         </div>
         {state.auth.state === 'signed-in' ? (
           <div className="account">
-            <span className={`account-dot ${state.auth.source === 'app' ? 'online' : ''}`} />
-            <span className="account-name">{state.auth.source === 'sie' ? 'Direct SIE' : state.auth.login}</span>
+            <span className="account-avatar" aria-hidden="true">
+              {(state.auth.source === 'sie' ? 'S' : state.auth.login).charAt(0).toUpperCase()}
+            </span>
+            <span className="account-text">
+              <span className="account-name">{state.auth.source === 'sie' ? 'Direct SIE' : state.auth.login}</span>
+              <small>{state.auth.source === 'sie' ? 'SIE' : 'GitHub'}</small>
+            </span>
             {state.auth.source === 'app' && (
               <button
                 className="icon-btn"
@@ -172,7 +178,8 @@ function PromptCard({ prompt, onAnswer }: { prompt: PromptView; onAnswer: (answe
   return (
     <div className="prompt-card" role="dialog" aria-label="Eniloop needs your input">
       <div className="prompt-label">
-        {isCommand ? 'Command approval' : prompt.kind === 'confirm' ? 'Confirmation' : 'Eniloop has a question'}
+        <ShieldCheck size={15} aria-hidden="true" />
+        {isCommand ? 'Command approval' : prompt.kind === 'confirm' ? 'Confirmation' : 'EniLoop has a question'}
       </div>
       {isCommand
         ? <pre className="prompt-command"><span>$</span> {prompt.command}</pre>

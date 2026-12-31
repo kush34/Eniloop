@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Result, Snapshot } from '../../shared/types';
+import { BrandLogo } from './BrandLogo';
 import { Login } from './Login';
 import { Workspace } from './Workspace';
 import type { Run } from './ipc';
-import logo from './assets/logo.svg';
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const authState = snapshot?.state.auth.state;
+
+  useEffect(() => {
+    setActionError(null);
+  }, [authState]);
 
   useEffect(() => {
     const offs = [
@@ -34,22 +39,23 @@ export default function App() {
     return undefined;
   }, []);
 
-  if (fatal) return <MessageScreen title="Eniloop couldn't start" message={fatal} />;
+  if (fatal) return <MessageScreen title="EniLoop couldn't start" message={fatal} />;
   if (!snapshot) return <Splash />;
   const { auth } = snapshot.state;
   if (auth.state !== 'signed-in') {
     return (
       <Login
         auth={auth}
-        onLogin={() => void run(window.eniloop.login())}
-        onOpen={url => void run(window.eniloop.openExternal(url))}
+        error={actionError}
+        onLogin={() => { setActionError(null); void run(window.eniloop.login()); }}
+        onOpen={url => { setActionError(null); void run(window.eniloop.openExternal(url)); }}
       />
     );
   }
   if (snapshot.state.error && snapshot.state.models.length === 0) {
     return (
       <MessageScreen
-        title="Couldn't connect to Eniloop"
+        title="Couldn't connect to EniLoop"
         message={snapshot.state.error}
         actionLabel="Try again"
         onAction={() => void run(window.eniloop.retry())}
@@ -75,8 +81,8 @@ export default function App() {
 function Splash() {
   return (
     <div className="splash">
-      <img src={logo} alt="" width={56} height={56} />
-      <span>Starting Eniloop…</span>
+      <BrandLogo height={28} />
+      <span>Starting EniLoop…</span>
     </div>
   );
 }
@@ -93,7 +99,7 @@ function MessageScreen({ title, message, actionLabel, onAction, secondaryLabel, 
     <div className="login-screen">
       <div className="login-glow" aria-hidden="true" />
       <div className="login-card">
-        <img className="login-logo" src={logo} alt="" width={64} height={64} />
+        <BrandLogo height={26} />
         <div className="login-heading">
           <h1>{title}</h1>
           <p role="alert">{message}</p>

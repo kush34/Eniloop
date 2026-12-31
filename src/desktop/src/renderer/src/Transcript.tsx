@@ -3,7 +3,6 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Check, ChevronRight, Loader2, Terminal } from 'lucide-react';
 import type { Entry, SessionView } from '../../shared/types';
-import logo from './assets/logo.svg';
 
 export function Transcript({ session }: { session: SessionView }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -32,9 +31,8 @@ export function Transcript({ session }: { session: SessionView }) {
     >
       {empty ? (
         <div className="empty-state">
-          <img src={logo} alt="" width={52} height={52} />
           <h2>What should we build?</h2>
-          <p>Eniloop can read files, run commands, and make changes in this folder.</p>
+          <p>EniLoop can read files, run commands, and make changes in this folder.</p>
           <div className="empty-hints">
             <span><strong>Supervised</strong> asks before each command</span>
             <span><strong>Plan</strong> proposes without changing files</span>
@@ -45,7 +43,7 @@ export function Transcript({ session }: { session: SessionView }) {
           {session.entries.map(entry => <EntryView key={entry.id} entry={entry} autoCollapse={session.autoCollapse} />)}
           {session.busy && session.liveText ? (
             <div className="assistant">
-              <div className="assistant-label"><span className="assistant-mark" />Eniloop</div>
+              <div className="assistant-label">EniLoop</div>
               <div className="markdown live">
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{session.liveText}</ReactMarkdown>
                 <span className="caret" />
@@ -68,7 +66,7 @@ function EntryView({ entry, autoCollapse }: { entry: Entry; autoCollapse: boolea
     return (
       <div className="assistant">
         <div className="assistant-label">
-          <span className="assistant-mark" />Eniloop
+          EniLoop
           {timing && <span className="timing">{timing}</span>}
         </div>
         <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{entry.text}</ReactMarkdown></div>

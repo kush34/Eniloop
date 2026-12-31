@@ -30,6 +30,10 @@ test('keeps desktop error copy free of CLI sign-in instructions', () => {
     friendlyError(new Error('GitHub authorization expired or was revoked. Run eniloop login again.')),
     'GitHub authorization expired or was revoked. Sign in again.',
   );
+  assert.equal(
+    friendlyError(new Error('CLI sign-in failed: Unable to complete CLI sign-in.')),
+    'Sign-in failed: Unable to complete sign-in. Try again shortly.',
+  );
 });
 
 test('explains unreachable app failures instead of showing raw fetch errors', () => {

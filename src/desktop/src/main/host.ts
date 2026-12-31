@@ -2,18 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { ChatMessage } from '@superlinked/sie-sdk';
-import { AgentCancelledError, runLocalAgent } from '../../../../src/cli/agent.ts';
-import { currentCredentials, login as cliLogin, logout as cliLogout, signInRefused } from '../../../../src/cli/auth.ts';
-import { contextTokenLabel, contextUsageLabel, type ContextSummary, type ContextUsage } from '../../../../src/cli/context.ts';
-import { modes } from '../../../../src/cli/modes.ts';
-import { appClientId, appUrl, createModelClient, modelSource, type ModelClient } from '../../../../src/cli/model-client.ts';
-import { modelLabel, topModels, type ModelChoice } from '../../../../src/cli/models.ts';
-import { machineId } from '../../../../src/cli/presence.ts';
-import { generateSessionTitle } from '../../../../src/cli/session-title.ts';
-import { newSession, SessionStore, type MessageTiming } from '../../../../src/cli/sessions.ts';
-import { loadSettings, saveSettings, validRemoteUrl, type Settings } from '../../../../src/cli/settings.ts';
-import { shellEnv } from '../../../../src/cli/update.ts';
-import type { ModelSummary } from '../../../../src/worker/agent/check-models.ts';
+import { AgentCancelledError, runLocalAgent } from '../../../cli/agent.ts';
+import { currentCredentials, login as cliLogin, logout as cliLogout, signInRefused } from '../../../cli/auth.ts';
+import { contextTokenLabel, contextUsageLabel, type ContextSummary, type ContextUsage } from '../../../cli/context.ts';
+import { modes } from '../../../cli/modes.ts';
+import { appClientId, appUrl, createModelClient, modelSource, type ModelClient } from '../../../cli/model-client.ts';
+import { modelLabel, topModels, type ModelChoice } from '../../../cli/models.ts';
+import { machineId } from '../../../cli/presence.ts';
+import { generateSessionTitle } from '../../../cli/session-title.ts';
+import { newSession, SessionStore, type MessageTiming } from '../../../cli/sessions.ts';
+import { loadSettings, saveSettings, validRemoteUrl, type Settings } from '../../../cli/settings.ts';
+import { shellEnv } from '../../../cli/update.ts';
+import type { ModelSummary } from '../../../worker/agent/check-models.ts';
 import type { AuthState, Entry, HostState, LiveEvent, Mode, PromptView, SessionView, Snapshot } from '../shared/types.ts';
 
 export type HostEvents = {
@@ -32,6 +32,8 @@ export function friendlyError(error: unknown) {
   if (offline) return 'Could not reach the Eniloop app. Check your connection and try again.';
   const message = error instanceof Error ? error.message : 'Something went wrong.';
   return message
+    .replace(/CLI sign-in failed: /g, 'Sign-in failed: ')
+    .replace(/Unable to complete CLI sign-in\./g, 'Unable to complete sign-in. Try again shortly.')
     .replace(/Run eniloop login to use your Eniloop account, or set SIE_BASE_URL to connect to a SIE server\./g, 'Sign in to Eniloop to get started.')
     .replace(/Run eniloop login again\./g, 'Sign in again.')
     .replace(/Run eniloop login\./g, 'Sign in to Eniloop.');

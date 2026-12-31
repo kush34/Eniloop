@@ -20,7 +20,7 @@ function send(channel: string, payload: unknown) {
 function createWindow() {
   win = new BrowserWindow({
     width: 1320, height: 860, minWidth: 940, minHeight: 600,
-    show: false, backgroundColor: '#111112', title: 'Eniloop', autoHideMenuBar: true,
+    show: false, backgroundColor: '#000', title: 'Eniloop', autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true, nodeIntegration: false, sandbox: true,
