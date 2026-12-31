@@ -37,7 +37,7 @@
 .cli strong { color: #fff; font-weight: 700; }
 
 .header { display: flex; gap: 16px; margin-bottom: 14px; }
-.logo { margin: 0; color: #5d6878; font: inherit; line-height: 1.2; }
+.logo { flex: none; display: block; color: #5d6878; fill: currentColor; }
 
 .transcript {
   display: flex;
@@ -62,10 +62,11 @@
 .cli code { color: #e5b567; font: inherit; }
 
 .thinking { display: flex; gap: 12px; align-items: center; }
-.thinkingLogo { margin: 0; font: inherit; font-size: 14px; line-height: 1.1; }
+.thinkingLogo { flex: none; display: block; fill: currentColor; }
+.thinkingLogo circle { fill: currentColor; }
 .base { color: #3a424e; }
 .trail { color: var(--accent); }
-.head { color: #d6ebff; text-shadow: 0 0 8px rgba(108, 178, 245, 0.8); }
+.head { color: #d6ebff; filter: drop-shadow(0 0 3px rgba(108, 178, 245, 0.8)); }
 
 .input {
   display: flex;

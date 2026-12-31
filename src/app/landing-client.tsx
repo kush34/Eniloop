@@ -2,8 +2,6 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, ArrowRight, Check, Copy, Download, LoaderCircle, Lock, Menu, Play, RotateCcw, X } from 'lucide-react';
-import type { ReactNode } from 'react';
-import { Mascot } from '../components/mascot/mascot';
 import styles from './landing.module.css';
 
 type LinkItem = { label: string; href: string; external?: boolean };
@@ -72,45 +70,6 @@ export function DownloadButton({ href }: { href: string }) {
     <span>{os ? `Download for ${os}` : 'Download app'}</span>
     <ArrowRight className={styles.downloadArrow} size={17} aria-hidden="true"/>
   </a>;
-}
-
-type IntroPhase = 'idle' | 'enter' | 'light' | 'slide' | 'done';
-/**
- * The hero opening, like a broadcast player intro: the mascot steps forward into a spotlight at centre,
- * lights his pipe, slides across to the right, and only then does the copy animate in. It plays once per
- * load at the top of the page, but not on small screens, with reduced motion, or when landing mid-page.
- */
-export function HeroStage({ copy }: { copy: ReactNode }) {
-  const [phase, setPhase] = useState<IntroPhase>('idle');
-  useEffect(() => {
-    // A reload always starts at the top with the intro, even if the browser would restore the old scroll
-    // position or jump to a #section left in the URL by an earlier click (e.g. "Download" goes to #cli).
-    const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
-    if (nav?.type === 'reload') {
-      history.scrollRestoration = 'manual';
-      if (location.hash) history.replaceState(null, '', location.pathname + location.search);
-      window.scrollTo(0, 0);
-      // The browser may still restore the old position when the page finishes loading.
-      if (document.readyState !== 'complete') window.addEventListener('load', () => window.scrollTo(0, 0), { once: true });
-    }
-    // Skip it when it can't be seen properly: small screens, reduced motion, or landing mid-page via a link.
-    const skip = matchMedia('(prefers-reduced-motion: reduce), (max-width: 960px)').matches || window.scrollY > 40;
-    const steps: [IntroPhase, number][] = skip ? [['done', 0]] : [['enter', 0], ['light', 1150], ['slide', 2850], ['done', 3900]];
-    const timers = steps.map(([next, at]) => setTimeout(() => setPhase(next), at));
-    return () => timers.forEach(clearTimeout);
-  }, []);
-  const intro = phase === 'idle' || phase === 'enter' ? 'unlit' : phase === 'light' ? 'lighting' : undefined;
-  return <section className={styles.hero} data-intro={phase} aria-labelledby="hero-title">
-    <span className={styles.heroSpot} aria-hidden="true"/>
-    <div className={styles.container}>
-      <div className={styles.heroGridWrap}>
-        {copy}
-        <div className={styles.mascot}>
-          <Mascot action="pipe" interactive intro={intro} className={styles.mascotArt}/>
-        </div>
-      </div>
-    </div>
-  </section>;
 }
 
 // A one-line install command under the hero buttons; the whole chip copies on click.

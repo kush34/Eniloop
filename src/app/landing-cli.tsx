@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { logoFrame, logoGrid } from '../cli/launch-animation.ts';
+import { logoGrid } from '../cli/launch-animation.ts';
 import styles from './landing-cli.module.css';
 
 // Replays a scripted session that mirrors the real CLI layout (src/cli/interactive.ts):
@@ -33,10 +33,23 @@ function thinkingRows(position: number) {
   const at = ((position % loop) + loop) % loop;
   const trail = arc(at - 2.6, at), head = arc(at - 0.9, at);
   const lit = (grids: number[][][], y: number, x: number) => grids.reduce((bits, grid) => bits | grid[y][x], 0);
-  return base.map((row, y) => row.map((cell, x) => {
-    const bits = cell | lit(trail, y, x);
-    return { char: bits ? String.fromCodePoint(0x2800 + bits) : ' ', tone: lit(head, y, x) ? styles.head : lit(trail, y, x) ? styles.trail : styles.base };
-  }));
+  return base.map((row, y) => row.map((cell, x) => ({ base: cell, trail: lit(trail, y, x), head: lit(head, y, x) })));
+}
+
+// Braille dot bits by [row][column] inside one cell, as in src/cli/launch-animation.ts.
+const dotBits = [[0, 3], [1, 4], [2, 5], [6, 7]];
+
+/**
+ * The logo as drawn dots. The CLI prints braille characters, but browsers fall back to mismatched fonts for
+ * them, so the page draws the same dot pattern as SVG to look identical everywhere.
+ */
+function Dots({ grid, pitch, className, tone }: { grid: number[][]; pitch: number; className?: string; tone?: (y: number, x: number, bit: number) => string | undefined }) {
+  const dots: ReactNode[] = [];
+  grid.forEach((row, y) => row.forEach((cell, x) => dotBits.forEach((bits, dy) => bits.forEach((bit, dx) => {
+    const cls = tone?.(y, x, 1 << bit);
+    if (cell & (1 << bit) || cls) dots.push(<circle key={`${y}-${x}-${bit}`} className={cls} cx={(x * 2 + dx + 0.5) * pitch} cy={(y * 4 + dy + 0.5) * pitch} r={pitch * 0.36}/>);
+  }))));
+  return <svg className={className} width={grid[0].length * 2 * pitch} height={grid.length * 4 * pitch} aria-hidden="true">{dots}</svg>;
 }
 
 function Inline({ text }: { text: string }) {
@@ -85,15 +98,16 @@ export function CliDemo() {
   const title = submitted ? 'Cursor pagination (k3f9)' : 'New session';
   const context = submitted && state.lines > 0 ? `Context: ${(9.2 + state.lines * 1.3).toFixed(1)}k / 128k tokens (last request)` : 'Context: token usage unavailable';
 
+  const thinkingFrame = phase === 'thinking' ? thinkingRows(state.tick * 0.14) : [];
   let body: ReactNode = null;
   if (phase === 'thinking') body = <div className={styles.thinking} aria-hidden="true">
-    <pre className={styles.thinkingLogo}>{thinkingRows(state.tick * 0.14).map((row, y) => <Fragment key={y}>{y ? '\n' : ''}{row.map((cell, x) => <span key={x} className={cell.tone}>{cell.char}</span>)}</Fragment>)}</pre>
+    <Dots className={styles.thinkingLogo} pitch={4} grid={base} tone={(y, x, bit) => { const cell = thinkingFrame[y][x]; return cell.head & bit ? styles.head : cell.trail & bit ? styles.trail : cell.base & bit ? styles.base : undefined; }}/>
     <div><p>{activity}</p><p className={styles.dim}>{state.seconds}s · esc to interrupt</p></div>
   </div>;
 
   return <div className={styles.cli} ref={root} role="img" aria-label="Sample Eniloop CLI session: the agent reads the repository, edits three files, runs the tests, and opens draft pull request 517">
     <div className={styles.header} aria-hidden="true">
-      <pre className={styles.logo}>{logoFrame(state.logo, 16, 4).join('\n')}</pre>
+      <Dots className={styles.logo} pitch={3.75} grid={logoGrid(0, 8 * state.logo, 16, 4)}/>
       <div>
         <p><strong>Eniloop v0.1.3</strong></p>
         <p className={styles.dim}>{model}</p>

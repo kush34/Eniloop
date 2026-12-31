@@ -21,7 +21,7 @@ import {
   Globe,
   Star,
 } from 'lucide-react';
-import { CopyCommand, DownloadButton, HeroStage, InstallChip, LandingReplay, MobileMenu } from './landing-client';
+import { CopyCommand, DownloadButton, InstallChip, LandingReplay, MobileMenu } from './landing-client';
 import { CliDemo } from './landing-cli';
 import styles from './landing.module.css';
 
@@ -71,23 +71,30 @@ export function LandingPage() {
     </header>
 
     <main id="main" className={styles.main}>
-      <HeroStage copy={
+      <section className={styles.hero} aria-labelledby="hero-title">
+        <div className={styles.container}>
+          <div className={styles.heroGridWrap}>
             <div className={styles.heroCopy}>
+              <p className={styles.heroKicker}>Open source · Desktop app and CLI</p>
               <h1 id="hero-title" className={styles.heroTitle}>
-                <span className={styles.heroLine}>Document the{' '}<span className={styles.heroLoop}>loop<svg viewBox="0 0 120 22" preserveAspectRatio="none" aria-hidden="true"><path d="M3 15 C 30 21, 62 4, 82 9 C 96 12, 98 20, 88 19 C 78 18, 84 5, 117 7"/></svg></span>.</span>
-                <span className={`${styles.heroLine} ${styles.heroAccent}`}>Improve. Repeat.</span>
+                Turn GitHub issues into pull requests.
+                <span className={styles.heroAccent}>Teach your agent once.</span>
               </h1>
-              <div className={styles.downloadGroup} data-mascot-smirk>
+              <p className={styles.heroLede}>Eniloop drafts the fix, you review it, and every correction you make becomes a rule your coding agent follows next time.</p>
+              <div className={styles.downloadGroup}>
                 <DownloadButton href="#cli"/>
+                <p className={styles.downloadNote}>Install, sign in, and run your first issue in about a minute.</p>
+                <InstallChip command="npm i -g eniloop"/>
                 <div className={styles.downloadRow}>
-                  <a href="#cli"><Terminal size={16} aria-hidden="true"/> CLI</a>
-                  <a href="/api/auth/login"><Globe size={16} aria-hidden="true"/> Web app</a>
+                  <a href="/api/auth/login"><Globe size={16} aria-hidden="true"/> Prefer the web app?</a>
                   <a href={githubUrl} target="_blank" rel="noreferrer"><GitHubMark size={16}/> Source code</a>
                 </div>
-                <InstallChip command="npm i -g eniloop"/>
               </div>
             </div>
-      }/>
+            <div className={styles.heroVisual}><CliDemo/></div>
+          </div>
+        </div>
+      </section>
 
       <div className={styles.container}>
         <div className={styles.stackStrip}>
