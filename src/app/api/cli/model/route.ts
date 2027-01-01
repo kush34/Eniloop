@@ -55,7 +55,7 @@ export async function POST(request: NextRequest) {
     try {
       response = await fetch(`${process.env.SIE_BASE_URL!.trim().replace(/\/$/, '')}/v1/chat/completions`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-        body: JSON.stringify({ model, messages, tools, parallel_tool_calls, max_completion_tokens: max_completion_tokens === undefined ? undefined : Math.min(Number(max_completion_tokens), maxTokens), stream: stream === true }),
+        body: JSON.stringify({ model, messages, tools, parallel_tool_calls, max_completion_tokens: max_completion_tokens === undefined ? undefined : Math.min(Number(max_completion_tokens), maxTokens), stream: stream === true, ...(stream === true ? { stream_options: { include_usage: true } } : {}) }),
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(120000)]), redirect: 'error', cache: 'no-store',
       });
     } catch { return reply({ error: 'The model did not respond. Try again shortly.' }, 504); }

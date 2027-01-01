@@ -15,8 +15,16 @@ export function contextTokenLabel(tokens?: number, limit?: number) {
   return `Context: ${format(tokens)}${limit ? ` / ${format(limit)}` : ''} tokens (last request)`;
 }
 type Client = { chatCompletions(request: ChatCompletionRequest): Promise<{ choices?: { message?: ChatMessage; finish_reason?: string | null }[] }> };
-// Conservative byte budget for text (at most one token per UTF-8 byte for common tokenizers),
-// with room for output and tool definitions. Media is limited separately by the app request cap.
+// Text budgets are bytes. Two bytes per token is conservative for code and prose.
+// Media is limited separately by the app request cap.
+const minTextBudget = 24 * 1024;
+// Caps latency and cost per turn on models with very large windows (roughly 100k-130k tokens).
+const maxTextBudget = 400 * 1024;
+const reservedTokens = 16000; // Output and tool definitions.
+export function textBudgetFor(contextLength?: number): number {
+  const fromWindow = contextLength ? (contextLength - reservedTokens) * 2 : 0;
+  return limit('ENILOO_CLI_CONTEXT_TEXT_MAX_BYTES', Math.min(maxTextBudget, Math.max(minTextBudget, fromWindow)));
+}
 
 function textSize(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value).replace(/data:(?:image|video)\/[\w.+-]+;base64,[A-Za-z0-9+/=]+/g, '[media]'));
@@ -28,12 +36,12 @@ function summaryMessage(summary: string): ChatMessage {
 
 /** Compact complete message groups. The original conversation is never modified. */
 export async function compactContext(options: {
-  client: Client; model: string; prefix: ChatMessage[]; conversation: ChatMessage[];
+  client: Client; model: string; contextLength?: number; prefix: ChatMessage[]; conversation: ChatMessage[];
   context?: ContextSummary; signal?: AbortSignal; abortable: <T>(promise: Promise<T>, signal?: AbortSignal) => Promise<T>;
   onCompacting?: () => void; onCompacted?: () => void; onUsage?: (usage: ContextUsage) => void;
 }): Promise<{ messages: ChatMessage[]; context?: ContextSummary }> {
   const { client, model, prefix, conversation, signal, abortable, onCompacting, onCompacted, onUsage } = options;
-  const textBudget = limit('ENILOO_CLI_CONTEXT_TEXT_MAX_BYTES', 24 * 1024);
+  const textBudget = textBudgetFor(options.contextLength);
   const requestBudget = limit('ENILOO_CLI_CONTEXT_REQUEST_MAX_BYTES', 850 * 1024);
   const summaryLimit = limit('ENILOO_CLI_CONTEXT_SUMMARY_MAX_BYTES', 8192);
   let context = options.context && Number.isSafeInteger(options.context.through) && options.context.through > 0 && options.context.through <= conversation.length && typeof options.context.summary === 'string' && options.context.summary.length <= summaryLimit ? { ...options.context } : undefined;
@@ -48,6 +56,15 @@ export async function compactContext(options: {
     const first = conversation[start];
     if (!first || first.role === 'tool') throw new Error('Cannot safely compact this conversation. Start a new session or use /clear.');
     if (first.tool_calls?.length) while (end < conversation.length && conversation[end].role === 'tool') end++;
+    // Take further complete groups until half the budget is free, so the next turns do not compact again.
+    while (end < conversation.length) {
+      const rest = [...prefix, ...conversation.slice(end)];
+      if (textSize(rest) <= textBudget / 2 && requestSize(rest) <= requestBudget) break;
+      let next = end + 1;
+      if (conversation[end].tool_calls?.length) while (next < conversation.length && conversation[next].role === 'tool') next++;
+      if (next >= conversation.length || requestSize(conversation.slice(start, next)) > requestBudget / 2) break;
+      end = next;
+    }
     if (end >= conversation.length) throw new Error('The current message or instructions are too large to fit in the model context. Reduce them and try again.');
     const group = conversation.slice(start, end);
     const media: NonNullable<Exclude<ChatMessage['content'], string | null>> = [];
@@ -59,10 +76,12 @@ export async function compactContext(options: {
     // summary forward. Commit the boundary only once every piece succeeds.
     const serialized = JSON.stringify(data);
     const chunks: string[] = [];
+    // Leaves room for the previous summary and for escaping the fragment as JSON again.
+    const chunkLimit = Math.floor(textBudget * 0.4);
     let chunk = '', size = 0;
     for (const character of serialized) {
       const bytes = Buffer.byteLength(character);
-      if (size + bytes > 10000) { chunks.push(chunk); chunk = ''; size = 0; }
+      if (size + bytes > chunkLimit) { chunks.push(chunk); chunk = ''; size = 0; }
       chunk += character; size += bytes;
     }
     if (chunk) chunks.push(chunk);

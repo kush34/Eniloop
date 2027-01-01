@@ -21,6 +21,7 @@ test('agent command executes a model tool call in auto mode', async t => {
   const server = createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
+    if (request.method === 'GET') { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify({ models: [] })); return; }
     const payload = JSON.parse(body);
     response.setHeader('Content-Type', 'application/json');
     if (turn++ === 0) {

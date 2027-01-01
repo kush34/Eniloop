@@ -31,7 +31,7 @@ import { modes, nextMode, type Mode } from './modes.ts';
 import { animateLogo, logoSize } from './launch-animation.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import { signInRefused } from './auth.ts';
-import { findModelChoice, modelLabel, topModels, type ModelChoice } from './models.ts';
+import { findModelChoice, modelContextLength, modelLabel, topModels, type ModelChoice } from './models.ts';
 const colors: Record<Mode, string> = { supervised: '#e5b567', auto: '#74c99a', plan: '#73c9e8' };
 
 /**
@@ -75,12 +75,8 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
   let selectingModel = false;
   let modelInfo: Awaited<ReturnType<ModelClient['listModels']>> = [];
   // Model metadata is optional and must never prevent the session from starting.
-  void client.listModels().then(items => { modelInfo = items; if (!closing) updateStatus(); }).catch(() => {});
-  const contextLimit = (id: string | undefined) => {
-    if (!id || id.includes('@')) return undefined; // Profiles may override the route's window.
-    const value = modelInfo.find(item => item.name === id || item.aliases?.includes(id))?.contextLength;
-    return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
-  };
+  const modelInfoLoaded = client.listModels().then(items => { modelInfo = items; if (!closing) updateStatus(); }).catch(() => {});
+  const contextLimit = (id: string | undefined) => modelContextLength(modelInfo, id);
   let remoteModelChoices: ModelChoice[] = [];
   // Sent back in the snapshot so the web can say why a command did nothing.
   let rejected: { id: string; session?: string; reason: string }[] = [];
@@ -460,7 +456,7 @@ export async function interactiveSession(client: ModelClient, initialModel: stri
       if (ceiling === 'supervised' || parent.mode === 'supervised' || session.mode === 'supervised') return 'supervised';
       return 'auto';
     };
-    return runLocalAgent({ client, model: chosenModel, getModel: () => session.modelId ?? model, onModelRequest: requested => { if (session.handoffFrom) { if (session.handoffFrom !== requested) sessionSay(`Context handoff: ${modelLabel(session.handoffFrom)} → ${modelLabel(requested)}.`); session.handoffFrom = undefined; } }, prompt: message, content: attachmentContent(message, attachments), getMode: effectiveMode, threadContext: { id: session.id, parentId: parent?.id ?? (session.parentId?.startsWith('web:') ? session.parentId.slice(4) : undefined) },
+    return runLocalAgent({ client, model: chosenModel, getModel: () => session.modelId ?? model, getContextLength: async id => { await modelInfoLoaded; return contextLimit(id); }, onModelRequest: requested => { if (session.handoffFrom) { if (session.handoffFrom !== requested) sessionSay(`Context handoff: ${modelLabel(session.handoffFrom)} → ${modelLabel(requested)}.`); session.handoffFrom = undefined; } }, prompt: message, content: attachmentContent(message, attachments), getMode: effectiveMode, threadContext: { id: session.id, parentId: parent?.id ?? (session.parentId?.startsWith('web:') ? session.parentId.slice(4) : undefined) },
       sendThread: async (sessionId, text) => {
         const target = sessions.find(item => item.id === sessionId);
         if (!target || !target.busy || (threadParents.get(target.id) !== session && threadParents.get(session.id) !== target)) throw new Error('Target must be a running parent or child thread.');
