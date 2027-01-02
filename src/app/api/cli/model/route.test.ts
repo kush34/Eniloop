@@ -71,4 +71,5 @@ test('CLI model access needs a valid sign-in and a connected repository', async 
   assert.equal(stream.headers.get('content-type'), 'text/event-stream');
   assert.equal(await stream.text(), 'data: [DONE]\n\n');
   assert.equal(forwarded[1].stream, true);
+  assert.deepEqual((forwarded[1] as Record<string, unknown>).stream_options, { include_usage: true });
 });

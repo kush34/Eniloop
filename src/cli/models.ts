@@ -35,6 +35,13 @@ export function topModels(models: ModelSummary[]): ModelChoice[] {
   return choices;
 }
 
+/** The advertised window in tokens, when the server reports one. */
+export function modelContextLength(models: ModelSummary[], id: string | undefined): number | undefined {
+  if (!id || id.includes('@')) return undefined; // Profiles may override the route's window.
+  const value = models.find(item => item.name === id || item.aliases?.includes(id))?.contextLength;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
 export function findModelChoice(choices: ModelChoice[], input: string): ModelChoice | undefined {
   const index = /^[1-3]$/.test(input) ? Number(input) - 1 : -1;
   return choices[index] ?? choices.find(choice => choice.name.toLowerCase() === input.toLowerCase() || choice.id.toLowerCase() === input.toLowerCase());

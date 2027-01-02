@@ -7,7 +7,7 @@ import { currentCredentials, login as cliLogin, logout as cliLogout, signInRefus
 import { contextTokenLabel, contextUsageLabel, type ContextSummary, type ContextUsage } from '../../../cli/context.ts';
 import { modes } from '../../../cli/modes.ts';
 import { appClientId, appUrl, createModelClient, modelSource, type ModelClient } from '../../../cli/model-client.ts';
-import { modelLabel, topModels, type ModelChoice } from '../../../cli/models.ts';
+import { modelContextLength, modelLabel, topModels, type ModelChoice } from '../../../cli/models.ts';
 import { machineId } from '../../../cli/presence.ts';
 import { generateSessionTitle } from '../../../cli/session-title.ts';
 import { newSession, SessionStore, type MessageTiming } from '../../../cli/sessions.ts';
@@ -247,9 +247,7 @@ export class AgentHost {
   }
 
   private contextLimit(id: string | undefined) {
-    if (!id || id.includes('@')) return undefined; // Profiles may override the route's window.
-    const value = this.modelInfo.find(item => item.name === id || item.aliases?.includes(id))?.contextLength;
-    return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+    return modelContextLength(this.modelInfo, id);
   }
 
   private currentSession(): DesktopSession | undefined {
@@ -457,6 +455,7 @@ export class AgentHost {
       client,
       model: chosenModel,
       getModel: () => this.modelFor(session),
+      getContextLength: (id: string) => this.contextLimit(id),
       onModelRequest: (requested: string) => {
         if (session.handoffFrom) {
           if (session.handoffFrom !== requested) pushNotice(`Context handoff: ${modelLabel(session.handoffFrom)} → ${modelLabel(requested)}.`);

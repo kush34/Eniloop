@@ -110,3 +110,31 @@ test('does not report summary request tokens as the agent context', async () => 
   await runLocalAgent({ model: 'model', prompt: 'Continue', cwd: '/tmp', history, onPromptTokens: value => tokens.push(value), client: { chatCompletions: async request => ({ choices: [{ message: isSummary(request) ? { role: 'assistant', content: 'Summary' } : final }], usage: { prompt_tokens: isSummary(request) ? 999 : 123 } }) } });
   assert.deepEqual(tokens, [123]);
 });
+
+test('sizes the text budget from the model window', async () => {
+  const { textBudgetFor } = await import('./context.ts');
+  assert.equal(textBudgetFor(), 24 * 1024);
+  assert.equal(textBudgetFor(8192), 24 * 1024);
+  assert.equal(textBudgetFor(131072), (131072 - 16000) * 2);
+  assert.equal(textBudgetFor(1000000), 400 * 1024);
+});
+
+test('a large model window keeps history that a small one compacts', async () => {
+  const history = (): ChatMessage[] => Array.from({ length: 10 }, (_, index) => ({ role: index % 2 ? 'assistant' as const : 'user' as const, content: 'x'.repeat(15000) }));
+  const summaries = async (window?: number) => {
+    let count = 0;
+    await runLocalAgent({ model: 'model', prompt: 'Continue', cwd: '/tmp', history: history(), getContextLength: () => window, client: { chatCompletions: async request => { if (isSummary(request)) count++; return { choices: [{ message: isSummary(request) ? { role: 'assistant', content: 'Summary' } : final }] }; } } });
+    return count;
+  };
+  assert.equal(await summaries(1000000), 0);
+  assert.ok(await summaries() > 0);
+});
+
+test('compaction frees about half the budget in one pass', async () => {
+  const history: ChatMessage[] = Array.from({ length: 30 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: 'x'.repeat(15000) }));
+  const usages: import('./context.ts').ContextUsage[] = [], requests: ChatCompletionRequest[] = [];
+  await runLocalAgent({ model: 'model', prompt: 'Continue', cwd: '/tmp', history, getContextLength: () => 1000000, onContextUsage: usage => { usages.push(usage); }, client: { chatCompletions: async request => { requests.push(request); return { choices: [{ message: isSummary(request) ? { role: 'assistant', content: 'Summary' } : final }] }; } } });
+  assert.ok(requests.filter(isSummary).length <= 3);
+  assert.ok(usages.at(-1)!.textBytes < usages.at(-1)!.textLimit * 0.6);
+  assert.ok(usages.at(-1)!.textBytes > usages.at(-1)!.textLimit * 0.3);
+});

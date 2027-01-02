@@ -9,7 +9,7 @@ import { parse } from 'node:path';
 import { startThreadsMcp } from './threads-mcp.ts';
 import { loadSettings, saveSettings, validRemoteUrl } from './settings.ts';
 import { modes, type Mode } from './modes.ts';
-import { topModels } from './models.ts';
+import { modelContextLength, topModels } from './models.ts';
 import { signInRefused, login, logout, signedIn, status } from './auth.ts';
 import { appClientId, appUrl, createModelClient, DEFAULT_APP_URL, modelSource } from './model-client.ts';
 import { assertCanUpdate, availableUpdate, cliVersion, installLatest, RESTART_FOR_UPDATE, shellEnv } from './update.ts';
@@ -193,7 +193,9 @@ async function main(args: string[]) {
       try { const answer = await reader.question(`${question}${kind === 'confirm' ? ' [Y/n]' : ''}\n> `); return kind === 'confirm' && !answer.trim() ? 'yes' : answer; }
       finally { reader.close(); }
     };
-    const answer = await runLocalAgent({ client, model, prompt, mode, promptUser, onCommand: command => { process.stderr.write(`$ ${command}\n`); } });
+    // Optional metadata: without it the agent uses the smallest context budget.
+    const modelInfo = client.listModels().catch(() => []);
+    const answer = await runLocalAgent({ client, model, getContextLength: async id => modelContextLength(await modelInfo, id), prompt, mode, promptUser, onCommand: command => { process.stderr.write(`$ ${command}\n`); } });
     process.stdout.write(`${answer}\n`);
     return;
   }
